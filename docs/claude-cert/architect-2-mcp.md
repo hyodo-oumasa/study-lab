@@ -153,7 +153,7 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 
 ## 実際にやってみる
 
-Claude Academy の「Model Context Protocol入門」の練習用プロジェクト（文書を管理するサーバーと、それを使うチャット）を使い、ツールを作って試しました。使ったのは、MCP の Python SDK（バージョン 1.30.0）です。このあと、クライアント、リソース、プロンプトを加え、この節に書き足していきます。
+Claude Academy の「Model Context Protocol入門」の練習用プロジェクト（文書を管理するサーバーと、それを使うチャット）を使い、ツールを作って試しました。使ったのは、MCP の Python SDK（バージョン 1.30.0）です。このあと、リソースとプロンプトを加え、この節に書き足していきます。
 
 ### 1. ツールを作り、何が Claude に渡るかを見る
 
@@ -211,6 +211,44 @@ MCP Inspector を起動し、ブラウザーの画面からサーバーにつな
 ```bash
 npx @modelcontextprotocol/inspector .venv/bin/python mcp_server.py
 ```
+
+### 3. クライアントを作り、Claude にツールを使わせる
+
+クライアントは、MCP サーバーにつないで要求を送る側のプログラムです。練習用プロジェクトのチャットでは、クライアントが Claude と MCP サーバーの間に立ちます。クライアントには、次の 2 つの働きを書きました。
+
+- ツールの一覧を受け取る：サーバーに `tools/list` を送る
+- ツールを呼び出す：サーバーに `tools/call` を送る
+
+Python SDK では、サーバーとの接続（セッション）のメソッドを呼ぶと、これらの要求が送られます。次は、その形を示すための短い例です。
+
+```python
+from mcp import ClientSession
+
+async def show_tools(session: ClientSession) -> None:
+    listed = await session.list_tools()          # tools/list を送る
+    for tool in listed.tools:
+        print(tool.name, tool.description)
+    result = await session.call_tool("read_item", {"item_id": "a1"})  # tools/call を送る
+    print(result.isError, result.content)
+```
+
+チャットは、次の順に動きます。この繰り返しを、エージェントループと呼びます（分野 1.1）。
+
+1. 質問と一緒に、ツールの一覧（名前、説明、入力のスキーマ）を Claude に渡す
+2. Claude の応答の `stop_reason` が `"tool_use"` なら、Claude が指定したツールと引数で、クライアントが `tools/call` を送る
+3. ツールの結果を `tool_result` として会話に加え、もう一度 Claude に送る。結果の `isError` は、`tool_result` の `is_error` に移す
+4. `stop_reason` が `"tool_use"` 以外になったら、Claude の答えを表示して終わる
+
+どのツールを、どの引数で呼ぶかは、Claude が決めます。クライアントは、Claude の指定どおりにサーバーへ取り次ぐだけです。これが、ツールは「モデルが制御する」という意味です。
+
+チャット（モデルは Claude Haiku 4.5）で、次の 2 つを質問しました。
+
+| 質問 | Claude の動き |
+|---|---|
+| ある文書の中身を尋ねる | 「文書を読みます」と短く書いてから、文書を読むツールを呼んだ。文書の中身をもとに答えた |
+| ない文書の中身を尋ねる | 同じように文書を読むツールを呼んだ。ツールは `isError: true` を返し、Claude は「その文書はないか、見つからない」と答えた |
+
+2 つ目では、ツールの実行のエラーを Claude に渡したので、Claude はエラーの内容をもとに答えられました。MCP の仕様も、ツールの実行のエラーはモデルに渡すべき（SHOULD）としています。モデルがエラーを見て、自分でやり方を直せるようにするためです（2.2）。ただし、このエラーは 1. で見たとおりただの文章なので、Claude は「ない」のか「一時的に読めない」のかを見分けられません。
 
 ## 確認問題
 
@@ -335,6 +373,6 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0（macOS） |
+| 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | 構造化したエラーを返したときの Claude の動き、`tool_choice` の各値の動き、`.mcp.json` での環境変数の展開、組み込みのツールの動き。`mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
