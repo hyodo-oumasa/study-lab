@@ -97,6 +97,7 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: '概要と出題分野', link: '/claude-cert/architect' },
+              { text: '分野 2：ツールの設計と MCP', link: '/claude-cert/architect-2-mcp' },
               {
                 text: '分野 3：Claude Code の設定と使い方',
                 link: '/claude-cert/architect-3-claude-code',
