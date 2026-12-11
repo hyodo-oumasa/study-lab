@@ -3,7 +3,9 @@ import json
 from datetime import date
 
 from calendar_mcp.calendar_source import Event, parse_output
-from calendar_mcp.server import handle, serve
+from calendar_mcp.reminders_source import FIELD_SEP, RECORD_SEP, Reminder
+from calendar_mcp.reminders_source import parse_output as parse_reminders
+from calendar_mcp.server import Sources, handle, serve
 
 
 def fake_fetch(start: date, days: int) -> list[Event]:
@@ -18,9 +20,26 @@ def failing_fetch(start: date, days: int) -> list[Event]:
     raise RuntimeError("許可されていません")
 
 
-def respond(message: dict, fetch=fake_fetch) -> dict:
+def fake_reminders(list_name: str) -> list[Reminder]:
+    """リマインダーの代わりに、決まったリマインダーを返す。テストのときだけ使う代役。"""
+    items = [
+        Reminder("買い物", "牛乳", "2026-12-12T09:00:00", False),
+        Reminder("仕事", "請求書", "", True),
+    ]
+    return [r for r in items if not list_name or r.list_name == list_name]
+
+
+def failing_reminders(list_name: str) -> list[Reminder]:
+    raise RuntimeError("許可されていません")
+
+
+def sources(fetch=fake_fetch, reminders=fake_reminders) -> Sources:
+    return Sources(events=fetch, reminders=reminders)
+
+
+def respond(message: dict, fetch=fake_fetch, reminders=fake_reminders) -> dict:
     """handle の応答を返す。応答がない（None）ときは、テストを失敗させる。"""
-    response = handle(message, fetch)
+    response = handle(message, sources(fetch, reminders))
     assert response is not None
     return response
 
@@ -33,14 +52,15 @@ def test_initialize_returns_server_info():
 
 
 def test_notification_gets_no_response():
-    assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, fake_fetch) is None
+    message = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    assert handle(message, sources()) is None
 
 
-def test_tools_list_has_one_read_only_tool():
+def test_tools_list_has_read_only_tools():
     response = respond({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tools = response["result"]["tools"]
-    assert [t["name"] for t in tools] == ["list_events"]
-    assert tools[0]["annotations"]["readOnlyHint"] is True
+    assert [t["name"] for t in tools] == ["list_events", "list_reminders"]
+    assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
 
 
 def call(arguments: dict, fetch=fake_fetch) -> dict:
@@ -89,7 +109,7 @@ def test_serve_answers_one_line_per_request():
         '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'
     )
     stdout = io.StringIO()
-    serve(stdin, stdout, fake_fetch)
+    serve(stdin, stdout, sources())
     lines = stdout.getvalue().splitlines()
     assert [json.loads(line)["id"] for line in lines] == [1, 2]
 
@@ -100,3 +120,68 @@ def test_parse_output_sorts_by_start():
         "個人\tA\t2026-10-15T09:00:00\t2026-10-15T10:00:00\tfalse\n"
     )
     assert [e.title for e in parse_output(text)] == ["A", "B"]
+
+
+def call_reminders(arguments: dict, reminders=fake_reminders) -> dict:
+    message = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {"name": "list_reminders", "arguments": arguments},
+    }
+    return respond(message, reminders=reminders)["result"]
+
+
+def test_list_reminders_lists_all_lists():
+    result = call_reminders({})
+    text = result["content"][0]["text"]
+    assert "isError" not in result
+    assert "- 期限 2026-12-12T09:00:00 牛乳（買い物）" in text
+    assert "- 期限なし 請求書 [旗]（仕事）" in text
+
+
+def test_list_reminders_filters_by_list():
+    text = call_reminders({"list_name": "買い物"})["content"][0]["text"]
+    assert "牛乳" in text
+    assert "請求書" not in text
+
+
+def test_list_reminders_unknown_list_says_so():
+    result = call_reminders({"list_name": "ない"})
+    assert "isError" not in result
+    assert "「ない」" in result["content"][0]["text"]
+
+
+def test_list_reminders_rejects_non_string_list_name():
+    assert call_reminders({"list_name": 3})["isError"] is True
+
+
+def test_list_reminders_reports_error():
+    result = call_reminders({}, reminders=failing_reminders)
+    assert result["isError"] is True
+    assert "許可されていません" in result["content"][0]["text"]
+
+
+def test_unknown_tool_is_an_error():
+    message = {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "tools/call",
+        "params": {"name": "delete_reminder", "arguments": {}},
+    }
+    assert respond(message)["error"]["code"] == -32602
+
+
+def test_parse_reminders_sorts_by_due_and_puts_no_due_last():
+    records = [
+        FIELD_SEP.join(["仕事", "期限なし", "", "false"]),
+        FIELD_SEP.join(["仕事", "あと", "2026-12-20T09:00:00", "false"]),
+        FIELD_SEP.join(["買い物", "さき\n2 行目", "2026-12-12T09:00:00", "true"]),
+    ]
+    result = parse_reminders(RECORD_SEP.join(records) + "\n")
+    assert [r.title for r in result] == ["さき\n2 行目", "あと", "期限なし"]
+    assert result[0].flagged is True
+
+
+def test_parse_reminders_empty_output():
+    assert parse_reminders("\n") == []
