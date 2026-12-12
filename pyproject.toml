@@ -9,6 +9,10 @@ description = "GitHub のコミット数を日ごと・週ごとに集計して 
 requires-python = ">=3.13"
 dependencies = []
 
+[project.optional-dependencies]
+# 予定とリマインダーのまとめ（src/daily_brief）で使う、公式の部品
+brief = ["anthropic>=2.20,<3", "mcp>=2.3,<3"]
+
 [project.scripts]
 commit-stats = "commit_stats.cli:main"
 
