@@ -10,8 +10,13 @@ from datetime import date
 
 TIMEOUT_SECONDS = 60
 
-# 指定した期間に重なる予定を、カレンダーごとに 1 行ずつ書き出す。
-# 1 行の形：カレンダーの名前、件名、開始、終了、終日かどうか（タブ区切り）
+# 件名に改行やタブが入っていても崩れないように、区切りには
+# ふつうの文章に出てこない制御文字を使う。
+FIELD_SEP = "\x1f"  # 項目の区切り（Unit Separator）
+RECORD_SEP = "\x1e"  # 1 件の区切り（Record Separator）
+
+# 指定した期間に重なる予定を、カレンダーごとに 1 件ずつ書き出す。
+# 1 件の形：カレンダーの名前、件名、開始、終了、終日かどうか
 APPLESCRIPT = """
 on run argv
     set startDate to current date
@@ -21,20 +26,22 @@ on run argv
     set day of startDate to (item 3 of argv) as integer
     set time of startDate to 0
     set endDate to startDate + ((item 4 of argv) as integer) * days
+    set fs to character id 31
+    set rsep to character id 30
     set output to {}
     tell application "Calendar"
         repeat with cal in calendars
             set calName to name of cal
             set evs to (every event of cal whose start date < endDate and end date > startDate)
             repeat with ev in evs
-                set end of output to calName & tab & (summary of ev) & tab & ¬
-                    ((start date of ev) as «class isot» as string) & tab & ¬
-                    ((end date of ev) as «class isot» as string) & tab & ¬
+                set end of output to calName & fs & (summary of ev) & fs & ¬
+                    ((start date of ev) as «class isot» as string) & fs & ¬
+                    ((end date of ev) as «class isot» as string) & fs & ¬
                     ((allday event of ev) as string)
             end repeat
         end repeat
     end tell
-    set AppleScript's text item delimiters to linefeed
+    set AppleScript's text item delimiters to rsep
     return output as string
 end run
 """
@@ -52,10 +59,10 @@ class Event:
 def parse_output(text: str) -> list[Event]:
     """AppleScript の出力を、予定の一覧にする。開始の早い順に並べる。"""
     events = []
-    for line in text.splitlines():
-        if not line.strip():
+    for record in text.rstrip("\n").split(RECORD_SEP):
+        if not record.strip():
             continue
-        calendar, title, start, end, all_day = line.split("\t")
+        calendar, title, start, end, all_day = record.split(FIELD_SEP)
         events.append(Event(calendar, title, start, end, all_day == "true"))
     return sorted(events, key=lambda e: e.start)
 

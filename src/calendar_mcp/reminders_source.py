@@ -8,12 +8,9 @@
 import subprocess
 from dataclasses import dataclass
 
-TIMEOUT_SECONDS = 60
+from calendar_mcp.calendar_source import FIELD_SEP, RECORD_SEP
 
-# 件名に改行やタブが入っていても崩れないように、区切りには
-# ふつうの文章に出てこない制御文字を使う。
-FIELD_SEP = "\x1f"  # 項目の区切り（Unit Separator）
-RECORD_SEP = "\x1e"  # 1 件の区切り（Record Separator）
+TIMEOUT_SECONDS = 60
 
 # 1 件の形：リストの名前、件名、期限（なければ空）、旗が付いているか
 APPLESCRIPT = """
