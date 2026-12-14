@@ -2,8 +2,8 @@ import io
 import json
 from datetime import date
 
-from calendar_mcp.calendar_source import Event, parse_output
-from calendar_mcp.reminders_source import FIELD_SEP, RECORD_SEP, Reminder
+from calendar_mcp.calendar_source import FIELD_SEP, RECORD_SEP, Event, parse_output
+from calendar_mcp.reminders_source import Reminder
 from calendar_mcp.reminders_source import parse_output as parse_reminders
 from calendar_mcp.server import Sources, handle, serve
 
@@ -115,11 +115,16 @@ def test_serve_answers_one_line_per_request():
 
 
 def test_parse_output_sorts_by_start():
-    text = (
-        "個人\tB\t2026-10-15T13:00:00\t2026-10-15T14:00:00\tfalse\n"
-        "個人\tA\t2026-10-15T09:00:00\t2026-10-15T10:00:00\tfalse\n"
-    )
-    assert [e.title for e in parse_output(text)] == ["A", "B"]
+    records = [
+        ["個人", "B", "2026-10-15T13:00:00", "2026-10-15T14:00:00", "false"],
+        ["個人", "A\n改行\tタブ", "2026-10-15T09:00:00", "2026-10-15T10:00:00", "false"],
+    ]
+    text = RECORD_SEP.join(FIELD_SEP.join(r) for r in records) + "\n"
+    assert [e.title for e in parse_output(text)] == ["A\n改行\tタブ", "B"]
+
+
+def test_parse_output_of_no_events_is_empty():
+    assert parse_output("\n") == []
 
 
 def call_reminders(arguments: dict, reminders=fake_reminders) -> dict:
