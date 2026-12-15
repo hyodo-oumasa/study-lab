@@ -33,8 +33,17 @@
 | 自分だけ（プロジェクト） | `./CLAUDE.local.md` | 自分（そのプロジェクト） | 起動したとき |
 | サブフォルダー | `./src/api/CLAUDE.md` など | チーム（Git で共有） | そのフォルダーのファイルを扱ったとき |
 
-- **試験での見分け方**：「どこに置けば、誰に、いつ効くか」を、表の 3 つの列で答えられるようにする。
-- **紛らわしいもの**：「つなげて読み込まれる」ので、後から読まれるものが前のものを**消すわけではない**。矛盾する指示があると、Claude はどちらかを選んでしまうことがある。
+- **試験での見分け方**
+  - 「どこに置けば、誰に、いつ効くか」を、表の 3 つの列で答えられるようにする。
+  - 要求を「誰と共有するか」と「どこで効かせるか」の 2 つに分けると、置き場所を選びやすい。
+    - チームの全員と共有する → プロジェクト
+    - 特定のフォルダーで作業するときだけ効かせる → そのサブフォルダー
+    - 自分だけ、すべてのプロジェクトで → 利用者
+    - 自分だけ、このプロジェクトだけで → `CLAUDE.local.md`
+- **紛らわしいもの**
+  - 「つなげて読み込まれる」ので、後から読まれるものが前のものを**消すわけではない**。矛盾する指示があると、Claude はどちらかを選んでしまうことがある。
+  - `.claude/settings.json` は、権限、フック、プラグイン、環境変数などの**動作の設定**を書くファイルで、指示の文章を Claude に読ませる場所ではない。公式ドキュメントは、Claude にいつも守らせたい指示には CLAUDE.md を使うよう案内している。
+  - 設定のファイルは、同じ項目が複数のファイルにあると、優先順位の高いほうが**上書きする**（組織の管理 → コマンドライン → `.claude/settings.local.json` → `.claude/settings.json` → `~/.claude/settings.json` の順に強い）。CLAUDE.md は上書きせずにつなげる。この違いを取り違えない。
 
 ## K2　利用者の CLAUDE.md は、チームに共有されない
 
@@ -178,12 +187,28 @@ packages/web/CLAUDE.md
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="4"
+  question="自分用のテスト環境の URL を、このプロジェクトでだけ Claude に伝えたい。チームのほかのメンバーには配りません。どこに書くのが最もよいですか。"
+  :choices="['自分の ~/.claude/CLAUDE.md', 'リポジトリの直下の CLAUDE.local.md（.gitignore に入れる）', 'リポジトリの .claude/settings.json', 'リポジトリの直下の CLAUDE.md']"
+  answer="B"
+>
+
+「自分だけ」と「このプロジェクトだけ」の 2 つを満たす置き場所を選びます。
+
+- **A（誤り）**：自分だけに効きますが、すべてのプロジェクトに効いてしまいます。
+- **B（正解）**：自分だけの、このプロジェクトのための置き場所です。`.gitignore` に入れて、コミットしません。
+- **C（誤り）**：権限やフックなどの動作の設定を書くファイルで、指示の文章を読ませる場所ではありません。コミットすると、チームにも配られます。
+- **D（誤り）**：Git で共有され、チームの全員に配られます。
+
+</QuizQuestion>
+
 ## 教材で確かめる
 
 | 教材 | 部分 |
 |---|---|
 | Claude Academy「Claude Code 101」 | Claude Code をカスタマイズする（CLAUDE.md） |
-| Claude Academy「Claude Codeを実践する」 | Claude を設定する（無駄のない CLAUDE.md の書き方） |
+| Claude Academy「実践Claude Code」 | CLAUDE.md の書き方 |
 | Udemy「Claude Code カスタマイズ完全ガイド（とまだ）」 | セクション 2「CLAUDE.md - すべての土台」、セクション 3「.claude/rules/ - ルールのモジュール化」 |
 
 Claude Academy の部分は、コースの説明から、このサイトで判断しました。
@@ -192,10 +217,12 @@ Claude Academy の部分は、コースの説明から、このサイトで判�
 
 - Claude Certified Architect – Foundations Exam Guide（Version 1.0、2026 年 7 月）
 - [Manage Claude's memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)
+- [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 10 月 28 日 |
+| 追記 | 2026 年 12 月 15 日。K1 の「試験での見分け方」「紛らわしいもの」（settings.json との違い）と確認問題 4 を、上の 2 つの公式ドキュメントで確かめて足した |
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | 組織（管理）の CLAUDE.md、サブフォルダーの CLAUDE.md、インポート、外のファイルのインポートの承認の画面、`/memory`、`InstructionsLoaded` のフック |
