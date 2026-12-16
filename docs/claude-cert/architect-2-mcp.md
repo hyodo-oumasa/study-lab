@@ -28,6 +28,10 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | transient / validation / permission error | 一時的なエラー / 入力のエラー / 権限のエラー | エラーの種類。やり直して直るかどうかが違う |
 | retryable | やり直してよい | 同じ呼び出しをもう一度試せば、成功する見込みがあること |
 | `tool_choice` | （ツールの選ばせ方） | Messages API で、Claude にツールを使わせるかどうかを決める設定 |
+| `tool_use` block | （ツールを使う依頼） | Claude の応答に入る、「このツールを、この引数で呼んでほしい」という依頼 |
+| `tool_result` block | （ツールの結果） | ツールを実行した結果。次のリクエストで、利用者の発言として Claude に返す |
+| client tool | クライアントツール | 自分で定義し、**自分のアプリケーションで実行する**ツール |
+| server tool | サーバーツール | ウェブ検索のように、**Anthropic の側で実行される**ツール |
 | scope | 範囲 | MCP サーバーの設定が効く範囲（自分だけか、チームで共有するか） |
 | environment variable expansion | 環境変数の展開 | 設定ファイルに `${名前}` と書き、実行するときに環境変数の値に置き換えること |
 | MCP Inspector | MCP Inspector | MCP サーバーを、ブラウザーの画面から手で試すための公式の道具 |
@@ -106,6 +110,12 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 ### 紛らわしいもの
 
 - `any` と `tool` を使うと、Claude はツールの呼び出しの前に説明の文章を書きません。公式ドキュメントによると、Claude Opus 5.5、Claude Sonnet 5.5、Claude Fable 5.1・5.2 などのモデルでは、`any` と `tool` はエラーになります。試験は、試験ガイドの書き方（`any` と `tool` が使える前提）で答えます。
+- **`tool_choice` は、ツールを実行する人を変えない。** 強制しても、返ってくるのは `tool_use` ブロック（呼んでほしいという依頼）までです。クライアントツールは、いつも自分のアプリケーションが実行し、結果を `tool_result` ブロックで返します。Anthropic の側で実行されるのは、ウェブ検索などのサーバーツールだけです。
+- **バッチ処理（Message Batches API）の中では、クライアントツールのやり取りを続けられない。** 試験ガイドの 4.5 は、バッチが 1 つのリクエストの中での複数回のツールのやり取りに対応しないこと（リクエストの途中でツールを実行して結果を返せないこと）を挙げています。バッチの結果に `tool_use` があれば、次のように進めます。
+  1. 結果は送った順に返るとは限らないので、`custom_id`（リクエストごとに付けた名札）で、どのリクエストのものかを特定する
+  2. 自分のアプリケーションでツールを実行する
+  3. 結果を `tool_result` ブロックに入れて、次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）
+- **ツールの結果を前もって予想して書き込むのは誤り。** `tool_result` には、実際に実行した結果を入れます。予想を入れると、Claude は存在しない結果をもとに答えを書きます。
 
 ## 2.4 MCP サーバーの組み込み
 
@@ -536,6 +546,22 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="5"
+  question="Message Batches API で送る 1 つのリクエストに、次の 4 つのツールを渡しました。そのリクエストの処理の途中で、Claude が実行の結果を受け取って答えに使えるのはどれですか。"
+  :choices="['社内の顧客データベースを引く、自作のツール', '自社のサーバーにあるファイルを読む、自作のツール', 'Anthropic のウェブ検索のツール', '自社の在庫の API を呼ぶ、自作のツール']"
+  answer="C"
+>
+
+どこで実行されるかで分けます。バッチの中で、途中で結果が返るのは、Anthropic の側で実行されるサーバーツールだけです。
+
+- **A（誤り）**：自作のツールは、自分のアプリケーションが実行します。バッチの結果に `tool_use` ブロックが返るだけなので、`custom_id` で特定して実行し、結果を付けた次のリクエストを送ります。
+- **B（誤り）**：A と同じく、自分のアプリケーションが実行するクライアントツールです。
+- **C（正解）**：ウェブ検索はサーバーツールで、Anthropic の側で実行されます。バッチの中でも使えます。
+- **D（誤り）**：A と同じく、自分のアプリケーションが実行するクライアントツールです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
@@ -584,6 +610,8 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Model Context Protocol の仕様（2025-11-25 版）：Server Features の概要](https://modelcontextprotocol.io/specification/2025-11-25/server/index)、[Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)、[Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts)
 - [Define tools（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+- [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
+- [Batch processing（Claude Platform Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)
 - [Model Context Protocol入門（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-model-context-protocol)
@@ -591,6 +619,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
+| 追記 | 2026 年 12 月 17 日。用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
