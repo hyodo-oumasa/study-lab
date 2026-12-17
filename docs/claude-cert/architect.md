@@ -52,7 +52,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | — | <span class="nowrap">準備中</span> |
 | 1.5 | Agent SDK のフックで、ツールの呼び出しの横取りと、データの整形を行う | — | <span class="nowrap">準備中</span> |
 | 1.6 | 複雑なワークフローのために、作業の分け方の方針を決める | — | <span class="nowrap">準備中</span> |
-| 1.7 | セッションの状態、再開、分岐を管理する | — | <span class="nowrap">準備中</span> |
+| 1.7 | セッションの状態、再開、分岐を管理する | [分野 1](./architect-1-agents) | <span class="nowrap">公開済み</span> |
 
 ### 出題分野 2：道具の設計と MCP の組み込み（5 課題）
 
@@ -147,7 +147,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 |---|---|---|---|---|
 | 1 | [Claude Code の設定と使い方](./architect-3-claude-code) | 3 | 「Claude Code」のテーマの 01〜11 が、そのまま土台になる | <span class="nowrap">公開済み</span> |
 | 2 | [ツールの設計と MCP](./architect-2-mcp) | 2 | 「Claude Code」のテーマの 08 で、MCP サーバーを作った。道具の作り方は、エージェントの前提になる | <span class="nowrap">公開済み</span> |
-| 3 | エージェントの設計と協調 | 1 | 比重がいちばん大きい。2 で学んだ道具を使って、エージェントを作る | <span class="nowrap">準備中</span> |
+| 3 | [エージェントの設計と協調](./architect-1-agents) | 1 | 比重がいちばん大きい。2 で学んだ道具を使って、エージェントを作る | <span class="nowrap">一部公開</span> |
 | 4 | プロンプトと構造化した出力 | 4 | 出力の形を決める方法の 1 つは、道具の呼び出しの形を使う。1 と 2 の知識を使う | <span class="nowrap">準備中</span> |
 | 5 | コンテキストの管理と信頼性 | 5 | 1、2、4 をまたぐ内容が多い。全体の見直しを兼ねて、最後に学ぶ | <span class="nowrap">準備中</span> |
 
