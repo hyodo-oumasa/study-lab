@@ -230,3 +230,118 @@
     transform: none;
   }
 }
+
+/* 図（インラインの SVG）。明るい表示と暗い表示の両方で読めるようにする */
+.fig {
+  margin: 24px 0;
+  overflow-x: auto;
+}
+
+.fig svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 680px;
+  /* 狭い画面では文字が小さくなりすぎないよう、横にスクロールさせる */
+  min-width: 560px;
+}
+
+.fig figcaption {
+  margin-top: 8px;
+  font-size: 0.875rem;
+  color: var(--vp-c-text-2);
+}
+
+.fig .fig-th {
+  font-size: 14px;
+  font-weight: 500;
+  fill: var(--vp-c-text-1);
+}
+
+.fig .fig-ts {
+  font-size: 12px;
+  fill: var(--vp-c-text-2);
+}
+
+.fig .fig-arr {
+  stroke: var(--vp-c-text-2);
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.fig .fig-head {
+  stroke: var(--vp-c-text-2);
+  fill: none;
+}
+
+.fig .fig-life {
+  stroke: var(--vp-c-text-3);
+  stroke-width: 0.5;
+  stroke-dasharray: 4 4;
+}
+
+.fig .fig-box {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-border);
+  stroke-width: 0.5;
+}
+
+.fig .fig-gray > rect {
+  fill: var(--vp-c-bg-soft);
+  stroke: var(--vp-c-border);
+  stroke-width: 0.5;
+}
+
+.fig .fig-teal > rect {
+  fill: #e1f5ee;
+  stroke: #0f6e56;
+  stroke-width: 0.5;
+}
+
+.fig .fig-teal > .fig-th {
+  fill: #085041;
+}
+
+.fig .fig-teal > .fig-ts {
+  fill: #0f6e56;
+}
+
+.fig .fig-purple > rect {
+  fill: #eeedfe;
+  stroke: #534ab7;
+  stroke-width: 0.5;
+}
+
+.fig .fig-purple > .fig-th {
+  fill: #3c3489;
+}
+
+.fig .fig-purple > .fig-ts {
+  fill: #534ab7;
+}
+
+.dark .fig .fig-teal > rect {
+  fill: #085041;
+  stroke: #5dcaa5;
+}
+
+.dark .fig .fig-teal > .fig-th {
+  fill: #e1f5ee;
+}
+
+.dark .fig .fig-teal > .fig-ts {
+  fill: #9fe1cb;
+}
+
+.dark .fig .fig-purple > rect {
+  fill: #3c3489;
+  stroke: #afa9ec;
+}
+
+.dark .fig .fig-purple > .fig-th {
+  fill: #eeedfe;
+}
+
+.dark .fig .fig-purple > .fig-ts {
+  fill: #cecbf6;
+}
