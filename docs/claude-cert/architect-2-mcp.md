@@ -28,6 +28,10 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | transient / validation / permission error | 一時的なエラー / 入力のエラー / 権限のエラー | エラーの種類。やり直して直るかどうかが違う |
 | retryable | やり直してよい | 同じ呼び出しをもう一度試せば、成功する見込みがあること |
 | `tool_choice` | （ツールの選ばせ方） | Messages API で、Claude にツールを使わせるかどうかを決める設定 |
+| `tool_use` block | （ツールを使う依頼） | Claude の応答に入る、「このツールを、この引数で呼んでほしい」という依頼 |
+| `tool_result` block | （ツールの結果） | ツールを実行した結果。次のリクエストで、利用者の発言として Claude に返す |
+| client tool | クライアントツール | 自分で定義し、**自分のアプリケーションで実行する**ツール |
+| server tool | サーバーツール | ウェブ検索のように、**Anthropic の側で実行される**ツール |
 | scope | 範囲 | MCP サーバーの設定が効く範囲（自分だけか、チームで共有するか） |
 | environment variable expansion | 環境変数の展開 | 設定ファイルに `${名前}` と書き、実行するときに環境変数の値に置き換えること |
 | MCP Inspector | MCP Inspector | MCP サーバーを、ブラウザーの画面から手で試すための公式の道具 |
@@ -98,6 +102,94 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 
 - **最初に必ず呼ばせたいツールがあるときは、`tool` で指定する。** 次の手順は、次のやり取りで処理します。会話の文章ではなく必ずツールを呼ばせたいときは `any` を使います。
 
+### 図で見る：ツールの往復と `tool_choice`
+
+緑はアプリケーションの側、紫は Anthropic の側（Claude）を表します。
+
+<figure class="fig">
+<svg viewBox="0 0 680 460" role="img" aria-labelledby="fig-loop-title">
+<title id="fig-loop-title">クライアントツールの往復。アプリが tools と tool_choice を付けて送り、Claude が tool_use を返し、アプリがツールを実行して tool_result を送り、Claude が最終的な答えを返す</title>
+<defs><marker id="fig-a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-teal"><rect x="50" y="30" width="180" height="44" rx="8"/><text class="fig-th" x="140" y="52" text-anchor="middle" dominant-baseline="central">アプリケーション</text></g>
+<g class="fig-purple"><rect x="430" y="30" width="220" height="44" rx="8"/><text class="fig-th" x="540" y="52" text-anchor="middle" dominant-baseline="central">Anthropic の API（Claude）</text></g>
+<line class="fig-life" x1="140" y1="74" x2="140" y2="225"/><line class="fig-life" x1="140" y1="281" x2="140" y2="430"/><line class="fig-life" x1="540" y1="74" x2="540" y2="430"/>
+<text class="fig-ts" x="340" y="118" text-anchor="middle">① リクエスト：質問・tools・tool_choice</text>
+<line class="fig-arr" x1="140" y1="130" x2="538" y2="130" marker-end="url(#fig-a1)"/>
+<text class="fig-ts" x="340" y="178" text-anchor="middle">② 応答：tool_use（このツールを呼んで）</text>
+<line class="fig-arr" x1="540" y1="190" x2="142" y2="190" marker-end="url(#fig-a1)"/>
+<g class="fig-teal"><rect x="50" y="225" width="180" height="56" rx="8"/><text class="fig-th" x="140" y="243" text-anchor="middle" dominant-baseline="central">③ ツールを実行</text><text class="fig-ts" x="140" y="263" text-anchor="middle" dominant-baseline="central">自作のツールなど</text></g>
+<text class="fig-ts" x="340" y="318" text-anchor="middle">④ リクエスト：tool_result（実行の結果）</text>
+<line class="fig-arr" x1="140" y1="330" x2="538" y2="330" marker-end="url(#fig-a1)"/>
+<text class="fig-ts" x="340" y="388" text-anchor="middle">⑤ 応答：最終的な答え</text>
+<line class="fig-arr" x1="540" y1="400" x2="142" y2="400" marker-end="url(#fig-a1)"/>
+</svg>
+<figcaption>図 1　クライアントツールの往復。<code>tool_choice</code> は ① に入る「頼み方の指定」（アプリ → Claude）、<code>tool_use</code> は ② で返る「頼みごとそのもの」（Claude → アプリ）。③ を実行するのは、いつもアプリケーション。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 380" role="img" aria-labelledby="fig-values-title">
+<title id="fig-values-title">tool_choice の 4 つの値と Claude の応答。auto は文章か tool_use、any はどれかのツールの tool_use、tool は指定したツールの tool_use、none は文章だけ</title>
+<defs><marker id="fig-a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-teal"><rect x="40" y="40" width="220" height="56" rx="8"/><text class="fig-th" x="150" y="58" text-anchor="middle" dominant-baseline="central">auto（既定）</text><text class="fig-ts" x="150" y="78" text-anchor="middle" dominant-baseline="central">使うかは Claude が決める</text></g>
+<line class="fig-arr" x1="260" y1="68" x2="318" y2="68" marker-end="url(#fig-a2)"/>
+<g class="fig-purple"><rect x="320" y="40" width="320" height="56" rx="8"/><text class="fig-th" x="480" y="58" text-anchor="middle" dominant-baseline="central">文章 か tool_use</text><text class="fig-ts" x="480" y="78" text-anchor="middle" dominant-baseline="central">ツールを使わないこともある</text></g>
+<g class="fig-teal"><rect x="40" y="122" width="220" height="56" rx="8"/><text class="fig-th" x="150" y="140" text-anchor="middle" dominant-baseline="central">any</text><text class="fig-ts" x="150" y="160" text-anchor="middle" dominant-baseline="central">どれかを必ず頼む</text></g>
+<line class="fig-arr" x1="260" y1="150" x2="318" y2="150" marker-end="url(#fig-a2)"/>
+<g class="fig-purple"><rect x="320" y="122" width="320" height="56" rx="8"/><text class="fig-th" x="480" y="140" text-anchor="middle" dominant-baseline="central">tool_use（どれかは Claude が選ぶ）</text><text class="fig-ts" x="480" y="160" text-anchor="middle" dominant-baseline="central">文章だけの返事はしない</text></g>
+<g class="fig-teal"><rect x="40" y="204" width="220" height="56" rx="8"/><text class="fig-th" x="150" y="222" text-anchor="middle" dominant-baseline="central">tool（名前を指定）</text><text class="fig-ts" x="150" y="242" text-anchor="middle" dominant-baseline="central">このツールを必ず頼む</text></g>
+<line class="fig-arr" x1="260" y1="232" x2="318" y2="232" marker-end="url(#fig-a2)"/>
+<g class="fig-purple"><rect x="320" y="204" width="320" height="56" rx="8"/><text class="fig-th" x="480" y="222" text-anchor="middle" dominant-baseline="central">tool_use（指定したツール）</text><text class="fig-ts" x="480" y="242" text-anchor="middle" dominant-baseline="central">例：extract_metadata</text></g>
+<g class="fig-teal"><rect x="40" y="286" width="220" height="56" rx="8"/><text class="fig-th" x="150" y="304" text-anchor="middle" dominant-baseline="central">none</text><text class="fig-ts" x="150" y="324" text-anchor="middle" dominant-baseline="central">ツールを頼ませない</text></g>
+<line class="fig-arr" x1="260" y1="314" x2="318" y2="314" marker-end="url(#fig-a2)"/>
+<g class="fig-purple"><rect x="320" y="286" width="320" height="56" rx="8"/><text class="fig-th" x="480" y="304" text-anchor="middle" dominant-baseline="central">文章だけ</text><text class="fig-ts" x="480" y="324" text-anchor="middle" dominant-baseline="central">ツールは呼ばない</text></g>
+</svg>
+<figcaption>図 2　<code>tool_choice</code> の値と、Claude の応答。どの値でも、ツールを実行するのはアプリケーション。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 378" role="img" aria-labelledby="fig-usage-title">
+<title id="fig-usage-title">tool_choice の 2 つの使い方。最初の手順を決める使い方と、構造化出力の使い方</title>
+<defs><marker id="fig-a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-gray"><rect x="40" y="40" width="290" height="298" rx="20"/><text class="fig-th" x="60" y="64">使い方 1：最初の手順を決める</text></g>
+<g class="fig-gray"><rect x="350" y="40" width="290" height="298" rx="20"/><text class="fig-th" x="370" y="64">使い方 2：構造化出力</text></g>
+<g class="fig-teal"><rect x="60" y="90" width="250" height="56" rx="8"/><text class="fig-th" x="185" y="108" text-anchor="middle" dominant-baseline="central">1 回目：tool を指定</text><text class="fig-ts" x="185" y="128" text-anchor="middle" dominant-baseline="central">extract_metadata を強制</text></g>
+<line class="fig-arr" x1="185" y1="146" x2="185" y2="174" marker-end="url(#fig-a3)"/>
+<g class="fig-purple"><rect x="60" y="176" width="250" height="56" rx="8"/><text class="fig-th" x="185" y="194" text-anchor="middle" dominant-baseline="central">tool_use が返る</text><text class="fig-ts" x="185" y="214" text-anchor="middle" dominant-baseline="central">アプリが実行して結果を返す</text></g>
+<line class="fig-arr" x1="185" y1="232" x2="185" y2="260" marker-end="url(#fig-a3)"/>
+<g class="fig-teal"><rect x="60" y="262" width="250" height="56" rx="8"/><text class="fig-th" x="185" y="280" text-anchor="middle" dominant-baseline="central">2 回目：auto に戻す</text><text class="fig-ts" x="185" y="300" text-anchor="middle" dominant-baseline="central">次の手順は Claude が判断</text></g>
+<g class="fig-teal"><rect x="370" y="90" width="250" height="56" rx="8"/><text class="fig-th" x="495" y="108" text-anchor="middle" dominant-baseline="central">any か tool を指定</text><text class="fig-ts" x="495" y="128" text-anchor="middle" dominant-baseline="central">抽出用のツールを渡す</text></g>
+<line class="fig-arr" x1="495" y1="146" x2="495" y2="174" marker-end="url(#fig-a3)"/>
+<g class="fig-purple"><rect x="370" y="176" width="250" height="56" rx="8"/><text class="fig-th" x="495" y="194" text-anchor="middle" dominant-baseline="central">tool_use の input</text><text class="fig-ts" x="495" y="214" text-anchor="middle" dominant-baseline="central">＝ スキーマどおりの JSON</text></g>
+<line class="fig-arr" x1="495" y1="232" x2="495" y2="260" marker-end="url(#fig-a3)"/>
+<g class="fig-teal"><rect x="370" y="262" width="250" height="56" rx="8"/><text class="fig-th" x="495" y="280" text-anchor="middle" dominant-baseline="central">アプリは input を読む</text><text class="fig-ts" x="495" y="300" text-anchor="middle" dominant-baseline="central">実行するものはない</text></g>
+</svg>
+<figcaption>図 3　試験ガイドに出てくる 2 つの使い方。使い方 1 は、最初の 1 回だけ <code>tool</code> で強制し、次の回からは Claude に任せる。使い方 2 は、ツールの入力のスキーマを「取り出したいデータの形」として作り、<code>tool_use</code> の input を答えとして読む。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 346" role="img" aria-labelledby="fig-batch-title">
+<title id="fig-batch-title">バッチ処理での、クライアントツールとサーバーツールの場所。サーバーツールはバッチの中で実行されるが、クライアントツールは tool_use で止まり、アプリが実行して tool_result を付けて送り直す</title>
+<defs><marker id="fig-a4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-teal"><rect x="40" y="40" width="250" height="266" rx="20"/><text class="fig-th" x="60" y="64">アプリケーション（手元）</text></g>
+<g class="fig-purple"><rect x="390" y="40" width="250" height="266" rx="20"/><text class="fig-th" x="410" y="64">Anthropic</text></g>
+<rect class="fig-box" x="60" y="80" width="210" height="100" rx="8"/><text class="fig-th" x="165" y="118" text-anchor="middle" dominant-baseline="central">アプリのコード</text><text class="fig-ts" x="165" y="142" text-anchor="middle" dominant-baseline="central">custom_id で照合</text>
+<rect class="fig-box" x="410" y="80" width="210" height="100" rx="8"/><text class="fig-th" x="515" y="118" text-anchor="middle" dominant-baseline="central">バッチ処理</text><text class="fig-ts" x="515" y="142" text-anchor="middle" dominant-baseline="central">預かって、あとで返す</text>
+<text class="fig-ts" x="340" y="92" text-anchor="middle">① 送る</text>
+<line class="fig-arr" x1="270" y1="102" x2="408" y2="102" marker-end="url(#fig-a4)"/>
+<text class="fig-ts" x="340" y="122" text-anchor="middle">② tool_use</text>
+<line class="fig-arr" x1="410" y1="132" x2="272" y2="132" marker-end="url(#fig-a4)"/>
+<text class="fig-ts" x="340" y="152" text-anchor="middle">④ tool_result</text>
+<line class="fig-arr" x1="270" y1="162" x2="408" y2="162" marker-end="url(#fig-a4)"/>
+<rect class="fig-box" x="60" y="230" width="210" height="56" rx="8"/><text class="fig-th" x="165" y="248" text-anchor="middle" dominant-baseline="central">自作のツール</text><text class="fig-ts" x="165" y="268" text-anchor="middle" dominant-baseline="central">クライアントツール</text>
+<rect class="fig-box" x="410" y="230" width="210" height="56" rx="8"/><text class="fig-th" x="515" y="248" text-anchor="middle" dominant-baseline="central">web_search</text><text class="fig-ts" x="515" y="268" text-anchor="middle" dominant-baseline="central">サーバーツール</text>
+<line class="fig-arr" x1="165" y1="184" x2="165" y2="226" marker-start="url(#fig-a4)" marker-end="url(#fig-a4)"/>
+<text class="fig-ts" x="177" y="209">③ 実行</text>
+<line class="fig-arr" x1="515" y1="184" x2="515" y2="226" marker-start="url(#fig-a4)" marker-end="url(#fig-a4)"/>
+<text class="fig-ts" x="527" y="209">中で実行</text>
+</svg>
+<figcaption>図 4　バッチ処理とツールの場所。サーバーツールは Anthropic の中で実行されるので、バッチの中でも結果まで進む。クライアントツールは ② の <code>tool_use</code> で止まって返るので、<code>custom_id</code> でどのリクエストかを照合し、③ アプリで実行して、④ <code>tool_result</code> を付けた次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）。</figcaption>
+</figure>
+
 ### 試験での見分け方
 
 - 「必ずツールを呼ばせたい」「特定のツールを最初に呼ばせたい」場面では、プロンプトでお願いする選択肢より、`tool_choice` の設定を選ぶ。
@@ -106,6 +198,12 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 ### 紛らわしいもの
 
 - `any` と `tool` を使うと、Claude はツールの呼び出しの前に説明の文章を書きません。公式ドキュメントによると、Claude Opus 5.5、Claude Sonnet 5.5、Claude Fable 5.1・5.2 などのモデルでは、`any` と `tool` はエラーになります。試験は、試験ガイドの書き方（`any` と `tool` が使える前提）で答えます。
+- **`tool_choice` は、ツールを実行する人を変えない。** 強制しても、返ってくるのは `tool_use` ブロック（呼んでほしいという依頼）までです。クライアントツールは、いつも自分のアプリケーションが実行し、結果を `tool_result` ブロックで返します。Anthropic の側で実行されるのは、ウェブ検索などのサーバーツールだけです。
+- **バッチ処理（Message Batches API）の中では、クライアントツールのやり取りを続けられない。** 試験ガイドの 4.5 は、バッチが 1 つのリクエストの中での複数回のツールのやり取りに対応しないこと（リクエストの途中でツールを実行して結果を返せないこと）を挙げています。バッチの結果に `tool_use` があれば、次のように進めます。
+  1. 結果は送った順に返るとは限らないので、`custom_id`（リクエストごとに付けた名札）で、どのリクエストのものかを特定する
+  2. 自分のアプリケーションでツールを実行する
+  3. 結果を `tool_result` ブロックに入れて、次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）
+- **ツールの結果を前もって予想して書き込むのは誤り。** `tool_result` には、実際に実行した結果を入れます。予想を入れると、Claude は存在しない結果をもとに答えを書きます。
 
 ## 2.4 MCP サーバーの組み込み
 
@@ -536,6 +634,22 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="5"
+  question="Message Batches API で送る 1 つのリクエストに、次の 4 つのツールを渡しました。そのリクエストの処理の途中で、Claude が実行の結果を受け取って答えに使えるのはどれですか。"
+  :choices="['社内の顧客データベースを引く、自作のツール', '自社のサーバーにあるファイルを読む、自作のツール', 'Anthropic のウェブ検索のツール', '自社の在庫の API を呼ぶ、自作のツール']"
+  answer="C"
+>
+
+どこで実行されるかで分けます。バッチの中で、途中で結果が返るのは、Anthropic の側で実行されるサーバーツールだけです。
+
+- **A（誤り）**：自作のツールは、自分のアプリケーションが実行します。バッチの結果に `tool_use` ブロックが返るだけなので、`custom_id` で特定して実行し、結果を付けた次のリクエストを送ります。
+- **B（誤り）**：A と同じく、自分のアプリケーションが実行するクライアントツールです。
+- **C（正解）**：ウェブ検索はサーバーツールで、Anthropic の側で実行されます。バッチの中でも使えます。
+- **D（誤り）**：A と同じく、自分のアプリケーションが実行するクライアントツールです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
@@ -584,6 +698,8 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Model Context Protocol の仕様（2025-11-25 版）：Server Features の概要](https://modelcontextprotocol.io/specification/2025-11-25/server/index)、[Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)、[Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts)
 - [Define tools（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+- [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
+- [Batch processing（Claude Platform Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)
 - [Model Context Protocol入門（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-model-context-protocol)
@@ -591,6 +707,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
