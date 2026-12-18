@@ -2,13 +2,13 @@
 
 [Claude Certified Architect – Foundations](./architect) の出題分野 1「エージェントの設計と協調（Agentic Architecture & Orchestration）」の解説です。比重は 27%（60 問のうち約 16 問）で、5 つの出題分野の中でいちばん大きい分野です。
 
-このページは、まず課題 1.7（セッションの状態、再開、分岐）から書いています。ほかの課題は、問題演習で出てきたものから順に足します。
+このページは、課題 1.1 の一部（ツールの結果の返し方）と、課題 1.7（セッションの状態、再開、分岐）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
 
 ## この出題分野の課題
 
 | 課題 | 内容 | 関係するページ |
 |---|---|---|
-| 1.1 | エージェントループを設計して、実装する | 準備中 |
+| 1.1 | エージェントループを設計して、実装する | このページ（一部） |
 | 1.2 | 調整役とサブエージェントで、複数のエージェントを協調させる | 準備中 |
 | 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | 準備中 |
 | 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | 準備中 |
@@ -23,6 +23,13 @@
 | Agent SDK | Agent SDK | Claude を使ったエージェントを、プログラムで作るための道具（Claude Agent SDK） |
 | coordinator | 調整役 | 仕事を分けて、サブエージェントに任せるエージェント |
 | subagent | サブエージェント | 調整役から、仕事の一部を任される別の Claude |
+| agentic loop | エージェントループ | Claude にリクエストを送り、頼まれたツールを実行して結果を返す、という往復を、Claude の答えが終わるまで繰り返す仕組み |
+| message / `role` | メッセージ / 役割 | 会話の 1 回分の発言。`role` が `user`（アプリケーションの側）か `assistant`（Claude）かで、だれの発言かを表す |
+| content block | ブロック | 1 つのメッセージの中身（`content`）に並ぶ部品。`text`、`tool_use`、`tool_result` などがある |
+| `stop_reason` | （止まった理由） | Claude の応答が止まった理由。`"tool_use"` はツールの実行を頼んで止まったこと、`"end_turn"` は答えが終わったことを表す |
+| `tool_use` / `tool_result` | （ツールを使う依頼 / ツールの結果） | `tool_use` は Claude の「このツールを、この引数で呼んで」という依頼。`tool_result` は、アプリケーションが実行した結果 |
+| `tool_use_id` | （依頼の番号） | `tool_result` に書く、対応する `tool_use` の `id`。どの依頼への結果かを結び付ける |
+| parallel tool use | 並列のツール呼び出し | Claude が 1 つの応答で、複数の `tool_use` を返すこと |
 | session | セッション | 1 つの会話の流れ。やり取りの履歴は、ツールの結果も含めて保存され、あとで続きから始められる |
 | session ID | セッション ID | セッションを見分けるための番号。再開や分岐のときに指定する |
 | continue | （直近の続き） | 今のフォルダで、いちばん新しいセッションを続けること。ID は要らない |
@@ -32,6 +39,107 @@
 | structured summary | 構造化した要約 | 新しいセッションに渡す、項目の決まったメモ。有効な判断、捨てた判断、確かめ直すものなどを分けて書く |
 | corpus | コーパス | 調べる対象として集めた文書の全体 |
 | index / re-index | インデックス / 再インデックス | どの文書に何が書いてあるかを、検索しやすい形にまとめた表。再インデックスは、その表を作り直すこと。作り直すと、同じ検索でも結果が変わることがある |
+
+## 1.1 エージェントループ（ツールの結果の返し方）
+
+この節は、課題 1.1 のうち、ツールの結果を会話の履歴に足す方法だけを扱います。
+
+### 要点
+
+- **エージェントループの 1 周は、次のとおり。** 試験ガイドの言葉では「リクエストの送信、`stop_reason` の確認、要求されたツールの実行、次の反復のための結果の返却」です。
+  1. アプリケーションが、Claude にリクエストを送る。
+  2. 応答の `stop_reason` を見る。`"tool_use"` ならツールの実行を頼まれているので、続ける。`"end_turn"` なら、Claude の答えが終わったので、ループを終える。
+  3. アプリケーションが、頼まれたツールを実行する。
+  4. 結果を会話の履歴に足して、次のリクエストを送る（1 に戻る）。
+- **ツールの結果は、会話の履歴に足して返す。** Claude は、履歴に入った結果を読んで、次に何をするかを決めます。結果を要約した文章だけを新しい会話で送ると、Claude は、どの依頼に対するどの結果なのか、ツールが実行されたのかどうかが分かりません。
+- **結果の返し方には、3 つの決まりがある。**
+  - **役割**：`tool_result` ブロックは、`user` のメッセージに入れる。ツールを実行したのはアプリケーションなので、アプリケーションの側の発言として返します。
+  - **順番**：`tool_use` を含む `assistant` のメッセージを、応答のまま履歴に残し、その直後に `tool_result` の `user` メッセージを置く。間に別のメッセージは挟めません。同じメッセージの中でも `tool_result` を先頭に並べ、文章を添えるならその後ろに置きます。文章を先に置くと、API は 400 エラーを返します。
+  - **数**：1 つの応答に `tool_use` が複数あったら（並列のツール呼び出し）、すべての結果を 1 つの `user` メッセージにまとめる。`tool_use` 1 つにつき、`tool_use_id` で対応付けた `tool_result` を 1 つ返します。ツールが失敗したときも、`is_error: true` を付けて返します。
+- **結果を別々の `user` メッセージに分けると、並列の呼び出しが減る。** 公式ドキュメントは、この形を誤った例として挙げ、Claude に並列の呼び出しを避けるよう「教えてしまう」と書いています。
+- **並列の呼び出しを止めたいときは、設定で止める。** `tool_choice` の中に `disable_parallel_tool_use: true` を入れます。`auto` なら、1 つの応答で呼ぶツールは多くても 1 つになります。
+
+**メッセージの中身の例**（`input` と `content` は省略）
+
+```json
+[
+  {"role": "user", "content": "請求書の情報を抽出して"},
+  {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "toolu_A", "name": "validate_invoice", "input": {}},
+    {"type": "tool_use", "id": "toolu_B", "name": "validate_invoice", "input": {}}
+  ]},
+  {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "toolu_A", "content": "..."},
+    {"type": "tool_result", "tool_use_id": "toolu_B", "content": "..."}
+  ]}
+]
+```
+
+### 図で見る：並列のツール呼び出しと結果の並び
+
+緑はアプリケーションが送る `user` のメッセージ、紫は Claude が返す `assistant` のメッセージです。アプリケーションと Claude の往復の全体は、分野 2 の[図 1](./architect-2-mcp#図で見る-ツールの往復と-tool-choice) を見てください。
+
+<figure class="fig">
+<svg viewBox="0 0 680 504" role="img" aria-labelledby="fig-parallel-title">
+<title id="fig-parallel-title">並列のツール呼び出しのメッセージの並び。user の依頼、tool_use を 2 つ含む assistant の応答、tool_result を 2 つ含む 1 つの user メッセージ、次の assistant の応答の順に並ぶ</title>
+<defs><marker id="fig-p1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-teal"><rect x="40" y="40" width="600" height="44" rx="8"/><text class="fig-th" x="340" y="62" text-anchor="middle" dominant-baseline="central">① user：請求書の情報を抽出して（text）</text></g>
+<line class="fig-arr" x1="340" y1="84" x2="340" y2="108" marker-end="url(#fig-p1)"/>
+<g class="fig-purple"><rect x="40" y="112" width="600" height="126" rx="12"/><text class="fig-th" x="60" y="136" dominant-baseline="central">② assistant（stop_reason: "tool_use"）</text></g>
+<rect class="fig-box" x="70" y="158" width="260" height="56" rx="8"/><text class="fig-th" x="200" y="176" text-anchor="middle" dominant-baseline="central">tool_use：validate_invoice</text><text class="fig-ts" x="200" y="196" text-anchor="middle" dominant-baseline="central">id: toolu_A</text>
+<rect class="fig-box" x="350" y="158" width="260" height="56" rx="8"/><text class="fig-th" x="480" y="176" text-anchor="middle" dominant-baseline="central">tool_use：validate_invoice</text><text class="fig-ts" x="480" y="196" text-anchor="middle" dominant-baseline="central">id: toolu_B</text>
+<line class="fig-arr" x1="340" y1="238" x2="340" y2="262" marker-end="url(#fig-p1)"/>
+<g class="fig-teal"><rect x="40" y="266" width="600" height="126" rx="12"/><text class="fig-th" x="60" y="290" dominant-baseline="central">③ user（結果は 1 つのメッセージにまとめる）</text></g>
+<rect class="fig-box" x="70" y="312" width="170" height="56" rx="8"/><text class="fig-th" x="155" y="330" text-anchor="middle" dominant-baseline="central">tool_result</text><text class="fig-ts" x="155" y="350" text-anchor="middle" dominant-baseline="central">tool_use_id: toolu_A</text>
+<rect class="fig-box" x="255" y="312" width="170" height="56" rx="8"/><text class="fig-th" x="340" y="330" text-anchor="middle" dominant-baseline="central">tool_result</text><text class="fig-ts" x="340" y="350" text-anchor="middle" dominant-baseline="central">tool_use_id: toolu_B</text>
+<rect class="fig-box" x="440" y="312" width="170" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="525" y="330" text-anchor="middle" dominant-baseline="central">text（任意）</text><text class="fig-ts" x="525" y="350" text-anchor="middle" dominant-baseline="central">置くなら最後</text>
+<line class="fig-arr" x1="340" y1="392" x2="340" y2="416" marker-end="url(#fig-p1)"/>
+<g class="fig-purple"><rect x="40" y="420" width="600" height="44" rx="8"/><text class="fig-th" x="340" y="442" text-anchor="middle" dominant-baseline="central">④ assistant：検証の結果を見て、次の抽出に進む</text></g>
+</svg>
+<figcaption>図 1　並列のツール呼び出しのメッセージの並び。② の <code>tool_use</code> 2 つと、③ の <code>tool_result</code> 2 つが、同じ id で 1 対 1 に結び付く。② を応答のまま履歴に残し、③ をその直後に置く。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 540" role="img" aria-labelledby="fig-wrong-title">
+<title id="fig-wrong-title">tool_result の返し方の比較。正しい形は、結果 2 つを 1 つの user メッセージで返す。誤った形は、user を分ける、assistant に入れる、要約の文章を先に送る、tool_use を履歴から捨てて要約だけで始める</title>
+<text class="fig-th" x="40" y="48">正しい形：結果 2 つを、1 つの user メッセージで返す</text>
+<g class="fig-purple"><rect x="40" y="60" width="180" height="56" rx="8"/><text class="fig-th" x="130" y="78" text-anchor="middle" dominant-baseline="central">assistant</text><text class="fig-ts" x="130" y="98" text-anchor="middle" dominant-baseline="central">tool_use ×2</text></g>
+<g class="fig-teal"><rect x="240" y="60" width="180" height="56" rx="8"/><text class="fig-th" x="330" y="78" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="330" y="98" text-anchor="middle" dominant-baseline="central">result A・result B</text></g>
+<text class="fig-th" x="40" y="148">誤り：結果ごとに user を分ける（並列の呼び出しが減る）</text>
+<g class="fig-purple"><rect x="40" y="160" width="180" height="56" rx="8"/><text class="fig-th" x="130" y="178" text-anchor="middle" dominant-baseline="central">assistant</text><text class="fig-ts" x="130" y="198" text-anchor="middle" dominant-baseline="central">tool_use ×2</text></g>
+<g class="fig-teal"><rect x="240" y="160" width="180" height="56" rx="8"/><text class="fig-th" x="330" y="178" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="330" y="198" text-anchor="middle" dominant-baseline="central">result A</text></g>
+<g class="fig-teal"><rect x="440" y="160" width="180" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="530" y="178" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="530" y="198" text-anchor="middle" dominant-baseline="central">result B</text></g>
+<text class="fig-th" x="40" y="248">誤り：結果を assistant に入れる（役割が逆）</text>
+<g class="fig-purple"><rect x="40" y="260" width="180" height="56" rx="8"/><text class="fig-th" x="130" y="278" text-anchor="middle" dominant-baseline="central">assistant</text><text class="fig-ts" x="130" y="298" text-anchor="middle" dominant-baseline="central">tool_use ×2</text></g>
+<g class="fig-purple"><rect x="240" y="260" width="180" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="330" y="278" text-anchor="middle" dominant-baseline="central">assistant</text><text class="fig-ts" x="330" y="298" text-anchor="middle" dominant-baseline="central">result A・result B</text></g>
+<text class="fig-th" x="40" y="348">誤り：要約の文章を先に送る（結果の前に挟めない）</text>
+<g class="fig-purple"><rect x="40" y="360" width="180" height="56" rx="8"/><text class="fig-th" x="130" y="378" text-anchor="middle" dominant-baseline="central">assistant</text><text class="fig-ts" x="130" y="398" text-anchor="middle" dominant-baseline="central">tool_use ×2</text></g>
+<g class="fig-teal"><rect x="240" y="360" width="180" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="330" y="378" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="330" y="398" text-anchor="middle" dominant-baseline="central">要約の文章</text></g>
+<g class="fig-teal"><rect x="440" y="360" width="180" height="56" rx="8"/><text class="fig-th" x="530" y="378" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="530" y="398" text-anchor="middle" dominant-baseline="central">result A・result B</text></g>
+<text class="fig-th" x="40" y="448">誤り：要約だけで新しく始める（対応が消える）</text>
+<rect class="fig-box" x="40" y="460" width="180" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="130" y="478" text-anchor="middle" dominant-baseline="central">（tool_use なし）</text><text class="fig-ts" x="130" y="498" text-anchor="middle" dominant-baseline="central">履歴から消えた</text>
+<g class="fig-teal"><rect x="240" y="460" width="180" height="56" rx="8"/><text class="fig-th" x="330" y="478" text-anchor="middle" dominant-baseline="central">user</text><text class="fig-ts" x="330" y="498" text-anchor="middle" dominant-baseline="central">要約の文章だけ</text></g>
+</svg>
+<figcaption>図 2　<code>tool_result</code> の返し方の比較。点線の箱が、決まりを破っている場所。</figcaption>
+</figure>
+
+### 試験での見分け方
+
+ツールの結果の返し方を問う問題では、`tool_use` を含む応答の次に何が来るかだけを見ます。
+
+1. `tool_use` を含む `assistant` の応答が、履歴に残っているか。残っていなければ、結果を対応付けられない。
+2. 次のメッセージは `user` か。`assistant` なら、役割の誤り。
+3. 先頭は `tool_result` か。要約などの文章が先に来ていたら、順番の誤り。
+4. 結果は 1 つのメッセージにまとまっているか。分かれていたら、数の誤り。
+
+### 紛らわしいもの
+
+- **結果を文章で補足すること自体は、誤りではない。** 誤りなのは、置き場所です。文章は、`tool_result` と同じ `user` メッセージの、`tool_result` の後ろに置きます。
+- **`tool_use_id` で対応付けても、`assistant` のメッセージに入れたら誤り。** 対応付けと役割は、別の決まりです。
+- **ループを終える合図は、`stop_reason` で判断する。** 試験ガイドは、次のやり方を避けるべきものとして挙げています。
+  - Claude の文章に「完了しました」などの言葉があるかを読み取って、終わりを判断する
+  - 決めた回数でループを打ち切ることを、主な止め方にする
+  - 応答に文章が含まれているかどうかで、完了を判断する
 
 ## 1.7 セッションの状態、再開、分岐
 
@@ -78,7 +186,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 <g class="fig-gray"><rect class="fig-box" x="300" y="160" width="350" height="72" rx="8"/><text class="fig-th" x="475" y="184" text-anchor="middle" dominant-baseline="central">fork（履歴をコピーして分岐）</text><text class="fig-ts" x="475" y="210" text-anchor="middle" dominant-baseline="central">新しい ID。中身は昨日の履歴のコピー</text></g>
 <g class="fig-teal"><rect x="300" y="290" width="350" height="92" rx="8"/><text class="fig-th" x="475" y="314" text-anchor="middle" dominant-baseline="central">新しいセッション＋構造化した要約</text><text class="fig-ts" x="475" y="340" text-anchor="middle" dominant-baseline="central">要約で選んだ判断だけを渡す</text><text class="fig-ts" x="475" y="362" text-anchor="middle" dominant-baseline="central">観測結果は、ツールを実行し直して取る</text></g>
 </svg>
-<figcaption>図 1　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
+<figcaption>図 3　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
 </figure>
 
 ### 試験での見分け方
@@ -150,8 +258,26 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="3"
+  question="Claude が stop_reason を &quot;tool_use&quot; にして止まり、1 つの応答の中に、在庫を調べるツールと、価格を調べるツールの呼び出しを 1 つずつ入れてきました。アプリケーションは両方を実行しました。次のリクエストの作り方として、最もよいものはどれですか。"
+  :choices="['2 つの結果を文章にまとめ、新しい会話の最初の user メッセージとして送る', 'Claude の応答を assistant のメッセージとして履歴に残し、その直後に、tool_use_id で対応付けた tool_result を 2 つ入れた user メッセージを 1 つ足す', 'Claude の応答を履歴に残し、在庫の結果を入れた user メッセージと、価格の結果を入れた user メッセージを、順に 2 つ足す', 'Claude の応答を履歴に残し、user メッセージの先頭に「2 つとも実行しました」という文章を置き、その後ろに tool_result を 2 つ並べる']"
+  answer="B"
+>
+
+ツールの結果の、役割・順番・数を確かめる問題です。
+
+- **A（誤り）**：`tool_use` が履歴に残らないので、Claude は、どの結果がどの依頼のものかを結び付けられません。
+- **B（正解）**：`user` の役割で、`tool_use` の直後に、1 つのメッセージにまとめて返しています。
+- **C（誤り）**：結果を別々のメッセージに分けています。公式ドキュメントは、この形を誤りとし、Claude が並列の呼び出しを避けるようになると書いています。
+- **D（誤り）**：文章が `tool_result` より先にあります。文章は、`tool_result` の後ろに置きます。先に置くと、API は 400 エラーを返します。
+
+</QuizQuestion>
+
 ## まとめ
 
+- エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
+- ツールの結果は、`tool_use` を含む応答を履歴に残し、その直後の 1 つの `user` メッセージに、`tool_use_id` で対応付けた `tool_result` を先頭から並べて返す。文章を添えるなら後ろに置く。
 - セッションの続きを始める方法は、continue（直近）、resume（ID や名前を指定）、fork（履歴をコピーして分岐）の 3 つ。どれも過去の履歴をまるごと持ち込む。
 - 以前の文脈がおおむね有効なら resume し、変わったファイルを伝える。
 - 以前のツールの結果が古いなら、構造化した要約を渡して新しいセッションを始め、データを読みに行くツールを実行し直す。
@@ -164,6 +290,9 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 
 | 課題 | 試験ガイドの項目（要約） | 確かめた公式ドキュメント | このページの節 |
 |---|---|---|---|
+| 1.1 | エージェントループの 1 周（リクエストの送信、`stop_reason` の確認、ツールの実行、結果の返却）。`"tool_use"` なら続け、`"end_turn"` なら終える | Handle tool calls | 1.1 の要点 |
+| 1.1 | Claude が次の手を推論できるように、ツールの結果を会話の履歴に足す | Handle tool calls、Parallel tool use | 1.1 の要点、図 1・2、確認問題 3 |
+| 1.1 | 終わりの判断に、文章の言葉の読み取り、回数の上限（主な止め方として）、文章の有無を使わない | （公式ドキュメントでは見つけていない） | 1.1 の紛らわしいもの |
 | 1.7 | 名前付きのセッションを、`--resume <名前>` で再開する | Manage sessions、CLI reference | 1.7 の要点 |
 | 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions | 1.7 の要点、確認問題 2 |
 | 1.7 | コードが変わったあとに再開するときは、前に分析したファイルの変更を伝え、対象を絞って分析し直させる | （公式ドキュメントでは見つけていない） | 1.7 の要点、確認問題 1 |
@@ -174,6 +303,8 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 ## 確認の記録
 
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
+- [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+- [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions)
 - [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)
@@ -182,3 +313,4 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない |
