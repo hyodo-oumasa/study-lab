@@ -39,6 +39,7 @@
 | non-interactive mode (`-p`) | 対話なしの実行 | 人が入力せずに、1 回の指示で Claude Code を動かす |
 | structured output | 構造化した出力 | 決まった形（JSON など）で返す出力 |
 | JSON Schema | JSON スキーマ | JSON の形（項目の名前、種類、必須かどうか）を定める書き方 |
+| metadata | メタデータ | 答えそのものではなく、実行についての記録（セッションの ID、時間、費用など） |
 
 ## 3.1 CLAUDE.md の階層
 
@@ -215,6 +216,51 @@ CI で使うときの注意点は、次のとおりです。
 - **`structured_output` がないこともある。** Claude が依頼を断った場合などは、`structured_output` が入らない。スクリプトで使う前に、項目があるかを確かめる。
 - **`-p` では、フォルダーの信頼の確認が出ない。** `--bare` を付けないと、プロジェクトの `.claude/settings.json` のフックや、`.mcp.json` の MCP サーバーが、確認なしで動く。知らないリポジトリで動かすときは、特に気をつける。
 - **`--bare` を付けると、CLAUDE.md も読み込まれない。** CI の Claude に、テストの決まりや見直しの基準を伝える手段は、ふつうは CLAUDE.md です。`--bare` を付ける場合は、必要な決まりを `--append-system-prompt` などで明示的に渡します。
+
+### 結果の受け取り方の選び方
+
+`-p` で動かした結果は、使い道に合わせて受け取り方を選びます。
+
+| 使い道 | 受け取り方 |
+|---|---|
+| 人が読む（ログに残す、要約を読む） | `text`（何も指定しないとき） |
+| プログラムが、費用や時間などの記録も一緒に読む | `--output-format json` |
+| プログラムが、決まった項目の答えを読む | `--output-format json` と `--json-schema` |
+| 動いている途中の様子を、すぐに画面へ出す | `--output-format stream-json` |
+
+`--output-format json` と `--json-schema` を一緒に使うと、1 つの JSON の中に、答えと、実行の記録（メタデータ）の両方が入ります。次は、主な項目だけを抜き出した例です（値は説明のために作ったもの）。
+
+```json
+{
+  "is_error": false,
+  "session_id": "……",
+  "duration_ms": 48200,
+  "total_cost_usd": 0.12,
+  "result": "……",
+  "structured_output": {
+    "findings": [
+      { "file": "src/price.ts", "line": 42, "issue": "割引が二重にかかる" }
+    ]
+  }
+}
+```
+
+- **答え**は `structured_output` から読みます。プルリクエストへのコメントのように、ほかのプログラムへ渡す部分です。
+- **実行の記録**は、その外側の項目から読みます。`duration_ms` はかかった時間（ミリ秒）、`total_cost_usd` は費用です。費用は手元で計算した見積もりなので、実際の請求額とは違うことがあります。
+
+答えの形は、次の流れで守られます。
+
+1. Claude の答えがスキーマに合うかを、Claude Code が確かめる。
+2. 合わなければ、Claude に作り直させる。
+3. 決まった回数の中で合うものができなければ、エラーで終わり、`structured_output` は入らない。
+
+そのため、受け取る側は「`is_error` が `true`、または `structured_output` がない」ときを失敗として扱い、コメントの投稿などの次の処理へ進まないようにします。
+
+**紛らわしいもの**
+
+- **「JSON だけを返して」と指示の文章で頼む**：たいていは JSON が返りますが、形が合っているかを確かめる仕組みがありません。前後に説明の文が付いたり、項目が抜けたりしても、そのまま次の処理へ渡ります。
+- **`--output-format json` だけを使う**：外側は必ず JSON ですが、答えは `result` に文章で入ります。答えの中身の形は決まりません。
+- **`stream-json` を使う**：1 行ごとに届くのは、道具の呼び出しや途中のメッセージなどの出来事です。1 行が 1 つの答えになるわけではありません。
 
 ### CI での見直しと、テストの作成のコツ
 
@@ -396,6 +442,22 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="社内の Web 画面に「調べる」ボタンを置き、押すとサーバーで claude -p が動くようにします。調べ終わるまで数分かかるので、Claude が今何をしているかを、その場で画面に出したいと考えています。結果の受け取り方として、最もよいものはどれですか。"
+  :choices="['何も指定せず、文章のまま受け取る', '--output-format json で受け取る', '--output-format json と --json-schema で受け取る', '--output-format stream-json で受け取る']"
+  answer="D"
+>
+
+求められているのは、終わったあとの結果ではなく、途中の様子です。
+
+- **A（誤り）**：文章の答えは受け取れますが、どの道具を使っているかといった途中の様子を、プログラムが読み分けられません。
+- **B（誤り）**：答えと実行の記録が、終わったあとに 1 つの JSON で返ります。途中の様子は分かりません。
+- **C（誤り）**：答えの形を決めたいときの方法です。途中の様子を出す目的には合いません。
+- **D（正解）**：動いている間の出来事が、1 行 1 つの JSON で届くので、そのつど画面に出せます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
@@ -403,7 +465,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる。特定の種類のファイルの決まりに使う。
 - 変更を 1 文で説明できる小さな作業は直接実行し、迷いがある作業や大きな作業は Plan モードで計画する。
 - Claude が自分で合否を確かめられるもの（テスト、例）を渡し、早めに軌道を直す。要件とエッジケースが分かっているなら、テストを先に作り、失敗の結果を伝えながら直させる。
-- CI では `claude -p` を使う。`--json-schema` の答えは `structured_output` に入るが、入らないこともある。CI の Claude にも、決まりは CLAUDE.md で伝える（`--bare` を付けると CLAUDE.md は読み込まれない）。見直しは、コードを書いた会話とは別の会話に任せる。
+- CI では `claude -p` を使う。`--output-format json` で実行の記録を、`--json-schema` を足して決まった形の答えを受け取る。答えは `structured_output` に入るが、入らないこともあるので、ないときは失敗として扱う。CI の Claude にも、決まりは CLAUDE.md で伝える（`--bare` を付けると CLAUDE.md は読み込まれない）。見直しは、コードを書いた会話とは別の会話に任せる。
 
 ## 試験ガイドとの対応
 
@@ -431,7 +493,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | 3.5 | 聞き取りのやり方で、考え漏れを洗い出す | Best practices | 3.5 |
 | 3.5 | 関係する問題はまとめて、独立した問題は 1 つずつ | Best practices | 3.5 |
 | 3.6 | `-p` で、対話なしで動かす | Headless | 3.6 |
-| 3.6 | `--output-format json` と `--json-schema` で、決まった形の結果を得る | Headless | 3.6、実際にやってみる 3 |
+| 3.6 | `--output-format json` と `--json-schema` で、決まった形の結果を得る | Headless、Structured outputs | 3.6（「結果の受け取り方の選び方」）、実際にやってみる 3 |
 | 3.6 | CI の Claude にも、決まりは CLAUDE.md で伝える | GitHub Actions、Best practices | 3.6 |
 | 3.6 | 書いた会話とは別の会話で見直すほうがよい | Best practices | 3.6 CI での見直しと、テストの作成のコツ |
 | 3.6 | 2 回目の見直しでは前回の指摘を渡し、重複を防ぐ | （公式ドキュメントでは見つけていない） | 3.6 CI での見直しと、テストの作成のコツ |
@@ -477,6 +539,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
 - [Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)
+- [Get structured output from agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)
 - [Claude Code 101](https://academy.claude.com/ja/courses/claude-code-101)、[Claude Codeを実践する](https://academy.claude.com/ja/courses/claude-code-in-action)（Claude Academy）
 
 | 項目 | 内容 |
@@ -485,4 +548,4 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した |
+| 追記 | 2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した |
