@@ -97,6 +97,7 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: '概要と出題分野', link: '/claude-cert/architect' },
+              { text: '問題文の読み方', link: '/claude-cert/architect-question-reading' },
               { text: '分野 1：エージェントの設計と協調', link: '/claude-cert/architect-1-agents' },
               { text: '分野 2：ツールの設計と MCP', link: '/claude-cert/architect-2-mcp' },
               {
