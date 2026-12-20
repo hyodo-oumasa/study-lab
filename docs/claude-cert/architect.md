@@ -97,7 +97,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 |---|---|---|---|
 | 4.1 | 判断の基準を明示したプロンプトで、精度を上げ、誤検出を減らす | — | <span class="nowrap">準備中</span> |
 | 4.2 | 少数の例を添えて、出力の一貫性と品質を上げる | — | <span class="nowrap">準備中</span> |
-| 4.3 | ツールの利用と JSON スキーマで、構造化した出力を守らせる | — | <span class="nowrap">準備中</span> |
+| 4.3 | ツールの利用と JSON スキーマで、構造化した出力を守らせる | [分野 4](./architect-4-prompt-output)（書かれていない情報を作らせない方法のみ） | <span class="nowrap">一部公開</span> |
 | 4.4 | 検証、やり直し、フィードバックの繰り返しで、取り出しの品質を上げる | — | <span class="nowrap">準備中</span> |
 | 4.5 | 効率のよい、まとめて処理する方法を設計する | — | <span class="nowrap">準備中</span> |
 | 4.6 | 複数のインスタンス、複数回に分けた見直しの仕組みを設計する | — | <span class="nowrap">準備中</span> |
@@ -201,7 +201,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 1 | [Claude Code の設定と使い方](./architect-3-claude-code) | 3 | 「Claude Code」のテーマの 01〜11 が、そのまま土台になる | <span class="nowrap">公開済み</span> |
 | 2 | [ツールの設計と MCP](./architect-2-mcp) | 2 | 「Claude Code」のテーマの 08 で、MCP サーバーを作った。道具の作り方は、エージェントの前提になる | <span class="nowrap">公開済み</span> |
 | 3 | [エージェントの設計と協調](./architect-1-agents) | 1 | 比重がいちばん大きい。2 で学んだ道具を使って、エージェントを作る | <span class="nowrap">一部公開</span> |
-| 4 | プロンプトと構造化した出力 | 4 | 出力の形を決める方法の 1 つは、道具の呼び出しの形を使う。1 と 2 の知識を使う | <span class="nowrap">準備中</span> |
+| 4 | [プロンプトと構造化した出力](./architect-4-prompt-output) | 4 | 出力の形を決める方法の 1 つは、道具の呼び出しの形を使う。1 と 2 の知識を使う | <span class="nowrap">一部公開</span> |
 | 5 | コンテキストの管理と信頼性 | 5 | 1、2、4 をまたぐ内容が多い。全体の見直しを兼ねて、最後に学ぶ | <span class="nowrap">準備中</span> |
 
 出題分野 3 のページには、6 つの課題すべての解説があります。課題 3.1 は、実際にやってみた結果を加えた詳しいページも、別にあります（[CLAUDE.md の階層と整理](./architect-3-1-claude-md)）。
