@@ -98,7 +98,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 4.1 | 判断の基準を明示したプロンプトで、精度を上げ、誤検出を減らす | — | <span class="nowrap">準備中</span> |
 | 4.2 | 少数の例を添えて、出力の一貫性と品質を上げる | — | <span class="nowrap">準備中</span> |
 | 4.3 | ツールの利用と JSON スキーマで、構造化した出力を守らせる | [分野 4](./architect-4-prompt-output)（書かれていない情報を作らせない方法のみ） | <span class="nowrap">一部公開</span> |
-| 4.4 | 検証、やり直し、フィードバックの繰り返しで、取り出しの品質を上げる | — | <span class="nowrap">準備中</span> |
+| 4.4 | 検証、やり直し、フィードバックの繰り返しで、取り出しの品質を上げる | [分野 4](./architect-4-prompt-output)（やり直しで直る失敗と、直らない失敗のみ） | <span class="nowrap">一部公開</span> |
 | 4.5 | 効率のよい、まとめて処理する方法を設計する | — | <span class="nowrap">準備中</span> |
 | 4.6 | 複数のインスタンス、複数回に分けた見直しの仕組みを設計する | — | <span class="nowrap">準備中</span> |
 
