@@ -106,6 +106,7 @@ export default defineConfig({
                   { text: '3.1 CLAUDE.md の階層と整理', link: '/claude-cert/architect-3-1-claude-md' },
                 ],
               },
+              { text: '分野 4：プロンプトと構造化した出力', link: '/claude-cert/architect-4-prompt-output' },
             ],
           },
         ],
