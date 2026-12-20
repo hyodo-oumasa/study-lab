@@ -49,8 +49,8 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 1.1 | エージェントループを設計して、実装する | [分野 1](./architect-1-agents)（ツールの結果の返し方のみ） | <span class="nowrap">一部公開</span> |
 | 1.2 | 調整役とサブエージェントで、複数のエージェントを協調させる | — | <span class="nowrap">準備中</span> |
 | 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | — | <span class="nowrap">準備中</span> |
-| 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | — | <span class="nowrap">準備中</span> |
-| 1.5 | Agent SDK のフックで、ツールの呼び出しの横取りと、データの整形を行う | — | <span class="nowrap">準備中</span> |
+| 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | [分野 1](./architect-1-agents)（手順を仕組みで守る方法のみ） | <span class="nowrap">一部公開</span> |
+| 1.5 | Agent SDK のフックで、ツールの呼び出しの横取りと、データの整形を行う | [分野 1](./architect-1-agents)（手順を仕組みで守る方法のみ） | <span class="nowrap">一部公開</span> |
 | 1.6 | 複雑なワークフローのために、作業の分け方の方針を決める | — | <span class="nowrap">準備中</span> |
 | 1.7 | セッションの状態、再開、分岐を管理する | [分野 1](./architect-1-agents) | <span class="nowrap">公開済み</span> |
 
@@ -115,7 +115,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 |---|---|---|---|
 | 5.1 | 長い対話でも、大事な情報が残るように、コンテキストを管理する | — | <span class="nowrap">準備中</span> |
 | 5.2 | 人への引き継ぎと、曖昧な依頼の解決のパターンを設計する | — | <span class="nowrap">準備中</span> |
-| 5.3 | 複数のエージェントの間で、エラーをどう伝えるかの方針を実装する | — | <span class="nowrap">準備中</span> |
+| 5.3 | 複数のエージェントの間で、エラーをどう伝えるかの方針を実装する | [分野 2](./architect-2-mcp)（2.2 の中で説明） | <span class="nowrap">一部公開</span> |
 | 5.4 | 大きなコードベースの調査で、コンテキストを管理する | — | <span class="nowrap">準備中</span> |
 | 5.5 | 人が確認するワークフローと、確信度の調整を設計する | — | <span class="nowrap">準備中</span> |
 | 5.6 | 複数の情報源をまとめるとき、情報の出どころを残し、不確かさを扱う | — | <span class="nowrap">準備中</span> |
