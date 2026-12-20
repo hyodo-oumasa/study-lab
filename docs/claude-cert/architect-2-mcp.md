@@ -64,7 +64,7 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 ### 試験での見分け方
 
 - ツールの呼び間違いが起きている場面では、まず**ツールの説明と名前**を直す選択肢を選ぶ。モデルを変える、例を大量に足す、といった選択肢より先に来る。
-- 説明を直す選択肢が複数あるときは、**ほかのツールとの違い（いつこちらを使うか）**まで書いているものを選ぶ。
+- 説明を直す選択肢が複数あるときは、**ほかのツールとの違い**（いつこちらを使うか）まで書いているものを選ぶ。
 
 ## 2.2 構造化したエラー
 
@@ -82,6 +82,33 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 - **やり直しても直らないエラーには、そのことをはっきり書く。** 業務のルールに反した場合は「やり直してはいけない」という印と、利用者に伝えられる説明を返します。無駄なやり直しを防げます。
 - **「失敗」と「結果が 0 件」を区別する。** 検索が成功して、当てはまるものがなかったのは、エラーではありません。区別しないと、エージェントは成功した検索をやり直してしまいます。
 - **サブエージェントの中で直せる一時的なエラーは、その中で直す。** 直せないものだけを、途中までの結果と試したことを添えて、調整役のエージェントに伝えます。
+
+### 入力のエラーは、直し方まで書いて返す
+
+入力の値が間違っているエラーは、待ってもう一度呼んでも直りません。Claude が入力を直せるように、次の 4 つを返します。
+
+| 返すこと | 例（会議室の予約） | Claude ができるようになること |
+|---|---|---|
+| 失敗したこと | `isError: true` | 失敗だと分かる |
+| 今の状態 | 予約は作られていない | 「予約できました」と、間違って伝えずに済む |
+| 種類と、同じ入力でやり直してよいか | 入力のエラー。同じ入力では直らない | 同じ呼び出しをくり返さない |
+| 直すための手がかり | 正しい形は `R-101`。近いものは `R-102`、`R-120` | 入力を直して、呼び直す |
+
+`isError` は「失敗した」という印だけです。**何をすればよいかは、`content` の文章で決まります。** たとえば、`isError: true` を付けたうえで、`content` に次の内容を文字として入れます（項目の名前は、説明のために決めたもの）。
+
+```json
+{
+  "errorCategory": "validation",
+  "isRetryable": false,
+  "message": "部屋の番号 102 の形が違います。予約は作られていません。",
+  "nextStep": "R-102 のように、R- を付けて呼び直してください。",
+  "candidates": ["R-102", "R-120"]
+}
+```
+
+`isRetryable: false` は、「同じ入力のままでは直らない」という意味で使っています。入力を直して呼び直すことは、止めていません。紛らわしいので、説明の文にも、次にすることを書きます。
+
+サーバーのログに詳しい原因を残すことは、開発者があとで調べるのに役立ちます。ただし、ログに書いただけの内容は、ツールの結果に入らないので、Claude の手がかりにはなりません。
 
 ### サブエージェントの失敗を、調整役にどう伝えるか
 
@@ -121,7 +148,8 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 ### 試験での見分け方
 
 - エラーへの対応を問う場面では、**種類と、やり直してよいかを返す**選択肢を選ぶ。汎用の「Operation failed」を返す選択肢や、エラーを空の結果に見せかける選択肢は誤り。
-- 複数のエージェントの場面では、**「一時的な失敗は担当の中でやり直し、直らなければ、試したことと途中の結果を付けて返す」**選択肢を選ぶ。やり直しはしても、最後に「失敗」とだけ返すものは誤り。
+- 迷ったら、「**Claude がこの返事だけを読んで、次の手を決められるか**」で確かめる。`isError: true` が付いていても、原因と合わない文章（入力のエラーなのに「時間を置いて」）では足りない。
+- 複数のエージェントの場面では、「**一時的な失敗は担当の中でやり直し、直らなければ、試したことと途中の結果を付けて返す**」選択肢を選ぶ。やり直しはしても、最後に「失敗」とだけ返すものは誤り。
 
 ## 2.3 ツールの振り分けと `tool_choice`
 
@@ -705,11 +733,27 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="荷物の集荷を申し込む MCP のツールがあります。郵便番号の桁が足りず、配送会社のサービスに断られました。Claude が自分で直して続けられるように、ツールが返すものとして適切なものを 2 つ選んでください。"
+  :choices="['isError を true にし、申し込みは受け付けられていないことと、住所から調べた郵便番号の候補を返す', 'isError を true にし、「混み合っています。時間を置いてください」と返す', 'isError を true にし、入力のエラーであること、同じ値では直らないこと、正しい形の例を返す', '通常の結果として、配送会社の受付番号を空のまま返す']"
+  answer="A,C"
+>
+
+「この返事だけを読んで、次に何をすればよいか分かるか」で確かめます。
+
+- **A（正解）**：申し込めていないことが分かり、候補から選んで呼び直せます。
+- **B（誤り）**：失敗は伝わりますが、原因が違います。待っても、桁の足りない郵便番号は直りません。
+- **C（正解）**：くり返しても無駄だと分かり、例を見て値を直せます。
+- **D（誤り）**：成功に見えるので、失敗に気づけません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
 - Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。
-- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。失敗と 0 件の成功を区別する。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
+- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
 - エージェントには、役割に必要なツールだけを渡す。必ずツールを呼ばせるなら `tool_choice` の `any`、特定のツールなら `tool`。
 - チームで共有するサーバーは `.mcp.json`、自分だけのサーバーは `~/.claude.json`。秘密の値は環境変数の展開で渡す。使えるデータの一覧はリソースで公開する。
 - 中身で探すなら Grep、名前で探すなら Glob。Edit が失敗したら、Read と Write に切り替える。
@@ -727,6 +771,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 2.1 | 言葉に反応するシステムプロンプトの指示を見直す | （公式ドキュメントでは見つけていない） | 2.1 |
 | 2.2 | ツールの失敗は `isError` で伝える | MCP の仕様（Tools） | 2.2、実際にやってみる 1 |
 | 2.2 | 一時的、入力、業務のルール、権限のエラーを区別し、やり直してよいかを返す | （公式ドキュメントでは見つけていない） | 2.2 |
+| 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools） | 2.2（「入力のエラーは、直し方まで書いて返す」） |
 | 2.2 | 失敗と、0 件の成功を区別する | （公式ドキュメントでは見つけていない） | 2.2 |
 | 2.2 | サブエージェントの中で直せるものは直し、直せないものを途中の結果と一緒に伝える | （公式ドキュメントでは見つけていない） | 2.2 |
 | 5.3 | 失敗の種類、試したこと、途中の結果、ほかの手段を返し、調整役が次の手を選べるようにする | （公式ドキュメントでは見つけていない） | 2.2（「サブエージェントの失敗を、調整役にどう伝えるか」） |
@@ -755,6 +800,8 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Model Context Protocol の仕様（2025-11-25 版）：Server Features の概要](https://modelcontextprotocol.io/specification/2025-11-25/server/index)、[Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)、[Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts)
 - [Define tools（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+- [Handle tool calls（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+- [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)
 - [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
 - [Batch processing（Claude Platform Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)
@@ -765,7 +812,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
