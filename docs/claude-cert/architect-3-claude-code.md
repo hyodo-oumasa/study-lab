@@ -41,6 +41,55 @@
 | JSON Schema | JSON スキーマ | JSON の形（項目の名前、種類、必須かどうか）を定める書き方 |
 | metadata | メタデータ | 答えそのものではなく、実行についての記録（セッションの ID、時間、費用など） |
 
+## 設定ファイルの置き場の一覧
+
+3.1 から 3.3 と、[分野 2 の 2.4](./architect-2-mcp) に出てくるファイルの置き場を、1 つにまとめました。
+
+### 頭に `~/` が付くかどうかで分ける
+
+- **`~/.claude/`**：自分のパソコンの、ホームフォルダーの中。**自分だけ**に、**すべてのプロジェクト**で効く。Git には入らない
+- **`.claude/`**：プロジェクトのフォルダーの中。**そのプロジェクト**で効く。Git に入れると、**チーム**に届く
+
+| 種類 | チームで使う | 自分だけ、すべてのプロジェクト |
+|---|---|---|
+| 指示 | `CLAUDE.md` または `.claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
+| ルール | `.claude/rules/` | `~/.claude/rules/` |
+| スキル | `.claude/skills/` | `~/.claude/skills/` |
+| コマンド（古い形） | `.claude/commands/` | `~/.claude/commands/` |
+| サブエージェント | `.claude/agents/` | `~/.claude/agents/` |
+| 設定、フック | `.claude/settings.json` | `~/.claude/settings.json` |
+| MCP サーバー | **`.mcp.json`** | **`~/.claude.json`** |
+
+**自分だけ、このプロジェクトだけ**で使うものは、次の 3 つです。
+
+- 指示：`CLAUDE.local.md`
+- 設定、フック：`.claude/settings.local.json`
+- MCP サーバー：`~/.claude.json` の、プロジェクトごとの欄
+
+`CLAUDE.local.md` と、手で作った `.claude/settings.local.json` は、`.gitignore` に入れます。このほかに、組織が配る管理用の置き場があります。
+
+**MCP だけ、形が違います。** `.mcp.json` は `.claude/` の中ではなく、プロジェクトの直下に置きます。`~/.claude.json` は、`~/.claude/` フォルダーとは別の、1 つのファイルです。
+
+### 同じ名前や項目が両方にあるとき
+
+| 種類 | どうなるか |
+|---|---|
+| 指示（CLAUDE.md）、ルール | どちらも読み込まれる。上書きではない |
+| **スキル** | **自分の（`~/`）が優先** |
+| サブエージェント | プロジェクトが優先 |
+| 設定 | プロジェクトが優先。`.claude/settings.local.json` は、さらに優先 |
+| MCP サーバー | 自分だけのこのプロジェクトの設定 → `.mcp.json` → 自分のすべてのプロジェクトの設定、の順に優先 |
+
+**スキルだけ、向きが逆**だと覚えると、混乱しにくくなります。自分の置き場にチームと同じ名前のスキルを作ると、自分の環境では、チームのスキルが隠れます。ほかのメンバーには影響しません。
+
+### 試験での見分け方
+
+1. **だれに効かせたいか**：チームなら `.claude/` や `.mcp.json`、自分だけなら `~/` の付くほう。
+2. **どこで効かせたいか**：すべてのプロジェクトなら `~/`、1 つのプロジェクトだけならプロジェクトの中。
+3. **いまあるものを残したいか**：残したいなら、別の名前を付ける。
+
+「チームに影響しない」と「チームのものを隠さない」は、別の条件です。自分の置き場に作るだけでは、2 つ目を満たせないことがあります。
+
 ## 3.1 CLAUDE.md の階層
 
 ### 置き場所と、読み込まれる順番
@@ -570,9 +619,26 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="リポジトリに、チームで使う /release-notes というスキルがあります。自分だけ、どのプロジェクトでも、英語と日本語を並べて書く版を使いたいと考えています。チームの /release-notes も、これまでどおり自分で使います。どうするのがよいですか。"
+  :choices="['~/.claude/skills/release-notes/SKILL.md を作る', '.claude/skills/release-notes-ja/SKILL.md を作り、コミットする', '~/.claude/skills/release-notes-ja/SKILL.md を作る', '~/.claude/CLAUDE.md に、リリースノートはいつも 2 か国語で書くように書く']"
+  answer="C"
+>
+
+条件は、「自分だけ」「どのプロジェクトでも」「チームのスキルも使える」の 3 つです。
+
+- **A（誤り）**：同じ名前だと自分のスキルが優先され、チームのスキルが隠れます。
+- **B（誤り）**：チーム全員に届きます。ほかのプロジェクトでは使えません。
+- **C（正解）**：`~/` の下なので、自分だけに、どのプロジェクトでも効きます。名前が違うので、両方を使えます。
+- **D（誤り）**：いつも読み込まれるので、チームの `/release-notes` を使ったときの結果まで変わることがあります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
+- `~/.claude/` は自分だけ、すべてのプロジェクト。`.claude/` はプロジェクトで、Git でチームに届く。MCP は `.mcp.json` と `~/.claude.json`。同じ名前のときは、スキルだけ自分のものが優先される。
 - スラッシュコマンドとスキルは同じ仕組み。`disable-model-invocation`、`user-invocable`、`allowed-tools`、`context: fork` の働きを区別する。`context: fork` のスキルは、会話の履歴を見られない。
 - `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる。特定の種類のファイルの決まりに使う。
 - 変更を 1 文で説明できる小さな作業は直接実行し、迷いがある作業や大きな作業は Plan モードで計画する。
@@ -596,7 +662,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | 3.2 | プロジェクトのコマンド（共有）と、利用者のコマンド（自分だけ） | Skills | 3.2 コマンドとスキルは、同じ仕組みになった |
 | 3.2 | スキルのフロントマター（`context: fork`、`allowed-tools`、`argument-hint`） | Skills | 3.2 試験で押さえるフロントマター |
 | 3.2 | 出力の多い作業を `context: fork` で切り離す | Skills | 3.2、実際にやってみる 2 |
-| 3.2 | 自分用の変形は、名前を変えて自分の置き場所に作る | Skills | 3.2 |
+| 3.2 | 自分用の変形は、名前を変えて自分の置き場所に作る | Skills | 3.2、設定ファイルの置き場の一覧、確認問題 12 |
 | 3.2 | スキル（呼んだときだけ）と CLAUDE.md（いつも）の使い分け | Skills、Memory | 3.2 |
 | 3.3 | `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる | Memory | 3.3、実際にやってみる 1 |
 | 3.3 | 散らばったファイルには、サブフォルダーの CLAUDE.md より `paths` のルール | Memory | 3.3 |
@@ -650,6 +716,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - Claude Certified Architect – Foundations Exam Guide（Version 1.0、2026 年 7 月。Anthropic Partner Academy で公開）
 - [Manage Claude's memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Extend Claude with skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)
+- [Settings（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
 - [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)
 - [Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
@@ -665,4 +732,4 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した |
+| 追記 | 2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した |
