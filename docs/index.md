@@ -10,6 +10,7 @@ title: study-lab
 
 | 日付 | テーマ | 記事 |
 |---|---|---|
+| 2026-12-20 | Claude 認定資格 | [Architect 分野 5：コンテキストの管理と信頼性](./claude-cert/architect-5-context-reliability) |
 | 2026-12-20 | Claude 認定資格 | [Architect 分野 4：プロンプトと構造化した出力](./claude-cert/architect-4-prompt-output) |
 | 2026-12-17 | Claude 認定資格 | [Architect 分野 1：エージェントの設計と協調](./claude-cert/architect-1-agents) |
 | 2026-12-05 | Claude 認定資格 | [Architect 分野 2：ツールの設計と MCP](./claude-cert/architect-2-mcp) |
