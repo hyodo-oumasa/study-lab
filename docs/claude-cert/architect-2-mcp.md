@@ -31,6 +31,8 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | resilience | レジリエンス（回復力） | 一部が失敗しても、全体としては役に立つ結果を出し続けられる性質 |
 | error propagation | エラーの伝え方（エラー伝播） | 下の担当で起きた失敗を、上の調整役へ伝えること |
 | `tool_choice` | （ツールの選ばせ方） | Messages API で、Claude にツールを使わせるかどうかを決める設定 |
+| tool search tool | ツール検索ツール | ツールの定義を最初から全部見せず、Claude が必要になったときに探して読み込むための、Anthropic の側で動くツール |
+| `defer_loading` | （読み込みの後回し） | ツールの定義に付ける指定。`true` にすると、検索で見つかるまで、その定義を Claude のコンテキストに入れない |
 | `tool_use` block | （ツールを使う依頼） | Claude の応答に入る、「このツールを、この引数で呼んでほしい」という依頼 |
 | `tool_result` block | （ツールの結果） | ツールを実行した結果。次のリクエストで、利用者の発言として Claude に返す |
 | client tool | クライアントツール | 自分で定義し、**自分のアプリケーションで実行する**ツール |
@@ -320,10 +322,53 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 <figcaption>図 4　バッチ処理とツールの場所。サーバーツールは Anthropic の中で実行されるので、バッチの中でも結果まで進む。クライアントツールは ② の <code>tool_use</code> で止まって返るので、<code>custom_id</code> でどのリクエストかを照合し、③ アプリで実行して、④ <code>tool_result</code> を付けた次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）。</figcaption>
 </figure>
 
+### ツールが多すぎて、絞れないとき（ツール検索ツール）
+
+複数の MCP サーバーをつなぐと、ツールが数百個になることがあります。公式ドキュメント（Tool search tool）は、次の 2 つの困りごとを挙げています。
+
+- **定義がコンテキストを埋める。** 複数のサーバーをつないだ例では、作業を始める前に、定義だけで約 5 万 5 千トークンを使う。
+- **選び方の精度が落ちる。** 使えるツールが 30〜50 個を超えると、Claude が正しいツールを選ぶ力が落ちる。
+
+役割ごとに渡すツールを絞れるなら、絞ります（この節の要点）。ですが、どの依頼にどのツールが要るかが前もって分からず、1 つの会話でどのツールも使える必要があるときは、絞れません。そのときに使うのが、**ツール検索ツール**です。
+
+ツール検索ツールは、図書館の蔵書検索のようなものです。机（コンテキスト）には、検索の端末と、よく使う数冊だけを置きます。ほかの本は書庫に入れておき、必要になったら検索して、当てはまる数冊だけを持ってきます。
+
+動く順番は、次のとおりです。
+
+1. 最初にコンテキストに入るのは、ツール検索ツールと、`defer_loading` を付けていない少数のツールだけ。
+2. Claude が、必要になったときに検索ツールを呼ぶ。
+3. API が検索し、当てはまるツールの参照を返す（既定では 5 個まで）。参照は、API がツールの定義に展開する。
+4. Claude が、見つかったツールを呼ぶ。
+
+ツール検索ツールは、Anthropic の側で動くサーバーツールです。検索の呼び出しに、アプリケーションから `tool_result` を返す必要はありません。
+
+**`defer_loading`** は「読み込みを後回しにする」という意味です。`"defer_loading": true` を付けたツールは、検索で見つかるまで、Claude のコンテキストに入りません。
+
+- **定義そのものは、毎回 `tools` に全部入れて送る。** 決まるのは、送るかどうかではなく、コンテキストに入れるかどうか。全部のツールが `tools` にあるので、どの依頼にも応えられる。
+- **よく使う 3〜5 個には付けない。** 毎回使うツールまで、毎回検索させないため。
+- **検索ツール自身には付けない。** 少なくとも 1 つは付けないツールが要り、全部に付けるとエラーになる。
+- **MCP のツールは、MCP サーバーの設定（`mcp_toolset`）で指定する。** サーバー全体（`default_config`）か、ツールごと（`configs`）に付ける。
+
+検索の種類は 2 つあります。
+
+| 種類 | `type` | Claude の探し方 |
+|---|---|---|
+| 正規表現 | `tool_search_tool_regex_20251119` | `booking_.*` のような、文字の並びのパターンで探す |
+| BM25 | `tool_search_tool_bm25_20251119` | 「予約を取り消す」のような、ふつうの言葉で探す |
+
+どちらも、ツールの名前と説明から探します。公式ドキュメントは、次のことを勧めています。
+
+- 名前に `booking_`、`payment_` のような共通の頭を付け、仲間のツールがまとめて見つかるようにする。
+- 説明に、利用者が使う言葉を入れる。
+- システムプロンプトに、検索できるツールの分野（予約、決済など）を書いておく。
+
+[2.1](#_2-1-ツールの説明と境界) で見た「Claude は説明を読み比べて選ぶ」は、検索でも同じです。
+
 ### 試験での見分け方
 
 - 「必ずツールを呼ばせたい」「特定のツールを最初に呼ばせたい」場面では、プロンプトでお願いする選択肢より、`tool_choice` の設定を選ぶ。
 - 誤用が起きている場面では、プロンプトで禁止するより、**そのエージェントに渡すツールを絞る**選択肢を選ぶ。
+- ツールが多すぎるのに、「1 つの会話でどのツールも使える必要がある」と書かれていたら、絞る選択肢ではなく、ツール検索ツールと `defer_loading` の選択肢を選ぶ。説明を短くする、プロンプトキャッシュを使う、`tool_choice` を `any` にする、の 3 つは、コンテキストの占有と取り違えの両方には効かない。
 - 「入力によって、ツールが要るときと要らないときがある」「文書ごとに次の行動を変えたい」場面では、`tool_choice` を `auto` のままにする選択肢を選ぶ。呼ぶか呼ばないかを Claude が決められるのは、4 つの値のうち `auto` だけです。ツールを渡したときの既定なので、「何も指定しない」も同じ意味になります。
 
 ### 紛らわしいもの
@@ -336,6 +381,7 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 
   特定のツールだけを呼ばせたくないときは、そのツールを一覧から外します（この節の要点）。
 - **`auto` のままでも、判断の材料は足せる。** ツールの説明に「いつ使うか」を書き（2.1）、プロンプトに呼ぶ場面を書くと、Claude が呼ぶかどうかを決めやすくなります。最後に決めるのは Claude です。
+- **プロンプトキャッシュは、コンテキストの占有を減らさない。** キャッシュは、毎回同じ定義を送るときの料金と待ち時間を下げます。キャッシュした定義も、コンテキストには載ったままです。なお、`defer_loading` を付けたツールは、キャッシュする先頭部分から外されるので、2 つは一緒に使えます。
 - **`tool_choice` は、仕事をするエージェントを変えない。** 調整役に抽出のツールを強制しても、調整役が自分で抽出するだけです。サブエージェントに任せるには、Agent ツールと、サブエージェントの定義が要ります（[分野 1 の 1.3](./architect-1-agents#_1-3-サブエージェントに仕事を任せる前提)）。
 - **`tool_choice` は、ツールを実行する人を変えない。** 強制しても、返ってくるのは `tool_use` ブロック（呼んでほしいという依頼）までです。クライアントツールは、いつも自分のアプリケーションが実行し、結果を `tool_result` ブロックで返します。Anthropic の側で実行されるのは、ウェブ検索などのサーバーツールだけです。
 - **バッチ処理（Message Batches API）の中では、クライアントツールのやり取りを続けられない。** 試験ガイドの 4.5 は、バッチが 1 つのリクエストの中での複数回のツールのやり取りに対応しないこと（リクエストの途中でツールを実行して結果を返せないこと）を挙げています。バッチの結果に `tool_use` があれば、次のように進めます。
@@ -938,6 +984,22 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="社内の問い合わせ窓口のアシスタントに、人事、経費、IT、施設の 4 つの MCP サーバーをつなぎ、合わせて約 150 個のツールを tools に渡しています。問い合わせがどの分野かは前もって分からないので、1 つの会話でどのツールも使える必要があります。ところが、ツールの定義だけでコンテキストの大部分を使い、似た名前のツールを取り違えることも増えました。最も適切な変更はどれですか。"
+  :choices="['問い合わせの分野ごとに会話を分け、その分野のサーバーだけをつなぐ', 'ツール検索ツールを tools に加え、よく使う数個を除くツールに defer_loading: true を付ける', 'すべてのツールの定義を、プロンプトキャッシュの対象にする', 'ツールの説明を短くして、定義の合計の長さを減らす']"
+  answer="B"
+>
+
+「1 つの会話でどのツールも使える」という条件があるので、ツールを減らすのではなく、必要になるまで読み込まない方法を選びます。
+
+- **A（誤り）**：1 つの会話でどのツールも使える、という条件を満たせません。
+- **B（正解）**：最初は検索ツールとよく使うツールだけが見え、必要なツールは検索で読み込まれます。全部のツールは tools に残ります。
+- **C（誤り）**：料金と待ち時間は下がりますが、定義はコンテキストに載ったままです。取り違えも減りません。
+- **D（誤り）**：似たツールを見分ける手がかりが減り、取り違えはむしろ増えやすくなります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
@@ -945,6 +1007,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 - Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。
 - ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
 - エージェントには、役割に必要なツールだけを渡す。必ずツールを呼ばせるなら `tool_choice` の `any`、特定のツールなら `tool`。呼ぶかどうかを入力ごとに Claude に決めさせるなら `auto`（既定）。呼ばせないなら `none` にするか、ツールを渡さない。
+- ツールが多すぎるのに、1 つの会話でどのツールも使える必要があるときは、ツール検索ツールを加え、よく使う 3〜5 個を除くツールに `defer_loading: true` を付ける。定義は全部送り、コンテキストには必要なものだけが入る。
 - チームで共有するサーバーは `.mcp.json`、自分だけのサーバーは `~/.claude.json`。秘密の値は環境変数の展開で渡す。オプションなしの `claude mcp add` はローカルの範囲で、チームには届かない。利用者の範囲にしても届かない。使えるデータの一覧はリソースで公開する。
 - 中身で探すなら Grep、名前で探すなら Glob。Edit が失敗したら、Read と Write に切り替える。
 
@@ -967,6 +1030,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 5.3 | 失敗の種類、試したこと、途中の結果、ほかの手段を返し、調整役が次の手を選べるようにする | （公式ドキュメントでは見つけていない） | 2.2（「サブエージェントの失敗を、調整役にどう伝えるか」） |
 | 5.3 | 失敗を 0 件の成功に見せることと、1 つの失敗で全体を止めることを避ける | （公式ドキュメントでは見つけていない） | 2.2（同じ節） |
 | 2.3 | ツールが多すぎると、選び方が不安定になる。役割に必要なものだけを渡す | （公式ドキュメントでは見つけていない） | 2.3 |
+| 2.3（関連） | （試験ガイドにはない。ツールが多すぎて絞れないときの方法） | Tool search tool（定義だけで約 5 万 5 千トークン、30〜50 個を超えると選ぶ精度が落ちる、`defer_loading`、よく使う 3〜5 個は付けない） | 2.3「ツールが多すぎて、絞れないとき」、確認問題 11 |
 | 2.3 | 汎用のツールを、制限付きのツールに置き換える | （公式ドキュメントでは見つけていない） | 2.3 |
 | 2.3 | `tool_choice` の `auto`（ツールを呼ばずに文章を返すことがある）、`any`、`tool` | Define tools（4 つの値と既定。`auto` は呼ぶかどうかを Claude が決める） | 2.3、確認問題 10 |
 | 2.4 | `.mcp.json`（プロジェクト）と `~/.claude.json`（利用者）の使い分け | Claude Code の MCP、MCP quickstart（範囲ごとの保存先。ローカルが既定） | 2.4（「ほかの人には見えない」ときの見分け方）、確認問題 8 |
@@ -990,6 +1054,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Model Context Protocol の仕様（2025-11-25 版）：Server Features の概要](https://modelcontextprotocol.io/specification/2025-11-25/server/index)、[Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)、[Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts)
 - [Define tools（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+- [Tool search tool（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 - [Handle tool calls（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)
 - [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
@@ -1002,7 +1067,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
