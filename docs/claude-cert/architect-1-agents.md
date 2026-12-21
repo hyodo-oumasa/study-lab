@@ -2,7 +2,7 @@
 
 [Claude Certified Architect – Foundations](./architect) の出題分野 1「エージェントの設計と協調（Agentic Architecture & Orchestration）」の解説です。比重は 27%（60 問のうち約 16 問）で、5 つの出題分野の中でいちばん大きい分野です。
 
-このページは、課題 1.1 の一部（ツールの結果の返し方）、課題 1.2 の一部（足りないところを調べ直す流れ）、課題 1.4 と 1.5 の一部（手順を仕組みで守る、人への引き継ぎで渡すもの）、課題 1.7（セッションの状態、再開、分岐）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
+このページは、課題 1.1 の一部（ツールの結果の返し方、`stop_reason` の値ごとの対処）、課題 1.2 の一部（足りないところを調べ直す流れ）、課題 1.4 と 1.5 の一部（手順を仕組みで守る、人への引き継ぎで渡すもの）、課題 1.7（セッションの状態、再開、分岐）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
 
 ## この出題分野の課題
 
@@ -30,6 +30,8 @@
 | message / `role` | メッセージ / 役割 | 会話の 1 回分の発言。`role` が `user`（アプリケーションの側）か `assistant`（Claude）かで、だれの発言かを表す |
 | content block | ブロック | 1 つのメッセージの中身（`content`）に並ぶ部品。`text`、`tool_use`、`tool_result` などがある |
 | `stop_reason` | （止まった理由） | Claude の応答が止まった理由。`"tool_use"` はツールの実行を頼んで止まったこと、`"end_turn"` は答えが終わったことを表す |
+| client tool / server tool | クライアントツール / サーバーツール | クライアントツールは、自分のアプリケーションの側で実行するツール。サーバーツールは、Web 検索やコードの実行のように、Anthropic のサーバーの中で実行されるツール |
+| `pause_turn` | （一時停止） | サーバーツールのくり返しが上限に来て、応答がいったん止まったことを表す `stop_reason` |
 | `tool_use` / `tool_result` | （ツールを使う依頼 / ツールの結果） | `tool_use` は Claude の「このツールを、この引数で呼んで」という依頼。`tool_result` は、アプリケーションが実行した結果 |
 | `tool_use_id` | （依頼の番号） | `tool_result` に書く、対応する `tool_use` の `id`。どの依頼への結果かを結び付ける |
 | parallel tool use | 並列のツール呼び出し | Claude が 1 つの応答で、複数の `tool_use` を返すこと |
@@ -52,7 +54,7 @@
 
 ## 1.1 エージェントループ（ツールの結果の返し方）
 
-この節は、課題 1.1 のうち、ツールの結果を会話の履歴に足す方法だけを扱います。
+この節は、課題 1.1 のうち、ツールの結果を会話の履歴に足す方法と、`stop_reason` の値ごとの対処を扱います。
 
 ### 要点
 
@@ -150,6 +152,43 @@
   - Claude の文章に「完了しました」などの言葉があるかを読み取って、終わりを判断する
   - 決めた回数でループを打ち切ることを、主な止め方にする
   - 応答に文章が含まれているかどうかで、完了を判断する
+
+### `stop_reason` の値と、それぞれの対処
+
+試験ガイドの 1.1 に出てくるのは、`"tool_use"` と `"end_turn"` の 2 つです。公式ドキュメント（Stop reasons and fallback）には、ほかの値もあります。ループは、それぞれの値に合わせて処理を分けます。
+
+- **`end_turn`**：最後まで書き終えた → 応答を使い、ループを終える
+- **`tool_use`**：アプリケーションが実行するツールを呼んだ → ツールを実行し、`tool_result` を返して続ける
+- **`max_tokens`**：リクエストで決めた `max_tokens` の上限に来て、途中で切れた → 上限を上げてやり直すか、続きを書かせる
+- **`stop_sequence`**：指定した停止シーケンスが出た → どれが出たかを `stop_sequence` で見る
+- **`pause_turn`**：サーバーツールのくり返しが上限に来て、いったん止まった → 応答をそのまま返して続けさせる
+- **`refusal`**：Claude が応じなかった → `stop_details` で理由の分類を見て、別のモデルでやり直す
+- **`model_context_window_exceeded`**：モデルのコンテキストウィンドウが一杯になった → 切れた応答として扱う
+
+`stop_reason` は、成功した応答の一部です。4xx や 5xx のような、リクエストの失敗（エラー）とは別のものです。
+
+#### `max_tokens`：切れた応答は、そのまま使わない
+
+- 決まった形の出力を受け取っていても、`max_tokens` で切れた出力は、スキーマに合わないことがあります（[分野 4](./architect-4-prompt-output) の 4.2）。
+- ツールの呼び出し（`tool_use`）の途中で切れたときは、上限を上げて、リクエストをやり直します。
+- 1 回の応答で扱う量（たとえば、1 回で取り出す項目の数）を減らすと、上限に届きにくくなります。
+
+#### `pause_turn`：サーバーツールを使うときだけ起きる
+
+- サーバーツールは、Anthropic のサーバーの中で、Claude が「呼ぶ → 結果を読む → また呼ぶ」をくり返します。くり返しには上限があり、既定では 1 回のリクエストにつき 10 回です。上限に来ると、作業の途中でも応答が返り、`stop_reason` が `pause_turn` になります。
+- 公式ドキュメントは、アプリケーションが実行するツールを呼ぶために止まったときは `tool_use` であり、`pause_turn` にはならないと書いています。Agent SDK の `Read`、`Grep`、`Bash` のような、手元で動くツールだけを使うループでは、`pause_turn` は起きません。
+- 続けるには、次のようにします。
+  1. 返ってきた応答の `content` を、変えずに `assistant` のメッセージとして足す（結果のない `server_tool_use` も、そのまま残す）。
+  2. 前と同じ `tools` を付けて、もう一度送る。`assistant` のメッセージのあとに、`user` のメッセージは足さない。
+  3. 応答に `container` があれば、その ID も送り返す（コードの実行で作ったファイルを引き継ぐため）。
+- 失敗ではないので、エラーの `tool_result` を返したり、最初からやり直したりはしません。
+
+#### 試験での見分け方
+
+1. 問題文にある `stop_reason` と、困りごとを対応させる。`max_tokens` なら「出力が長すぎて切れた」、スキーマに合うのに値が違うなら「意味の誤り」（[分野 4](./architect-4-prompt-output) の 4.4 の検証とやり直し）。
+2. 問題文に出てこない `stop_reason` を持ち出す選択肢は、まず疑う。
+3. `pause_turn` が出てきたら、サーバーツール（Web 検索、コードの実行など）を使っているかを確かめる。使っていなければ、起きない。
+4. 「最初からやり直す」は、多くの場合、外れ。`max_tokens` も `pause_turn` も、手元の応答を生かして続けられる。
 
 ## 1.2 足りないところを、調整役が調べ直させる
 
@@ -628,9 +667,26 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="市場調査のエージェントが、Messages API の Web 検索ツール（サーバーツール）を使って、競合製品の情報を集めています。調べる範囲が広い依頼では、応答が stop_reason: &quot;pause_turn&quot; で返り、報告が途中で終わってしまいます。ループに加える処理として、最も適切なものはどれですか。"
+  :choices="['返ってきた応答の content を変えずに assistant のメッセージとして足し、同じ tools を付けて、もう一度送る', 'Web 検索が失敗したとみなし、is_error: true の tool_result を返して、最初の依頼からやり直す', 'max_tokens の値を大きくして、同じリクエストを送り直す', '返ってきた応答を assistant のメッセージとして足し、そのあとに「続けてください」という user のメッセージを足して送る']"
+  answer="A"
+>
+
+`pause_turn` は、サーバーツールのくり返しが上限に来て、いったん止まったという合図です。失敗ではありません。
+
+- **A（正解）**：公式ドキュメントの続け方のとおりです。止まったところから、検索の続きが始まります。
+- **B（誤り）**：失敗ではありません。Web 検索はサーバーツールなので、アプリケーションが `tool_result` を返すものでもありません。最初からやり直すと、それまでの検索がむだになります。
+- **C（誤り）**：`max_tokens` は、出力の長さの上限で切れたときの対処です。`pause_turn` の原因は、くり返しの回数の上限です。
+- **D（誤り）**：公式ドキュメントは、`assistant` のメッセージのあとに `user` のメッセージを足さずに送る、としています。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
+- `max_tokens` は出力が上限で切れたこと。上限を上げてやり直すか、1 回の量を減らす。`pause_turn` は、サーバーツールのくり返しが上限に来たこと。応答を変えずに `assistant` のメッセージとして足し、同じ `tools` で送り直す。手元で動くツールだけなら、`pause_turn` は起きない。
 - ツールの結果は、`tool_use` を含む応答を履歴に残し、その直後の 1 つの `user` メッセージに、`tool_use_id` で対応付けた `tool_result` を先頭から並べて返す。文章を添えるなら後ろに置く。
 - 調整役は、統合の結果に抜けがないかを評価する。抜けがあれば、そこに絞って調べ直させ、統合をやり直させる。十分になるまでくり返し、それでも分からない点はレポートに書く。
 - 調整役が仕事を任せるには、手段（`allowedTools` に `Agent`。試験ガイドでは `Task`）と、任せる相手（`agents` か `.claude/agents/` の定義）の 2 つが要る。相手は `description` で選ばれる。
@@ -653,6 +709,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 |---|---|---|---|
 | 1.1 | エージェントループの 1 周（リクエストの送信、`stop_reason` の確認、ツールの実行、結果の返却）。`"tool_use"` なら続け、`"end_turn"` なら終える | Handle tool calls | 1.1 の要点 |
 | 1.1 | Claude が次の手を推論できるように、ツールの結果を会話の履歴に足す | Handle tool calls、Parallel tool use | 1.1 の要点、図 1・2、確認問題 3 |
+| 1.1 | `stop_reason` の値（`"tool_use"`、`"end_turn"`）と、知っておく技術の一覧の `max_tokens`（`pause_turn` は試験ガイドにない） | Stop reasons and fallback | 1.1「`stop_reason` の値と、それぞれの対処」、確認問題 11 |
 | 1.1 | 終わりの判断に、文章の言葉の読み取り、回数の上限（主な止め方として）、文章の有無を使わない | （公式ドキュメントでは見つけていない） | 1.1 の紛らわしいもの |
 | 1.2 | 調整役は、仕事の分割、依頼、結果の集約を受け持ち、担当どうしのやり取りも調整役を通す | How we built our multi-agent research system（分割、依頼、集約。担当の成果物を別の場所に保存し、参照だけを返す方法も紹介している） | 1.2 の要点 |
 | 1.2 | 仕事の分け方が狭すぎると、広い話題を網羅しきれない | （公式ドキュメントでは見つけていない） | 1.2 の紛らわしいもの |
@@ -679,6 +736,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
+- [Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
 - [How Claude remembers your project（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
@@ -698,4 +756,4 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない |
