@@ -37,6 +37,7 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | server tool | サーバーツール | ウェブ検索のように、**Anthropic の側で実行される**ツール |
 | scope | 範囲 | MCP サーバーの設定が効く範囲（自分だけか、チームで共有するか） |
 | environment variable expansion | 環境変数の展開 | 設定ファイルに `${名前}` と書き、実行するときに環境変数の値に置き換えること |
+| `.mcp.json` | （プロジェクトの MCP 設定） | プロジェクトの直下に置く、チームで共有する MCP サーバーの設定ファイル。先頭の点も名前に含む |
 | placeholder | プレースホルダー | あとで本物の値に置き換わる、仮の印。`.mcp.json` の `${名前}` がこれに当たる |
 | MCP Inspector | MCP Inspector | MCP サーバーを、ブラウザーの画面から手で試すための公式の道具 |
 
@@ -291,6 +292,35 @@ MCP サーバーが提供するものは、ツール、リソース、プロン�
 - **使えるデータの一覧は、リソースとして公開する。** 課題の要約、文書の階層、データベースのスキーマなどを一覧として渡すと、Claude が手探りでツールを呼ぶ回数を減らせます。
 - **よくある連携（課題管理のサービスなど）は、自分で作るより、既にある MCP サーバーを使う。** 自分で作るのは、チームに固有のワークフローに限ります。
 - **MCP のツールの説明が短いと、Claude は組み込みのツール（Grep など）を先に使ってしまう。** MCP のツールの機能と出力を、説明に詳しく書きます。
+
+### `.mcp.json` とは
+
+`.mcp.json` は、**ファイルの名前そのもの**です。先頭の点（`.`）も、名前に含まれます。
+
+- **置き場所**：プロジェクトのいちばん上のフォルダー（リポジトリの直下）。`README.md` と同じ並び
+- **中身**：そのプロジェクトで使う MCP サーバーの一覧と、起動のしかた。`mcpServers` の中に、サーバーの名前ごとに書く
+- **形式**：JSON。拡張子の `.json` はそのため
+
+```text
+my-project/
+├── .mcp.json
+├── README.md
+└── src/
+```
+
+Mac や Linux では、名前が `.` で始まるファイルは**隠しファイル**として扱われ、ふつうは表示されません。Finder では `Command + Shift + .`（ピリオド）で、ターミナルでは `ls -a` で見えるようになります。
+
+手で書くこともできますが、プロジェクトのフォルダーで次のコマンドを実行すると、Claude Code が作って、サーバーの設定を書き込みます。
+
+```bash
+claude mcp add --scope project サーバーの名前 -- 起動のコマンド
+```
+
+似た名前と取り違えないようにします。
+
+- **`.mcp.json`**：プロジェクトの直下。Git でチームと共有する
+- **`~/.claude.json`**：自分のホームフォルダーにある、1 つのファイル。ローカルと利用者の範囲の設定が入り、共有しない
+- **`.claude/`**：プロジェクトの中のフォルダー。`.mcp.json` をこの中に置くと、読み込まれない
 
 ### 「ほかの人には見えない」ときの見分け方
 
@@ -869,7 +899,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk) で確かめて足した |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
