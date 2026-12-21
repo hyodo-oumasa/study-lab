@@ -140,7 +140,36 @@ CLAUDE.md の中に `@パス` と書くと、そのファイルが一緒に読�
 
 同じ名前のスキルが両方にあると、**自分の（`~/.claude/skills/` の）スキルが優先**されます。チームのスキルを自分用に変えたいときは、別の名前を付けて自分の置き場所に作ると、チームのスキルも残り、ほかのメンバーにも影響しません。
 
-**スキルと CLAUDE.md の使い分け：** いつも守ってほしい決まりは CLAUDE.md に、特定の作業の手順は、その作業のときだけ読み込まれるスキルに書きます。
+### いつも読み込むものと、必要なときだけ読み込むもの
+
+指示を書ける場所は、**読み込まれるタイミング**が違います。
+
+| 置き場所 | 読み込まれるとき | 向いているもの |
+|---|---|---|
+| CLAUDE.md | 毎回、起動したとき | どの作業にも要る事実と決まり（ビルドのコマンド、書き方の決まり、「〜はしない」） |
+| `.claude/rules/`（`paths` 付き） | 当てはまるファイルを扱うとき | 特定の種類のファイルにだけ要る決まり（[3.3](#_3-3-ファイルの場所ごとのルール)） |
+| スキル | 使うとき。名前と説明だけは毎回見える | ときどき使う手順や資料（リリースの手順、チェックリスト） |
+
+CLAUDE.md に長い手順を書くと、その手順を使わない作業でも、毎回全文がコンテキストに入ります。トークンを使ううえに、関係のない指示が混ざります。スキルなら、ふだんは名前と説明だけが見えていて、本文は使うときに読み込まれます。
+
+公式ドキュメントは、次のように勧めています。
+
+- CLAUDE.md の一部が、事実ではなく、**何段階もの手順**に育ってきたら、スキルに移す
+- CLAUDE.md は、200 行以内を目安にする
+
+迷ったら、「**この指示は、すべての作業で、いつも必要か**」と問います。
+
+- いつも必要 → CLAUDE.md に残す
+- 一部の作業でだけ必要 → スキルに移す
+- 特定のファイルを扱うときだけ必要 → `paths` 付きのルールに移す
+
+移すのは、一部の作業でだけ使う部分です。CLAUDE.md を空にすると、どの作業にも要る決まりまで、スキルを使わない作業で読み込まれなくなります。
+
+**紛らわしいもの：**
+
+- **「関係ないときは無視して」と書き添えても、読み込みは減らない。** 本文が CLAUDE.md にある限り、毎回全文が入ります。
+- **フックは、読み込みの量とは別の話。** フックは、決まったときに必ず動かすための仕組みです。手順を必ず守らせたいときには使えますが、コンテキストに何が入るかは変わりません。
+
 
 ### 試験で押さえるフロントマター
 
@@ -635,10 +664,27 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="プロジェクトの CLAUDE.md に、年に数回しか行わない「データベースの移行手順」が、80 行にわたって書かれています。ふだんの作業でも、この手順が毎回読み込まれていることが分かりました。最も適切な対応はどれですか。"
+  :choices="['移行手順の前に「移行の作業でなければ、この節は無視する」と書き添える', '移行手順をスキルに移し、CLAUDE.md には、どの作業にも要る決まりだけを残す', 'CLAUDE.md の内容をすべてスキルに移し、CLAUDE.md を空にする', '移行の各段階が終わるまで、ほかの操作を止めるフックを作る']"
+  answer="B"
+>
+
+「すべての作業で、いつも必要か」と問うと、移行手順は「一部の作業でだけ必要」です。
+
+- **A（誤り）**：本文が CLAUDE.md に残るので、毎回全文が読み込まれます。
+- **B（正解）**：ふだんは名前と説明だけが見え、移行のときに本文が読み込まれます。
+- **C（誤り）**：どの作業にも要る決まりまで、ふだんの作業で読み込まれなくなります。
+- **D（誤り）**：手順を守らせる話で、読み込みの量は変わりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
 - `~/.claude/` は自分だけ、すべてのプロジェクト。`.claude/` はプロジェクトで、Git でチームに届く。MCP は `.mcp.json` と `~/.claude.json`。同じ名前のときは、スキルだけ自分のものが優先される。
+- CLAUDE.md は毎回読み込まれ、スキルの本文は使うときだけ読み込まれる。一部の作業でだけ使う長い手順はスキルに移し、CLAUDE.md にはどの作業にも要る決まりを残す。
 - スラッシュコマンドとスキルは同じ仕組み。`disable-model-invocation`、`user-invocable`、`allowed-tools`、`context: fork` の働きを区別する。`context: fork` のスキルは、会話の履歴を見られない。
 - `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる。特定の種類のファイルの決まりに使う。
 - 変更を 1 文で説明できる小さな作業は直接実行し、迷いがある作業や大きな作業は Plan モードで計画する。
@@ -663,7 +709,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | 3.2 | スキルのフロントマター（`context: fork`、`allowed-tools`、`argument-hint`） | Skills | 3.2 試験で押さえるフロントマター |
 | 3.2 | 出力の多い作業を `context: fork` で切り離す | Skills | 3.2、実際にやってみる 2 |
 | 3.2 | 自分用の変形は、名前を変えて自分の置き場所に作る | Skills | 3.2、設定ファイルの置き場の一覧、確認問題 12 |
-| 3.2 | スキル（呼んだときだけ）と CLAUDE.md（いつも）の使い分け | Skills、Memory | 3.2 |
+| 3.2 | スキル（呼んだときだけ）と CLAUDE.md（いつも）の使い分け | Skills、Memory、Features overview（CLAUDE.md、ルール、スキルの比較）、Costs（CLAUDE.md からスキルへ移す） | 3.2 いつも読み込むものと、必要なときだけ読み込むもの、確認問題 13 |
 | 3.3 | `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる | Memory | 3.3、実際にやってみる 1 |
 | 3.3 | 散らばったファイルには、サブフォルダーの CLAUDE.md より `paths` のルール | Memory | 3.3 |
 | 3.4 | 大きな作業、やり方が複数ある作業は Plan モード。小さく明確な作業は直接実行 | Best practices（2026 年 10 月の時点）、Permission modes | 3.4 |
@@ -716,6 +762,8 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - Claude Certified Architect – Foundations Exam Guide（Version 1.0、2026 年 7 月。Anthropic Partner Academy で公開）
 - [Manage Claude's memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Extend Claude with skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)
+- [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview#compare-similar-features)（CLAUDE.md、ルール、スキルの読み込みの比較）
+- [Manage costs effectively（Claude Code Docs）](https://code.claude.com/docs/en/costs#move-instructions-from-claude-md-to-skills)（CLAUDE.md からスキルへ移す）
 - [Settings（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
 - [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)
 - [Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)
@@ -732,4 +780,4 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した |
+| 追記 | 2026 年 12 月 21 日。3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した |
