@@ -42,6 +42,10 @@
 | metadata | メタデータ | 答えそのものではなく、実行についての記録（セッションの ID、時間、費用など） |
 | fixture | フィクスチャ | テストを動かす前に用意する、決まった材料と状態（テスト用のデータ、決まった設定のデータベース、一時フォルダなど） |
 | coverage | カバレッジ | テストで実際に動いたコードの割合 |
+| managed settings | 管理の設定 | 組織が配る設定。設定の優先順位の最上位で、開発者の側では上書きできない |
+| MDM (Mobile Device Management) | モバイルデバイス管理 | 会社が社員の PC やスマートフォンに、設定やファイルをまとめて遠隔で配り、変えられないように固定する仕組み。Jamf、Microsoft Intune、Windows のグループポリシーなど |
+| server-managed settings | サーバー管理の設定 | claude.ai の管理画面から配る管理の設定。Team と Enterprise のプランで使える |
+| permission rule (allow / ask / deny) | 権限のルール（許可、確認、拒否） | ツールの使用を、確認なしで許す、毎回確かめる、禁止する、のどれにするかを決めるルール |
 
 ## 設定ファイルの置き場の一覧
 
@@ -68,7 +72,7 @@
 - 設定、フック：`.claude/settings.local.json`
 - MCP サーバー：`~/.claude.json` の、プロジェクトごとの欄
 
-`CLAUDE.local.md` と、手で作った `.claude/settings.local.json` は、`.gitignore` に入れます。このほかに、組織が配る管理用の置き場があります。
+`CLAUDE.local.md` と、手で作った `.claude/settings.local.json` は、`.gitignore` に入れます。このほかに、組織が配る管理用の置き場があります（下の「組織が全員に強制する：管理の設定」）。
 
 **MCP だけ、形が違います。** `.mcp.json` は `.claude/` の中ではなく、プロジェクトの直下に置きます。`~/.claude.json` は、`~/.claude/` フォルダーとは別の、1 つのファイルです。
 
@@ -91,6 +95,87 @@
 3. **いまあるものを残したいか**：残したいなら、別の名前を付ける。
 
 「チームに影響しない」と「チームのものを隠さない」は、別の条件です。自分の置き場に作るだけでは、2 つ目を満たせないことがあります。
+
+### 組織が全員に強制する：管理の設定
+
+ここまでの置き場所は、どれも開発者が自分で書き換えられます。組織として全員に強制し、開発者に緩めさせたくない決まりは、**管理の設定（managed settings）**に書きます。
+
+#### 設定の 5 つの層
+
+設定は、次の 5 つの層に分かれます。同じ項目が複数の層にあれば、上の層の値が使われます。
+
+1. **管理の設定**：組織が配る。ほかのどの層からも上書きできない
+2. **コマンドライン**：起動のときに `--settings` で渡す。そのセッションだけ
+3. **プロジェクトの自分だけの設定**：`.claude/settings.local.json`
+4. **プロジェクトの共有の設定**：`.claude/settings.json`（Git でチームに届く）
+5. **自分の設定**：`~/.claude/settings.json`（自分のすべてのプロジェクト）
+
+覚え方は、「**組織が一番上。その下は、今だけのもの、狭いものほど強い**」です。
+
+#### 中身と、配る手段
+
+`managed-settings.json` は、強制する設定を書いた**中身**です。最上位の層は、ファイルの名前ではなく、管理の設定という**層**です。同じ中身を、次の 3 つのどれで配っても、同じ最上位の層に入ります。
+
+- **ファイルを置く**：各 PC のシステムの場所に、`managed-settings.json` を置く
+  - macOS：`/Library/Application Support/ClaudeCode/`
+  - Windows：`C:\Program Files\ClaudeCode\`
+  - Linux：`/etc/claude-code/`
+- **MDM で配る**：Jamf や Intune、グループポリシーなどで、全員の PC に一斉に届ける
+  - macOS：構成プロファイル（`com.anthropic.claudecode` という設定の領域）
+  - Windows：レジストリの `HKLM\SOFTWARE\Policies\ClaudeCode`（HKLM は「この PC 全体」のレジストリ）
+- **claude.ai の管理画面から配る（サーバー管理の設定）**：組織の Owner が、Organization settings > Claude Code > Managed settings に書く。組織のアカウントでサインインした Claude Code が、起動のときに取りに行き、セッション中も 1 時間ごとに更新する
+
+管理の設定は、**その PC に届いて、はじめて効きます**。どんなに最上位でも、届いていない PC では何もしません。150 人分の PC に確実に届け、新しい PC にも漏れなく入れる手段が、MDM や管理画面です。
+
+#### プランとの関係
+
+- **サーバー管理の設定**は、Claude の機能で、Team と Enterprise のプランだけで使えます。
+- **ファイルと MDM**は、PC に置く方法です。公式ドキュメントには、プランの条件は書かれていません。Pro のように管理画面がない場合は、こちらで配ります。
+
+#### 「緩められない」を保つ条件
+
+管理の設定を置く場所は、どの OS でも、**PC の管理者の権限がないと書き込めない場所**です。ただし、PC の管理者の権限を持つ人は、ファイルを書き換えたり消したりできます。強制を保つには、次を組み合わせます。
+
+- **開発者に、PC の管理者の権限を渡さない。**
+- **会社が PC を MDM で管理しているなら、MDM で配る。** 公式ドキュメントは、MDM などで PC に配る方法は、OS の仕組みでファイルを利用者の変更から守れるので、より強い保証になると書いています。
+- **サーバー管理の設定は、セキュリティの境界ではない。** 公式ドキュメントは、これは手元の Claude Code の側で守る仕組みで、会社が管理していない PC では、管理者の権限がなくても避けられると書いています。たとえば、古い版の Claude Code を使う、別の組織の API キーで動かす、Amazon Bedrock などの別の提供元を使う設定にする、といった場合は届きません。
+
+#### 例：すべてのリポジトリで `.env` を読ませない
+
+権限のルールの `deny`（拒否）に、`Read` のルールを書きます。
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)"
+    ]
+  }
+}
+```
+
+これを管理の設定に入れて配ると、その PC で Claude Code を起動したどのリポジトリでも効きます。新しいリポジトリにも、追加の作業は要りません。
+
+**`deny` は、上書きではなく足し合わせです。** 「上の層が勝つ」は、値が 1 つの項目（使うモデルなど）の話です。`allow` や `deny` のような一覧の項目は、すべての層の一覧が足し合わされます。そのうえで、ルールは **deny → ask → allow の順**に調べられ、最初に当てはまったもので決まります。なので、開発者が自分の設定に `allow` を足しても、先に管理の設定の `deny` に当てはまり、読み取りは止まります。
+
+#### 試験での見分け方
+
+置き場所は、「**誰に効かせたいか**」と「**誰に変えさせたくないか**」の 2 つで決めます。
+
+- リポジトリのチームに効かせたい、変えてもよい → `.claude/settings.json`
+- 自分だけに効かせたい → `~/.claude/settings.json` や `.claude/settings.local.json`
+- 組織の全員に効かせたい、誰にも変えさせたくない → 管理の設定
+
+問題文に「セキュリティ部門」「強制」「開発者が変えても緩められない」「すべてのリポジトリ」「新しいリポジトリにも自動で」があれば、管理の設定を選びます。
+
+#### 紛らわしいもの
+
+- **`.claude/settings.json` にコミットする**：チームに同じルールを配る、標準の置き場所です。ただし、効くのはそのリポジトリだけで、新しいリポジトリにはそのつど足す必要があります。開発者は手元のコピーを編集でき、`settings.local.json` や `--settings` のほうが上の層です。
+- **`--settings` を付けて起動するスクリプトを配る**：そのスクリプトで起動したときだけ効きます。`claude` を直接起動すれば、効きません。
+- **各自の `~/.claude/settings.json` に足してもらう**：すべてのプロジェクトに効きますが、ファイルの持ち主は本人です。足すかどうかも、消すかも、本人しだいです。
+- **Windows の `HKCU\SOFTWARE\Policies\ClaudeCode`**：HKCU は、今サインインしている利用者のレジストリです。公式ドキュメントは、利用者が書き込める場所として、組織が強制する置き場所には数えていません。HKLM やファイルに管理の設定があるときは、HKCU の設定は使われません。
+- **`Read` の deny は、Claude のファイルを読む道具に効くもの**：Bash では、`cat` のように Claude Code が見分けられるコマンドには効きますが、ファイルを自分で開くスクリプトなどは止められないことがあります。OS のレベルで止めるには、サンドボックスを使います。
 
 ## 3.1 CLAUDE.md の階層
 
@@ -844,10 +929,27 @@ Claude は、sample_user があることを知りません。知らせる場所�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="17"
+  question="ある会社では、開発者のノートパソコン約 80 台（Windows）を、情報システム部門が MDM で管理しています。開発者には、PC の管理者の権限を渡していません。どのプロジェクトでも、Claude Code に secrets フォルダーの中を読ませないようにし、開発者が自分の設定を変えても緩められないようにしたいと考えています。最も適切な方法はどれですか。"
+  :choices="['Read の deny ルールを、MDM で各開発者の HKCU\\SOFTWARE\\Policies\\ClaudeCode に書き込む', 'Read の deny ルールを、MDM で HKLM\\SOFTWARE\\Policies\\ClaudeCode に配る', 'Read の deny ルールを書いた .claude/settings.json を、新しいリポジトリのひな形に入れる', '各開発者の ~/.claude/settings.json の allow に、secrets 以外のフォルダーだけを並べる']"
+  answer="B"
+>
+
+「全員に」「緩められない」なので、管理の設定を、開発者が書き換えられない場所に配ります。
+
+- **A（誤り）**：HKCU は、利用者が書き込めるレジストリです。組織が強制する置き場所には数えられません。
+- **B（正解）**：HKLM は、MDM で配る管理の設定の置き場所です。開発者には管理者の権限がないので、書き換えられません。どのプロジェクトにも効きます。
+- **C（誤り）**：効くのは、そのひな形から作ったリポジトリだけです。今あるリポジトリには効かず、開発者が手元で編集できます。
+- **D（誤り）**：`allow` は、確認なしで許すものを決めるだけで、ほかを禁止しません。作業フォルダーの中のファイルを読むことは、もともと確認なしで許されています。ファイルの持ち主も開発者です。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
 - `~/.claude/` は自分だけ、すべてのプロジェクト。`.claude/` はプロジェクトで、Git でチームに届く。MCP は `.mcp.json` と `~/.claude.json`。同じ名前のときは、スキルだけ自分のものが優先される。
+- 組織の全員に強制し、開発者に緩めさせたくない設定は、管理の設定に書く。設定の 5 つの層の最上位で、`--settings` やどの設定ファイルでも上書きできない。`managed-settings.json` は中身で、ファイルを置く、MDM で配る、claude.ai の管理画面から配る（Team と Enterprise）のどれでも同じ層に入る。PC に届いて、はじめて効く。開発者に PC の管理者の権限を渡さず、MDM で配るのが最も強い。`deny` はすべての層で足し合わされ、`allow` より先に調べられる。
 - CLAUDE.md は毎回読み込まれ、スキルの本文は使うときだけ読み込まれる。一部の作業でだけ使う長い手順はスキルに移し、CLAUDE.md にはどの作業にも要る決まりを残す。
 - スラッシュコマンドとスキルは同じ仕組み。`disable-model-invocation`、`user-invocable`、`allowed-tools`、`context: fork` の働きを区別する。`context: fork` のスキルは、会話の履歴を見られない。
 - `paths` 付きのルールは、当てはまるファイルを扱うときだけ読み込まれる。特定の種類のファイルの決まりに使う。
@@ -871,6 +973,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 3.1 | `@` でのインポートで、必要な決まりだけを取り込む | Memory | 3.1 インポート |
 | 3.1 | 大きな CLAUDE.md を、`.claude/rules/` の話題ごとのファイルに分ける | Memory | 3.3 |
 | 3.1 | `/memory` で、読み込まれているファイルを確かめ、原因を探る | Memory | 3.1 どの CLAUDE.md が読み込まれているかを確かめる |
+| 3.1（関連） | 組織の全員に強制し、開発者に緩めさせない設定（試験ガイドに直接の項目はない） | Settings（設定の優先順位）、Deploy managed settings（配る手段と置き場所）、Server-managed settings（プランと、セキュリティの境界ではないこと）、Permissions（`Read` の deny、deny → ask → allow の順） | 設定ファイルの置き場の一覧「組織が全員に強制する：管理の設定」、確認問題 17 |
 | 3.2 | プロジェクトのコマンド（共有）と、利用者のコマンド（自分だけ） | Skills | 3.2 コマンドとスキルは、同じ仕組みになった |
 | 3.2 | スキルのフロントマター（`context: fork`、`allowed-tools`、`argument-hint`） | Skills | 3.2 試験で押さえるフロントマター |
 | 3.2 | 出力の多い作業を `context: fork` で切り離す | Skills | 3.2、実際にやってみる 2 |
@@ -933,6 +1036,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview#compare-similar-features)（CLAUDE.md、ルール、スキルの読み込みの比較）
 - [Manage costs effectively（Claude Code Docs）](https://code.claude.com/docs/en/costs#move-instructions-from-claude-md-to-skills)（CLAUDE.md からスキルへ移す）
 - [Settings（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
+- [Deploy managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)、[Configure server-managed settings（Claude Code Docs）](https://code.claude.com/docs/en/server-managed-settings)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions)
 - [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)
 - [Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
@@ -948,5 +1052,5 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 最終確認日 | 2026 年 10 月 28 日 |
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
-| 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 21 日。3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない |
+| 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、管理の設定の配布（ファイル、MDM、管理画面）、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
+| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない |
