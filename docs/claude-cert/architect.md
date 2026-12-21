@@ -96,7 +96,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 課題 | 内容 | 解説のページ | 状態 |
 |---|---|---|---|
 | 4.1 | 判断の基準を明示したプロンプトで、精度を上げ、誤検出を減らす | — | <span class="nowrap">準備中</span> |
-| 4.2 | 少数の例を添えて、出力の一貫性と品質を上げる | — | <span class="nowrap">準備中</span> |
+| 4.2 | 少数の例を添えて、出力の一貫性と品質を上げる | [分野 4](./architect-4-prompt-output)（例とスキーマで書き方をそろえる方法、形式がばらばらな文書から値を見つけさせる方法のみ） | <span class="nowrap">一部公開</span> |
 | 4.3 | ツールの利用と JSON スキーマで、構造化した出力を守らせる | [分野 4](./architect-4-prompt-output)（書かれていない情報を作らせない方法のみ） | <span class="nowrap">一部公開</span> |
 | 4.4 | 検証、やり直し、フィードバックの繰り返しで、取り出しの品質を上げる | [分野 4](./architect-4-prompt-output)（やり直しで直る失敗と、直らない失敗のみ） | <span class="nowrap">一部公開</span> |
 | 4.5 | 効率のよい、まとめて処理する方法を設計する | — | <span class="nowrap">準備中</span> |
@@ -118,7 +118,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 5.3 | 複数のエージェントの間で、エラーをどう伝えるかの方針を実装する | [分野 2](./architect-2-mcp)（2.2 の中で説明） | <span class="nowrap">一部公開</span> |
 | 5.4 | 大きなコードベースの調査で、コンテキストを管理する | [分野 3](./architect-3-claude-code)（3.4 の中で説明） | <span class="nowrap">一部公開</span> |
 | 5.5 | 人が確認するワークフローと、確信度の調整を設計する | [分野 5](./architect-5-context-reliability)（人の確認を減らす前に確かめることのみ） | <span class="nowrap">一部公開</span> |
-| 5.6 | 複数の情報源をまとめるとき、情報の出どころを残し、不確かさを扱う | — | <span class="nowrap">準備中</span> |
+| 5.6 | 複数の情報源をまとめるとき、情報の出どころを残し、不確かさを扱う | [分野 5](./architect-5-context-reliability)（まとめても出典を失わない方法のみ） | <span class="nowrap">一部公開</span> |
 
 ## 出題される場面
 
