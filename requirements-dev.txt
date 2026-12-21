@@ -4,5 +4,5 @@ ruff==0.17.1
 pyright==1.1.414
 
 # src/daily_brief が使う部品。テストと型の検査で必要になるため、ここでもバージョンを固定する。
-anthropic==2.20.0
+anthropic==2.22.0
 mcp==2.3.0
