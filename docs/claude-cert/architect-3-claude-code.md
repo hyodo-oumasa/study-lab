@@ -40,6 +40,8 @@
 | structured output | 構造化した出力 | 決まった形（JSON など）で返す出力 |
 | JSON Schema | JSON スキーマ | JSON の形（項目の名前、種類、必須かどうか）を定める書き方 |
 | metadata | メタデータ | 答えそのものではなく、実行についての記録（セッションの ID、時間、費用など） |
+| fixture | フィクスチャ | テストを動かす前に用意する、決まった材料と状態（テスト用のデータ、決まった設定のデータベース、一時フォルダなど） |
+| coverage | カバレッジ | テストで実際に動いたコードの割合 |
 
 ## 設定ファイルの置き場の一覧
 
@@ -411,7 +413,51 @@ Anthropic が提供する GitHub の見直しの機能（Code Review）も、似
 | **コードを書いた会話とは別の会話（別の Claude）に見直させる** | 書いた本人の会話は、書いたときの考え方に引きずられる。書いた過程を見ていない見直し役のほうが、問題に気づきやすい。ターミナル版の `/code-review` も、会話を見ていない別のサブエージェントで差分を見直す |
 | **2 回目の見直しでは、前回の指摘を渡す** | 新しいコミットのあとに見直し直すとき、前回の指摘を渡して「新しい問題と、まだ直っていない問題だけ」を挙げさせると、同じ指摘のコメントが重ならない |
 | **テストを作らせるときは、今あるテストを渡す** | すでにある場面のテストを、重ねて提案させないため |
-| **テストの決まり、役立つテストの基準、使えるテスト用のデータを CLAUDE.md に書く** | 作られるテストの質が上がり、価値の低いテストが減る |
+| **テストの決まり、役立つテストの基準、使えるフィクスチャ（テスト用のデータ）と用途を CLAUDE.md に書く** | 作られるテストの質が上がり、価値の低いテストが減る |
+
+### フィクスチャと、CLAUDE.md への書き方
+
+**フィクスチャ**は、テストを動かす前に用意しておく、決まった材料と状態です。pytest（Python のテストの道具）の公式ドキュメントは、テストに「定まった、信頼できる、一貫した」前提を与えるもの、と説明しています。材料の例はテスト用のデータ、状態の例は決まった設定のデータベースです。毎回同じ条件から始めるので、テストの結果が条件の違いで変わりません。
+
+pytest では、次のように書きます。
+
+```python
+# tests/conftest.py（共有するフィクスチャを置くファイル）
+import pytest
+
+@pytest.fixture
+def sample_order():
+    """テスト用の注文。合計 4,800 円"""
+    return Order(id="A-1", total=4800)
+
+# tests/test_refund.py
+def test_full_refund(sample_order):  # 引数の名前で受け取る
+    assert refund(sample_order).amount == 4800
+```
+
+- `@pytest.fixture` を付けた関数が、フィクスチャになる。
+- テストの関数は、引数にフィクスチャの名前を書いて受け取る。
+- `conftest.py` に置くと、同じフォルダにある複数のテストのファイルから使える。
+- 最初から使えるフィクスチャもある。たとえば `tmp_path` は、テストの関数ごとに別の一時フォルダを用意する。
+
+**フィクスチャの規約**は、どのフィクスチャを、どのテストで使うかという、チームの決まりです。Claude は、どんなフィクスチャがあるかを知らなければ、テストのたびにデータを一から組み立てます。そこで、リポジトリの CLAUDE.md に、価値のあるテストの基準と、使えるフィクスチャの一覧を書いておきます。
+
+```markdown
+## テストの決まり
+
+- 振る舞いを確かめる。「例外を投げない」だけのテストは書かない
+  - 良い例：全額の返金で、返金額が注文の合計と同じになる
+  - 悪い例：refund() を呼んでもエラーにならない
+- テストのデータは、tests/conftest.py のフィクスチャを使う
+  - sample_order：ふつうの注文。返金や集計のテストに使う
+  - empty_db：空のデータベース。保存のテストに使う
+```
+
+試験では、次のように見分けます。
+
+- 作られるテストの質が低いときは、作る前に、基準と例とフィクスチャを、**リポジトリの** CLAUDE.md で伝える選択肢を選ぶ。
+- 各開発者の `~/.claude/CLAUDE.md` は、CI の実行環境にはないので、読み込まれない。
+- 作ったあとで捨てる選択肢（カバレッジが増えないテストを取り除く、など）は、価値の低いテストが作られる原因を直さない。同じ行を通っても、別の振る舞いを確かめる価値のあるテストまで消えることがある。
 
 GitHub Actions の中で Claude を動かす方法は、「Claude Code」のテーマの 13（Claude Code を CI で動かす）で扱う予定です。
 
@@ -680,6 +726,22 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="14"
+  question="CI で動く Claude Code に、新しいコードの単体テストを作らせています。チームでは、テスト用のユーザーを tests/conftest.py の sample_user フィクスチャで用意する決まりです。ところが、作られるテストは、毎回ユーザーのデータをテストの中で手書きしています。最も効果的な対応はどれですか。"
+  :choices="['使えるフィクスチャと、それぞれの用途を、リポジトリの CLAUDE.md に書く', '各開発者の ~/.claude/CLAUDE.md に、sample_user を使うよう書く', '作られたテストのうち、ユーザーのデータを手書きしているものを、自動で取り除く', 'テストを作らせるプロンプトに「チームの決まりに従って書いて」と足す']"
+  answer="A"
+>
+
+Claude は、sample_user があることを知りません。知らせる場所は、CI でも読み込まれる、リポジトリの CLAUDE.md です。
+
+- **A（正解）**：どんなフィクスチャがあり、何に使うかが、CI の Claude にも毎回伝わります。
+- **B（誤り）**：個人用の指示なので、CI の実行環境では読み込まれません。
+- **C（誤り）**：作ったあとで捨てるだけで、決まりに沿ったテストは増えません。
+- **D（誤り）**：どんな決まりかを書いていないので、Claude は sample_user があることを知らないままです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
@@ -693,6 +755,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - 1 つ直すと別のところが壊れるときは、失敗と決まりと確かめ方をまとめて渡し、Plan モードで計画してから、範囲を絞って直す。互いに関係しない不具合は、1 つずつ直す。
 - CI では `claude -p` を使う。`--output-format json` で実行の記録を、`--json-schema` を足して決まった形の答えを受け取る。答えは `structured_output` に入るが、入らないこともあるので、ないときは失敗として扱う。CI の Claude にも、決まりは CLAUDE.md で伝える（`--bare` を付けると CLAUDE.md は読み込まれない）。見直しは、コードを書いた会話とは別の会話に任せる。
 - 見直しをくり返すときは、前回の指摘を渡し、今のコードで直ったかを確かめさせて、新しい問題と、まだ直っていない問題だけを報告させる。場所（ファイル名と行番号）が同じというだけで省かない。
+- テストを作らせるときは、価値のあるテストの基準（良い例と悪い例）と、使えるフィクスチャと用途を、リポジトリの CLAUDE.md に書く。フィクスチャは、テストの前に用意する、決まった材料と状態。
 
 ## 試験ガイドとの対応
 
@@ -725,6 +788,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | 3.6 | 書いた会話とは別の会話で見直すほうがよい | Best practices | 3.6 CI での見直しと、テストの作成のコツ |
 | 3.6 | 2 回目の見直しでは前回の指摘を渡し、重複を防ぐ | Code Review（直った指摘を解決済みにする動き。前回の指摘を渡す方法そのものは見つけていない） | 3.6 くり返す見直しで、同じ指摘を重ねない、確認問題 9 |
 | 3.6 | テストを作らせるときは、今あるテストを渡す | （公式ドキュメントでは見つけていない） | 3.6 CI での見直しと、テストの作成のコツ |
+| 3.6 | テストの決まり、価値のあるテストの基準、使えるフィクスチャを CLAUDE.md に書き、価値の低いテストを減らす | GitHub Actions（CLAUDE.md で決まりを伝える）。フィクスチャの意味と書き方は pytest の About fixtures、How to use fixtures、How to use temporary directories and files in tests | 3.6「フィクスチャと、CLAUDE.md への書き方」、確認問題 14 |
 
 「見つけていない」と書いた部分は、試験ガイドに書かれている内容をもとに説明しています。
 
@@ -772,6 +836,7 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)
 - [Get structured output from agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)
 - [Read and request reviews on a pull request（Claude Code Docs）](https://code.claude.com/docs/en/code-review-pull-requests)
+- [About fixtures](https://docs.pytest.org/en/stable/explanation/fixtures.html)、[How to use fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html)、[How to use temporary directories and files in tests](https://docs.pytest.org/en/stable/how-to/tmp_path.html)（pytest のドキュメント）
 - [Claude Code 101](https://academy.claude.com/ja/courses/claude-code-101)、[Claude Codeを実践する](https://academy.claude.com/ja/courses/claude-code-in-action)（Claude Academy）
 
 | 項目 | 内容 |
@@ -780,4 +845,4 @@ claude -p "docs/claude-code/index.md を読み、状態が「公開済み」の�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 21 日。3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した |
+| 追記 | 2026 年 12 月 21 日。3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない |
