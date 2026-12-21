@@ -10,7 +10,7 @@
 |---|---|---|
 | 1.1 | エージェントループを設計して、実装する | このページ（一部） |
 | 1.2 | 調整役とサブエージェントで、複数のエージェントを協調させる | このページ（一部） |
-| 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | 準備中 |
+| 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | このページ（一部） |
 | 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | このページ（一部） |
 | 1.5 | Agent SDK のフックで、ツールの呼び出しの横取りと、データの整形を行う | このページ（一部） |
 | 1.6 | 複雑なワークフローのために、作業の分け方の方針を決める | 準備中 |
@@ -33,6 +33,8 @@
 | `tool_use` / `tool_result` | （ツールを使う依頼 / ツールの結果） | `tool_use` は Claude の「このツールを、この引数で呼んで」という依頼。`tool_result` は、アプリケーションが実行した結果 |
 | `tool_use_id` | （依頼の番号） | `tool_result` に書く、対応する `tool_use` の `id`。どの依頼への結果かを結び付ける |
 | parallel tool use | 並列のツール呼び出し | Claude が 1 つの応答で、複数の `tool_use` を返すこと |
+| Agent tool（Task tool） | Agent ツール | 調整役が、サブエージェントを起動して仕事を任せるためのツール。以前は Task という名前だった |
+| `AgentDefinition` | （サブエージェントの定義） | サブエージェントごとの `description`（いつ任せるか）、プロンプト、使えるツールなどをまとめた設定 |
 | hook | フック | ツールの実行の前や後など、決まった時点で自動的に動く処理。Claude の判断とは関係なく動く |
 | `PreToolUse` / `PostToolUse` | （実行前のフック / 実行後のフック） | `PreToolUse` はツールが動く前、`PostToolUse` は動いた後に動く |
 | prerequisite gate | 前提条件のゲート | 先に済ませるべき手順が終わるまで、次のツールを通さない仕組み |
@@ -178,6 +180,64 @@ Anthropic が公開している調査システムの記事でも、まとめ役�
 - **最初の依頼の範囲が狭すぎるのは、別の原因。** 調整役が仕事を狭く分けすぎると、どの担当もうまくいったのに、話題の一部がまるごと抜けることがあります。この場合は、仕事の分け方を直します。問題文の原因が「分け方」なのか「結果を見て戻していないこと」なのかで、選ぶ対策が変わります。
 - **レポートに限界を書くことは、間違いではない。** 調べ直しても見つからなかったときに行うことです。世の中に情報がない場合もあるので、くり返しには終わりを決めておき、最後に、分からなかった点を書きます。
 - **統合の担当に、役割の外のツールを渡してよい場合もある。** 簡単な事実の確認のように、何度も必要になる小さな用事なら、用途を絞ったツールを渡します。検索の仕事をまるごと任せるのとは違います。
+
+## 1.3 サブエージェントに仕事を任せる前提
+
+この節は、課題 1.3 のうち、「調整役がサブエージェントに仕事を任せるために、何を設定するか」だけを扱います。
+
+### 要点
+
+- **任せることも、ツールの呼び出しの 1 つ。** 調整役は、**Agent ツール**を呼んで、サブエージェントを起動します。Agent ツールが使えなければ、任せる手段がありません。
+- **任せるには、2 つのものが要る。**
+  - **手段**：調整役の `allowedTools`（Python では `allowed_tools`）に `Agent` を入れる
+  - **任せる相手**：サブエージェントを定義する。Agent SDK では `agents` オプションに書くか、`.claude/agents/` にファイルとして置く
+- **任せる相手は、`description` で選ばれる。** 調整役の Claude は、各サブエージェントの `description` を読んで、どの仕事をだれに任せるかを決めます。「抽出を手伝う」のようにあいまいだと、選び分けられません。
+
+試験ガイドは、このツールを「Task ツール」、許可に入れる名前を `"Task"` と書いています。Claude Code の 2.1.63 で、名前が Agent に変わりました。今も Task と書けば、同じツールとして扱われます。
+
+### 例：抽出の仕事を、3 つの担当に分ける
+
+請求書から情報を取り出す調整役に、表の読み取り、条項の抜き出し、スキーマに合わない出力の修正、の 3 つの担当を付けるとします。
+
+```python
+options = ClaudeAgentOptions(
+    allowed_tools=["Read", "Grep", "Glob", "Agent"],  # 任せる手段
+    agents={                                           # 任せる相手
+        "table-parser": AgentDefinition(
+            description="請求書の表から、品目と金額を読み取る",
+            prompt="あなたは表の読み取りの担当です。……",
+            tools=["Read"],
+        ),
+        "clause-extractor": AgentDefinition(
+            description="支払条件などの条項を、本文から抜き出す",
+            prompt="あなたは条項の抜き出しの担当です。……",
+            tools=["Read", "Grep"],
+        ),
+        "schema-fixer": AgentDefinition(
+            description="スキーマに合わない JSON を直す",
+            prompt="あなたはスキーマの修正の担当です。……",
+            tools=["Read"],
+        ),
+    },
+)
+```
+
+`allowed_tools` に `Agent` がなければ、調整役は任せる手段を持ちません。`agents` がなければ、任せる相手を知りません。どちらが欠けても、調整役は仕事を全部自分で行います。
+
+### 試験での見分け方
+
+問題文に「任せずに、全部自分で行う」「サブエージェントが呼ばれない」とあれば、次の 2 つを順に確かめます。
+
+1. **手段**：`allowedTools` に `Agent`（試験ガイドの書き方では `Task`）があるか
+2. **任せる相手**：サブエージェントが定義されていて、`description` で選び分けられるか
+
+問題文に「専門のサブエージェントが用意されている」とあっても、困りごとが「全部自分で行う」なら、調整役に相手が伝わっていない、と読みます。
+
+### 紛らわしいもの
+
+- **`bypassPermissions` は、任せる相手を増やさない。** すべての確認をなくすモードです。Bash やファイルの書き込みまで、確認なしで通ります。必要なツールだけを許すほうが安全です（[1.4・1.5](#_1-4・1-5-手順を仕組みで守る) の「ツールを渡す相手も絞る」）。
+- **`tool_choice` は、仕事をするエージェントを変えない。** 呼ぶツールを決めるだけです。抽出のツールを強制すると、調整役が自分で抽出する形を、かえって固めます。
+- **サブエージェントは、調整役の会話を引き継がない。** 任せるときは、必要な情報をプロンプトに書いて渡します。
 
 ## 1.4・1.5 手順を仕組みで守る
 
@@ -456,11 +516,28 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="Agent SDK で、問い合わせの調整役を作りました。調整役の allowedTools には Read と Agent が入っています。agents オプションで、料金、技術、契約の 3 つのサブエージェントを定義しましたが、description はどれも「問い合わせに答える」です。どんなことが起きやすいですか。"
+  :choices="['サブエージェントは 1 つも呼ばれず、調整役が全部自分で答える', '調整役が、問い合わせの中身に合わない担当を選ぶことがある', 'Agent が使えないので、エラーで止まる', 'description は使われないので、何も変わらない']"
+  answer="B"
+>
+
+手段（Agent）と任せる相手（agents の定義）は、どちらもそろっています。足りないのは、相手を選び分ける手がかりです。
+
+- **A（誤り）**：手段も相手もあるので、呼ぶことはできます。
+- **B（正解）**：調整役は description で相手を選びます。3 つとも同じなので、選び分けられません。
+- **C（誤り）**：Agent は allowedTools に入っています。
+- **D（誤り）**：description は、任せる相手を選ぶ手がかりです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
 - ツールの結果は、`tool_use` を含む応答を履歴に残し、その直後の 1 つの `user` メッセージに、`tool_use_id` で対応付けた `tool_result` を先頭から並べて返す。文章を添えるなら後ろに置く。
 - 調整役は、統合の結果に抜けがないかを評価する。抜けがあれば、そこに絞って調べ直させ、統合をやり直させる。十分になるまでくり返し、それでも分からない点はレポートに書く。
+- 調整役が仕事を任せるには、手段（`allowedTools` に `Agent`。試験ガイドでは `Task`）と、任せる相手（`agents` か `.claude/agents/` の定義）の 2 つが要る。相手は `description` で選ばれる。
 - 必ず守らせたい順番は、プロンプトではなく仕組みで守る。`PreToolUse` のフックで止めるか、専用のツールで先の手順の結果を必須にする。`PostToolUse` は実行の後なので、止められない。
 - 複数のエージェントでは、危ない操作のツールを、確認を受け持つ役にだけ渡す（`tools`、`disallowedTools`）。渡されていないツールは、呼べない。フックと組み合わせると守りが 2 重になる。
 - `PreToolUse` でも、拒否を返さなければ止まらない。終了コード 2 か、JSON の `permissionDecision: "deny"` で拒否し、理由を添えて Claude に伝える。終了コード 1 では、ふつう止まらない。
@@ -482,6 +559,8 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 | 1.2 | 調整役は、仕事の分割、依頼、結果の集約を受け持ち、担当どうしのやり取りも調整役を通す | How we built our multi-agent research system（分割、依頼、集約。担当の成果物を別の場所に保存し、参照だけを返す方法も紹介している） | 1.2 の要点 |
 | 1.2 | 仕事の分け方が狭すぎると、広い話題を網羅しきれない | （公式ドキュメントでは見つけていない） | 1.2 の紛らわしいもの |
 | 1.2 | 統合の結果の抜けを評価し、絞った依頼で調べ直させ、十分になるまで統合をやり直す | How we built our multi-agent research system | 1.2 の要点、試験での見分け方、確認問題 5 |
+| 1.3 | サブエージェントを起動する仕組みとしての Task ツール。調整役が呼び出すには、allowedTools に "Task" を入れる | Subagents in the SDK、Choose the right feature（`agents` と `allowedTools: ["Agent"]`）、Restrict which subagents can be spawned（2.1.63 で Task から Agent へ改名） | 1.3 の要点、試験での見分け方 |
+| 1.3 | サブエージェントごとの説明、システムプロンプト、ツールの制限を含む AgentDefinition の設定 | Subagents in the SDK | 1.3 の例、確認問題 8 |
 | 1.4 | プログラムによる強制（フック、前提条件のゲート）と、プロンプトによる案内の違い。必ず守る必要があるときは、プロンプトだけでは失敗が 0 にならない | Memory | 1.4・1.5 の要点 |
 | 1.4 | 先の手順が終わるまで、あとのツールの呼び出しを止める | Hooks reference | 1.4・1.5 の「順番を守らせる 2 つの作り方」、確認問題 4 |
 | 1.5 | ツールの呼び出しを実行前に横取りして、決まりに反するものを止める | Hooks reference | 1.4・1.5 の要点、「フックで止めて、理由を Claude に返す」、確認問題 6 |
@@ -505,6 +584,8 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 - [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions)
 - [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)
 - [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)
+- [Use Claude Code features in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/claude-code-features)
+- [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
 - [Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)
 - [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide#hooks-and-permission-modes)
 - [How we built our multi-agent research system（Anthropic）](https://www.anthropic.com/engineering/multi-agent-research-system)
@@ -513,4 +594,4 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない |
