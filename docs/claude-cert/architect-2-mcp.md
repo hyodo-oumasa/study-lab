@@ -706,12 +706,18 @@ disallowedTools:
 | Bash | コマンドを実行する |
 
 - **Edit は、置き換える前の文字列が、ファイルの中にちょうど 1 回だけ出てくるときに使える。** 文字列がずれている（空白 1 つでも）と失敗し、2 回以上出てくると、周りを含めた長い文字列で場所を絞るか、すべてを置き換える設定にする必要があります。
+- **Edit は、文字列をそのまま照らし合わせる。** 正規表現（`.*` のような、文字の並びのパターン）や、だいたい合っていればよいという照らし合わせはできません。`old_string`（置き換える前の文字列）に正規表現の記号を書いても、その記号の文字そのものを探します。
 - **Edit で目印が見つからないときは、Read でファイル全体を読んでから、Write で書き直す。**
 - **大きなコードを理解するときは、最初に全部を読まない。** Grep で入口を見つけ、Read で import をたどって流れを追います。別のモジュールを経由して使われている関数は、まず外に出している名前をすべて調べ、それぞれをコード全体で検索します。
 
 ### 試験での見分け方
 
 - 「中身で探す」なら Grep、「名前の形で探す」なら Glob。逆の選択肢が、紛らわしい誤りとして出やすい。
+- Edit が「一意な目印が見つからない」で失敗したときの選択肢は、次のように見分ける。
+  - 周りの行を含めて `old_string` を長くし、1 か所に絞る → ○
+  - すべての出現を置き換えてよいなら、`replace_all: true` → ○
+  - Read でファイル全体を読み、Write で書き直す → ○（試験ガイドが挙げる、Edit の代わりの手）
+  - `old_string` に正規表現を書いて、場所を指定する → ×（Edit は正規表現を使えない）
 
 ## 実際にやってみる
 
@@ -1242,6 +1248,22 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="14"
+  question="Claude Code で、設定ファイルの timeout: 30 を timeout: 60 に変えたいところ、Edit が「old_string がファイルの中に 3 回出てくる」と失敗しました。変えたいのは、[database] の節にある 1 か所だけです。次の手として正しくないものはどれですか。"
+  :choices="['[database] の行から timeout: 30 までの数行を old_string にして、1 か所に絞る', 'old_string を「\\[database\\][\\s\\S]*?timeout: 30」のような正規表現にして、[database] の節の中だけを指定する', 'Read でファイル全体を読み、[database] の節の値だけを変えた内容を、Write で書き直す', '3 か所すべてを変えてよいか確かめ、よければ replace_all: true で置き換える']"
+  answer="B"
+>
+
+Edit は、`old_string` の文字列をそのまま探します。
+
+- **A（正しい）**：周りの行を含めると、ファイルの中で 1 回だけ出てくる文字列になり、Edit が通ります。
+- **B（正しくない）**：Edit は正規表現を使えません。記号を含んだ文字列そのものを探すので、見つからずに失敗します。
+- **C（正しい）**：試験ガイドが挙げる、Edit で一意な目印が見つからないときの手です。
+- **D（正しい）**：全部を変えてよい場合に限って使えます。今回は 1 か所だけなので、確かめてから使います。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
@@ -1252,7 +1274,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 - ツールが多すぎるのに、1 つの会話でどのツールも使える必要があるときは、ツール検索ツールを加え、よく使う 3〜5 個を除くツールに `defer_loading: true` を付ける。定義は全部送り、コンテキストには必要なものだけが入る。
 - チームで共有するサーバーは `.mcp.json`、自分だけのサーバーは `~/.claude.json`。秘密の値は環境変数の展開で渡す。オプションなしの `claude mcp add` はローカルの範囲で、チームには届かない。利用者の範囲にしても届かない。使えるデータの一覧はリソースで公開する。
 - MCP のホストは、サーバーごとにクライアントを作り、複数のサーバーに同時につながる。ツールの一覧をまとめ、呼び出しを持ち主のサーバーへ振り分けるのはホストで、コーディネーターではない。サブエージェントには、役割に必要なサーバーだけを `mcpServers` で割り当て（受け継いだものは `disallowedTools` で外す）、つないだままにする。「1 つずつつなぎ直す」前提の設計案は、標準のやり方に戻す。
-- 中身で探すなら Grep、名前で探すなら Glob。Edit が失敗したら、Read と Write に切り替える。
+- 中身で探すなら Grep、名前で探すなら Glob。Edit は文字列をそのまま照らし合わせ、正規表現は使えない。一意な目印が見つからなければ、周りを含めて長くするか、Read と Write に切り替える。
 
 ## 試験ガイドとの対応
 
@@ -1282,7 +1304,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 2.4 | 設定したすべての MCP サーバーのツールが、接続したときに見つかり、同時に使える | MCP の Architecture（サーバーごとにクライアント、unified tool registry、呼び出しを適切なサーバーへ振り分ける、stdio と Streamable HTTP）、Create custom subagents と Subagents in the SDK（`mcpServers`、`disallowedTools`） | 2.4「複数の MCP サーバーを、同時につなぐ」、確認問題 12 |
 | 2.4 | 既にある MCP サーバーを先に使い、自作はチーム固有のものに限る | （公式ドキュメントでは見つけていない） | 2.4、2.4「複数の MCP サーバーを、同時につなぐ」の見分け方 |
 | 2.5 | Grep は中身、Glob は名前の形で探す | Tools reference | 2.5 |
-| 2.5 | Edit は一意な文字列で置き換える。見つからなければ Read と Write | Tools reference | 2.5 |
+| 2.5 | Edit は一意な文字列で置き換える。見つからなければ Read と Write | Tools reference（Edit は文字列をそのまま照らし合わせ、正規表現は使えない） | 2.5、確認問題 14 |
 | 2.5 | Grep で入口を見つけ、Read でたどって、少しずつ理解する | （公式ドキュメントでは見つけていない） | 2.5 |
 
 「公式ドキュメントでは見つけていない」の項目は、試験ガイドに書かれている内容を、そのまま説明しています。
@@ -1314,7 +1336,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
