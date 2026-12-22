@@ -41,6 +41,9 @@
 | Agent tool prompt | Agent ツールのプロンプト | 調整役が Agent ツールを呼ぶときに書く、今回の仕事の中身。任せるたびに変わる |
 | forked subagent | fork のサブエージェント | 新しい会話から始めず、調整役のそれまでの会話をコピーして始まるサブエージェント |
 | metadata | メタデータ | 中身についての情報。出典の URL、文書名、ページ番号など |
+| turn | ターン | エージェントループの 1 周。Claude がツールを呼び、その結果が Claude に返るまで。最後の、ツールを呼ばない応答も 1 ターンに数える |
+| `max_turns` / `max_budget_usd` | （ターン数の上限 / 費用の上限） | Agent SDK のオプション。どちらかに達すると、SDK がループを止める。既定は無制限 |
+| `ResultMessage` / `subtype` | （結果のメッセージ / 終わり方の種類） | Agent SDK がループの最後に返すメッセージと、その終わり方。`success`、`error_max_turns`、`error_max_budget_usd` など |
 | hook | フック | ツールの実行の前や後など、決まった時点で自動的に動く処理。Claude の判断とは関係なく動く |
 | `PreToolUse` / `PostToolUse` | （実行前のフック / 実行後のフック） | `PreToolUse` はツールが動く前、`PostToolUse` は動いた後に動く |
 | prerequisite gate | 前提条件のゲート | 先に済ませるべき手順が終わるまで、次のツールを通さない仕組み |
@@ -201,6 +204,68 @@
 2. 問題文に出てこない `stop_reason` を持ち出す選択肢は、まず疑う。
 3. `pause_turn` が出てきたら、サーバーツール（Web 検索、コードの実行など）を使っているかを確かめる。使っていなければ、起きない。
 4. 「最初からやり直す」は、多くの場合、外れ。`max_tokens` も `pause_turn` も、手元の応答を生かして続けられる。
+
+### Agent SDK では、ループの上限を設定で決める
+
+ここまでのループは、Messages API で自分で書くものでした。Agent SDK では、ループは SDK の中にあります。`query()` を呼ぶと、SDK が Claude に依頼を送り、ツールを実行し、結果を返す、をくり返します。公式ドキュメント（How the agent loop works）は、1 ターンの間は、自分のコードに制御が戻らないと書いています。
+
+**ターン**は、ループの 1 周です。Claude がツールを呼び、SDK がそれを実行して結果を返すまでが 1 ターンです。最後の、ツールを呼ばない文章だけの応答も、1 ターンに数えます。
+
+#### 要点
+
+- **上限は、オプションに書くだけで効く。** ループを回しているのが SDK なので、何周したか、いくら使ったかも SDK が数えています。`max_turns`（ターン数）と `max_budget_usd`（費用の見積もりの合計、米ドル）を設定すると、どちらかに達した時点で SDK がループを止めます。Claude がまだツールを呼びたがっていても止まります。止める処理を、自分で書く必要はありません。
+- **どちらも、既定では無制限。** 設定しなければ、Claude が自分で終えるまで回り続けます。公式ドキュメントは、範囲の広い依頼では長引くことがあるとして、本番のエージェントでは予算を設けるのがよい既定だと勧めています。
+- **止まった理由は、結果の `subtype` で分かる。** 最後に返る `ResultMessage` の `subtype` は、Claude が自分で終えたら `success`、ターン数の上限なら `error_max_turns`、費用の上限なら `error_max_budget_usd` です。上限で止まったときは、最終結果の `result` の欄がありません。
+- **止まっても、続きから再開できる。** どの `subtype` でも、`session_id` と費用、ターン数が返ります。`session_id` を保存しておけば、あとで `resume` して、それまでの作業を引き継いだまま続けられます（[1.7](#_1-7-セッションの状態、再開、分岐)）。
+
+#### 止まるまでの流れ
+
+```python
+options = ClaudeAgentOptions(
+    max_turns=30,
+    max_budget_usd=2.0,
+)
+
+async for message in query(prompt=task, options=options):
+    if isinstance(message, ResultMessage):
+        if message.subtype == "success":
+            save_result(message.result)
+        elif message.subtype in (
+            "error_max_turns",
+            "error_max_budget_usd",
+        ):
+            save_for_resume(message.session_id)
+```
+
+（説明のための例です。`save_result` と `save_for_resume` は、自分で用意する処理です。）
+
+1. オプションに上限を書く。
+2. SDK がループを回し、ターン数と費用を数える。
+3. どちらかが上限に達したら、SDK がループを止め、`ResultMessage` を返す。
+4. 自分のコードは、`subtype` を見て、完了したものと、止まったものを分ける。止まったものは `session_id` を残す。
+
+自分で書くのは 1 と 4 だけです。2 と 3 は SDK がします。
+
+公式ドキュメントには、ほかに次の点も書かれています。
+
+- **費用の上限には、サブエージェントの費用も含む。** 上限に達すると、新しいサブエージェントは起動できなくなります。
+- **費用は、応答が届いてから比べる。** そのため、最後の 1 回の応答の分と、その時点で動いていたサブエージェントの分だけ、上限を超えることがあります。上限には余裕を持たせます。
+- **1 回だけの `query()` は、上限で止まると、結果を返したあとに例外も出す。** 続けて次の処理をするなら、`try` で囲みます。
+
+#### 主な止め方と、歯止めの違い
+
+この節の上の「紛らわしいもの」で、決めた回数でループを打ち切ることを**主な**止め方にしない、と書きました。`max_turns` は、これと矛盾しません。
+
+- **主な止め方**は、Claude が自分で終えることです。Messages API なら `stop_reason` が `"end_turn"`、Agent SDK なら `subtype` が `success` です。
+- `max_turns` と `max_budget_usd` は、終わらない依頼を止める**歯止め**です。たいていの依頼は、上限に届く前に、主な止め方で終わります。
+- 避けるべきなのは、上限に達したことを「完了」とみなす作りです。上限で止まったものは、`subtype` で完了と分け、続きを処理します。
+
+#### 試験での見分け方
+
+- 「**1 件あたりの上限**」「**予算を使い切らないように**」「**暴走を防ぐ**」とあったら、`max_turns` と `max_budget_usd` を探す。
+- 「**完了したものと取り違えない**」「**あとで続きを処理する**」とあったら、`subtype` と `session_id`（`resume`）。
+- `effort` を下げる選択肢は、1 ターンあたりの消費が減るだけで、ターン数には上限が付かない。
+- `Stop` のフックで止める選択肢は、動く時点を確かめる。`Stop` は Claude が応答を終えるときに動くので、ツールの呼び出しが続いている間は動かない（[1.4・1.5 の紛らわしいもの](#紛らわしいもの-4)）。
 
 ## 1.2 足りないところを、調整役が調べ直させる
 
@@ -437,13 +502,16 @@ Agent SDK では、サブエージェントの定義の `tools`（使えるツ�
 1. 問題文に「確実に」「必ず」「強制する」「保証する」「確定的に」があるか。あれば、プロンプトを直す選択肢は外す。
 2. すでに指示しているのに守られていない、と書かれているか。書かれていれば、指示を強くする選択肢は、効かなかった方法の続きなので外す。
 3. 残った選択肢は、**実行の前**に止めているか。実行の後に見つけるものは、止めたことにならない。
+4. フックの選択肢は、**いつ動くか**を確かめる。止めたい時点で動かないフックは、確実ではない。
 
 ### 紛らわしいもの
 
 - **`PostToolUse` が役に立たないわけではない。** 結果の形をそろえる（日付の書き方を統一するなど）、実行の記録を残す、といった用途に使います。順番を守らせる用途に合わないだけです。
 - **プロンプトの指示が不要になるわけではない。** 好みや目安のように、たまに外れても困らないことは、プロンプトで伝えれば足ります。
 - **ツールを使えなくすることと、順番を守らせることは違う。** 1 つのエージェントからツールを外すと、先の手順が済んだあとも使えません。複数のエージェントで、確認を受け持つ役にだけ残すのは、これとは別です。確認が済めば、その役が呼べます。
-- **「確定的に」は、Claude の判断を通らない仕組みのこと。** ツールを渡すかどうかと、フックがこれに当たります。プロンプトの指示は、どれだけ詳しくても、Claude への依頼です。
+- **「確定的に」は、Claude の判断を通らない仕組みのこと。** ツールを渡すかどうかと、フックがこれに当たります。Agent SDK のターン数や費用の上限（`max_turns`、`max_budget_usd`）も同じです。プロンプトの指示は、どれだけ詳しくても、Claude への依頼です。
+- **「確実なら、フック」は、フックとプロンプトを比べたときの話。** 試験ガイドの 1.5 は、決定論的に守らせるフックと、確率的に守られるプロンプトの指示を比べています。比べる相手が、SDK に既製の設定（ターン数や費用の上限）や、ツールの権限なら、そちらのほうが確実なことがあります。
+- **フックは、動く時点が決まっている。** `PreToolUse` はツールが動く前、`PostToolUse` はツールが動いた後、`Stop` は Claude が応答を終えるときです。ツールの呼び出しが何百回も続いている間、`Stop` のフックは一度も動きません。そのため、費用の上限を守らせる用途には使えません（[1.1 の「Agent SDK では、ループの上限を設定で決める」](#agent-sdk-では、ループの上限を設定で決める)）。
 
 ## 1.4 人に引き継ぐときに渡すもの
 
@@ -939,9 +1007,26 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="15"
+  question="Agent SDK で、問い合わせのメールを夜間にまとめて調べ、返信の下書きを作るエージェントを動かしています。メールごとに別の query() を実行します。ときどき、1 通のメールで何百回もツールを呼び続け、その晩の予算をほとんど使ってしまいます。1 通あたりの費用に確実な上限を設けるには、どうしますか。"
+  :choices="['システムプロンプトに「1 通あたり 20 回までしかツールを呼ばないこと」と書く', 'query() のオプションに max_budget_usd を設定し、上限に達して止まったものは、ResultMessage の subtype で見分けて記録する', 'Stop のフックを登録し、その時点の費用が上限を超えていたら、結果を捨てる', 'effort を low にして、1 回の応答で使うトークンを減らす']"
+  answer="B"
+>
+
+ループを回しているのは SDK なので、上限も SDK に設定します。
+
+- **A（誤り）**：Claude への依頼なので、守られないことがあります。確実な上限ではありません。
+- **B（正解）**：SDK が費用を数え、上限に達した時点でループを止めます。サブエージェントの費用も含みます。止まったものは subtype が error_max_budget_usd になるので、完了したものと分けられます。
+- **C（誤り）**：Stop のフックは、Claude が応答を終えるときに動きます。ツールを呼び続けている間は動かず、費用を使い終わってから結果を捨てるだけです。
+- **D（誤り）**：1 回あたりの消費が減るだけで、ツールを呼ぶ回数には上限が付きません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
+- Agent SDK では、ループは SDK の中にある。`max_turns` と `max_budget_usd`（どちらも既定は無制限）を設定すると、SDK が数えて自動で止める。止まったものは `ResultMessage` の `subtype`（`error_max_turns`、`error_max_budget_usd`）で完了と分け、`session_id` で再開する。上限は歯止めで、主な止め方ではない。
 - `max_tokens` は出力が上限で切れたこと。上限を上げてやり直すか、1 回の量を減らす。`pause_turn` は、サーバーツールのくり返しが上限に来たこと。応答を変えずに `assistant` のメッセージとして足し、同じ `tools` で送り直す。手元で動くツールだけなら、`pause_turn` は起きない。
 - ツールの結果は、`tool_use` を含む応答を履歴に残し、その直後の 1 つの `user` メッセージに、`tool_use_id` で対応付けた `tool_result` を先頭から並べて返す。文章を添えるなら後ろに置く。
 - 調整役は、統合の結果に抜けがないかを評価する。抜けがあれば、そこに絞って調べ直させ、統合をやり直させる。十分になるまでくり返し、それでも分からない点はレポートに書く。
@@ -969,7 +1054,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.1 | エージェントループの 1 周（リクエストの送信、`stop_reason` の確認、ツールの実行、結果の返却）。`"tool_use"` なら続け、`"end_turn"` なら終える | Handle tool calls | 1.1 の要点 |
 | 1.1 | Claude が次の手を推論できるように、ツールの結果を会話の履歴に足す | Handle tool calls、Parallel tool use | 1.1 の要点、図 1・2、確認問題 3 |
 | 1.1 | `stop_reason` の値（`"tool_use"`、`"end_turn"`）と、知っておく技術の一覧の `max_tokens`（`pause_turn` は試験ガイドにない） | Stop reasons and fallback | 1.1「`stop_reason` の値と、それぞれの対処」、確認問題 11 |
-| 1.1 | 終わりの判断に、文章の言葉の読み取り、回数の上限（主な止め方として）、文章の有無を使わない | （公式ドキュメントでは見つけていない） | 1.1 の紛らわしいもの |
+| 1.1 | 終わりの判断に、文章の言葉の読み取り、回数の上限（主な止め方として）、文章の有無を使わない | （避ける作りそのものは、公式ドキュメントでは見つけていない）、How the agent loop works（Agent SDK の `max_turns`・`max_budget_usd` と結果の `subtype`） | 1.1 の紛らわしいもの、「Agent SDK では、ループの上限を設定で決める」、確認問題 15 |
 | 1.2 | 調整役は、仕事の分割、依頼、結果の集約を受け持ち、担当どうしのやり取りも調整役を通す | How we built our multi-agent research system（分割、依頼、集約。担当の成果物を別の場所に保存し、参照だけを返す方法も紹介している） | 1.2 の要点 |
 | 1.2 | 仕事の分け方が狭すぎると、広い話題を網羅しきれない | （公式ドキュメントでは見つけていない） | 1.2 の紛らわしいもの |
 | 1.2 | 統合の結果の抜けを評価し、絞った依頼で調べ直させ、十分になるまで統合をやり直す | How we built our multi-agent research system | 1.2 の要点、試験での見分け方、確認問題 5 |
@@ -982,7 +1067,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.4 | 処理の途中で人に引き継ぐための、構造化された引き継ぎの手順（顧客の詳細、根本原因の分析、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の要点、確認問題 9 |
 | 1.4 | 会話の記録を見られない人に引き継ぐときの、構造化した要約（顧客 ID、根本原因、返金額、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の例、試験での見分け方 |
 | 1.5 | ツールの呼び出しを実行前に横取りして、決まりに反するものを止める | Hooks reference | 1.4・1.5 の要点、「フックで止めて、理由を Claude に返す」、確認問題 6 |
-| 1.5 | 必ず守らせるにはフック、たいてい守られればよいならプロンプト | Memory、Hooks reference | 1.4・1.5 の紛らわしいもの |
+| 1.5 | 必ず守らせるにはフック、たいてい守られればよいならプロンプト | Memory、Hooks reference、Agent SDK の Hooks（`Stop` が動く時点） | 1.4・1.5 の試験での見分け方、紛らわしいもの |
 | 1.5（2.3 にも関係） | 決まりに反する呼び出しを、実行前に止める。エージェントごとに、役割に必要なツールだけを渡す | Agent SDK の Subagents（`tools`、`disallowedTools`）、Configure permissions（フックは権限の評価より先に動く）、Automate workflows with hooks（`bypassPermissions` でも拒否は効く） | 1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」、確認問題 7 |
 | 1.6 | 固定の逐次パイプライン（プロンプトチェーン）と、途中で分かったことに応じた動的な分解の使い分け。予測可能な多面的レビューにはプロンプトチェーン、オープンエンドな調査には動的な分解 | Building effective agents、Prompting best practices（Chain complex prompts） | 1.6 の要点、分け方のパターン、確認問題 12 |
 | 1.6 | レビューを逐次的なステップに分ける（各ファイルを分析してから、ファイル横断の統合）。注意の希薄化を避けるため、ローカルな分析と統合の分析を分ける | Building effective agents（ゲート） | 1.6「例：毎回同じ 3 つの観点で見るコードレビュー」 |
@@ -1001,6 +1086,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
+- [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`Stop` は Claude が応答を終えるときに動く）
 - [How Claude remembers your project（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions)
@@ -1012,7 +1098,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)
 - [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide#hooks-and-permission-modes)
 - [How we built our multi-agent research system（Anthropic）](https://www.anthropic.com/engineering/multi-agent-research-system)
-- [How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop#parallel-tool-execution)
+- [How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop#parallel-tool-execution)（Turns and budget、Handle the result：上限の設定、既定は無制限、結果の `subtype`）
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
 - [Building effective agents（Anthropic）](https://www.anthropic.com/engineering/building-effective-agents)（2024 年 12 月）
 - [Customer support agent（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/use-case-guides/customer-support-chat)
@@ -1021,4 +1107,4 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない |
