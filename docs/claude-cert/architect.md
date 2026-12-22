@@ -116,7 +116,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 5.1 | 長い対話でも、大事な情報が残るように、コンテキストを管理する | [分野 5](./architect-5-context-reliability)（要約を重ねても正確な値を失わない方法、長い入力の並べ方） | <span class="nowrap">一部公開</span> |
 | 5.2 | 人への引き継ぎと、曖昧な依頼の解決のパターンを設計する | — | <span class="nowrap">準備中</span> |
 | 5.3 | 複数のエージェントの間で、エラーをどう伝えるかの方針を実装する | [分野 2](./architect-2-mcp)（2.2 の中で説明） | <span class="nowrap">一部公開</span> |
-| 5.4 | 大きなコードベースの調査で、コンテキストを管理する | [分野 3](./architect-3-claude-code)（3.4 の中で説明）、[分野 5](./architect-5-context-reliability)（スクラッチパッド） | <span class="nowrap">一部公開</span> |
+| 5.4 | 大きなコードベースの調査で、コンテキストを管理する | [分野 3](./architect-3-claude-code)（3.4 の中で説明）、[分野 5](./architect-5-context-reliability)（スクラッチパッド、劣化したときの次の段階への引き継ぎ） | <span class="nowrap">一部公開</span> |
 | 5.5 | 人が確認するワークフローと、確信度の調整を設計する | [分野 5](./architect-5-context-reliability)（人の確認を減らす前に確かめること、確信度の高い答えを調べ続ける方法、人の手が限られているときに回すもの） | <span class="nowrap">一部公開</span> |
 | 5.6 | 複数の情報源をまとめるとき、情報の出どころを残し、不確かさを扱う | [分野 5](./architect-5-context-reliability)（まとめても出典を失わない方法のみ） | <span class="nowrap">一部公開</span> |
 
