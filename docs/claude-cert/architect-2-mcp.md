@@ -27,6 +27,9 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | `isError` | （エラーの印） | ツールの結果に付ける印。`true` なら、ツールの実行が失敗したことを表す |
 | transient / validation / permission error | 一時的なエラー / 入力のエラー / 権限のエラー | エラーの種類。やり直して直るかどうかが違う |
 | retryable | やり直してよい | 同じ呼び出しをもう一度試せば、成功する見込みがあること |
+| catch-all exception handling | すべての例外の受け止め | どの種類の失敗もまとめて受け止める書き方（Python の `except Exception:` など）。同じメッセージを返すと、失敗の種類が消える |
+| agent loop | エージェントループ | Claude に依頼を送り、返ってきた `tool_use` のツールを実行し、結果を `tool_result` として返す、を繰り返すプログラム |
+| hook | フック | 決まった時点で自動で動く処理。Agent SDK の `PostToolUse` は、ツールの結果が Claude に渡る前に動く |
 | coordinator / subagent | 調整役 / サブエージェント | 全体をまとめるエージェントと、仕事の一部を任されるエージェント |
 | resilience | レジリエンス（回復力） | 一部が失敗しても、全体としては役に立つ結果を出し続けられる性質 |
 | error propagation | エラーの伝え方（エラー伝播） | 下の担当で起きた失敗を、上の調整役へ伝えること |
@@ -181,6 +184,55 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 
 サーバーのログに詳しい原因を残すことは、開発者があとで調べるのに役立ちます。ただし、ログに書いただけの内容は、ツールの結果に入らないので、Claude の手がかりにはなりません。
 
+### すべての例外を 1 つのメッセージにまとめると、種類が消える
+
+ツールの中で、どの失敗もまとめて受け止め、同じメッセージを返す書き方があります。エージェント全体が止まらないように、とりあえず全部受け止めるときによく使われます。宿泊の予約を調べるツールで考えます（説明のための例です）。
+
+```python
+def find_booking(booking_id):
+    try:
+        return db.find_booking(booking_id)
+    except Exception:
+        return {"isError": True, "content": "エラーが発生しました"}
+```
+
+`try` の中で起きる失敗には、種類があります。
+
+- 予約番号の打ち間違いで、予約が見つからない。何度呼んでも見つからないので、別の方法で探す必要がある
+- データベースが混んでいて、時間切れになった。少し待ってやり直せば、直ることが多い
+
+`except Exception:` は、どちらも同じように受け止めて、同じ文字だけを返します。**どの種類の失敗だったかという情報は、`except` の中にしかなく、ツールが値を返した時点で消えます。** Claude には、やり直せば直るのかが分かりません。そのため、見つからない予約を上限まで探し続けたり、やり直せば直った時間切れで、すぐに人へ引き継いだりします。
+
+直すのは、情報が消えている場所、つまりツールの中です。例外の種類ごとに分けて、何が起きたかと、次に何を試すかを返します。
+
+```python
+def find_booking(booking_id):
+    try:
+        return db.find_booking(booking_id)
+    except BookingNotFound:
+        message = (
+            "予約が見つかりません。番号の打ち間違いの"
+            "おそれがあります。"
+            "search_bookings_by_email で、"
+            "メールアドレスから探してください。"
+        )
+    except DatabaseTimeout:
+        message = (
+            "データベースが時間切れになりました。"
+            "一時的なものです。"
+            "少し待ってやり直してください。"
+        )
+    return {"isError": True, "content": message}
+```
+
+`isError: true` は付けたままにします。失敗したことと、何をすればよいかの両方が、Claude に届きます。公式ドキュメントの Handle tool calls も、「failed」のような汎用のエラーの代わりに、何が起きたかと、次に何を試すべきかを書くよう勧めています。
+
+ツールの外で直そうとしても、効きません。
+
+- **システムプロンプトに「1 回やり直して、だめなら別のツール、それでもだめなら人へ」と書く**：エラーの種類が分からないので、どの失敗にも同じ手順を当てることになります。見つからない予約もやり直し、時間切れでも別のツールに移ります。
+- **`isError` を外して、普通の結果として返す**：失敗したことまで分かりにくくなります。メッセージが 1 種類なのも変わりません。
+- **エージェントループで、エラーを分類してから Claude に渡す**：エージェントループは、Claude に依頼を送り、返ってきた `tool_use` のツールを実行し、結果を `tool_result` として返す、を繰り返すプログラムです。Agent SDK では、ツールの結果が Claude に渡る前に動く `PostToolUse` のフックで、結果に情報を書き足したり（`additionalContext`）、置き換えたり（`updatedToolOutput`）できます。ここで「やり直す」「別のツールを試す」「人に引き継ぐ」のどれかの印を付ける案です。しかし、分類する処理が見る文字は、いつも「エラーが発生しました」です。同じ入力からは同じ印しか付けられないので、2 つの失敗を分けられません。情報が消えた後で、分類しようとしているからです。
+
 ### サブエージェントの失敗を、調整役にどう伝えるか
 
 複数のエージェントで作業を分けるしくみでは、全体をまとめる**調整役**（コーディネーター）が、検索や分析などの担当（**サブエージェント**）に仕事を頼みます。担当はそれぞれ別のコンテキストで動き、調整役に見えるのは、担当が返した報告だけです。報告に書かれていないことは、調整役には分かりません。
@@ -220,6 +272,7 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 
 - エラーへの対応を問う場面では、**種類と、やり直してよいかを返す**選択肢を選ぶ。汎用の「Operation failed」を返す選択肢や、エラーを空の結果に見せかける選択肢は誤り。
 - 迷ったら、「**Claude がこの返事だけを読んで、次の手を決められるか**」で確かめる。`isError: true` が付いていても、原因と合わない文章（入力のエラーなのに「時間を置いて」）では足りない。
+- ツールが**すべての例外を受け止めて、同じメッセージを返している**なら、失敗の種類はツールの中で消えている。直すのはツールの中で、種類ごとに原因と次に試すことを返す選択肢を選ぶ。システムプロンプトの手順、`isError` を外すこと、ループやフックでの分類は、消えた情報を取り戻せない。
 - 複数のエージェントの場面では、「**一時的な失敗は担当の中でやり直し、直らなければ、試したことと途中の結果を付けて返す**」選択肢を選ぶ。やり直しはしても、最後に「失敗」とだけ返すものは誤り。
 
 ## 2.3 ツールの振り分けと `tool_choice`
@@ -1173,12 +1226,28 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="社内のヘルプデスクのエージェントが、MCP のツール reset_password でパスワードを再発行しています。このツールはすべての例外を受け止め、isError: true と「エラーが発生しました」だけを返します。記録を見ると、存在しない社員 ID のまま再発行を何度も繰り返す場合と、社員の名簿のサーバーが一時的に混んでいただけなのに、すぐに人へ引き継ぐ場合がありました。Claude が失敗の種類ごとに正しい次の手を選べるようにする変更はどれですか。"
+  :choices="['システムプロンプトに「ツールが失敗したら 2 回までやり直し、それでも失敗したら人に引き継ぐ」と書く', 'PostToolUse のフックで、ツールが失敗したら、結果に「推奨：やり直す」と書き足す', 'isError: true は付けたまま、「社員 ID が存在しません。find_user で氏名から探してください」「名簿のサーバーが混んでいます。少し待ってやり直してください」のように、原因ごとに違うメッセージを返す', 'isError を外し、「処理できませんでした」を普通の結果として返す']"
+  answer="C"
+>
+
+失敗の種類という情報は、ツールの中の例外の受け止め方で消えています。直すのは、ツールの中です。
+
+- **A（誤り）**：種類が分からないまま、どの失敗にも同じ手順を当てます。存在しない社員 ID でも 2 回やり直し、混んでいただけでも 2 回で人に引き継ぎます。
+- **B（誤り）**：フックが見る文字は、いつも「エラーが発生しました」です。どの失敗にも「やり直す」が付くので、存在しない社員 ID の繰り返しはむしろ増えます。
+- **C（正解）**：失敗したことと、原因と、次に試すことが Claude に届きます。存在しないなら別のツールで探し、混んでいるならやり直す、と選び分けられます。
+- **D（誤り）**：失敗したことまで分かりにくくなります。メッセージも 1 種類のままです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
 - ツールの説明は、`tools/list` でクライアントに届き、Claude への依頼に付けて送られる。Claude が見られるのは、名前、説明、入力のスキーマだけ。
 - Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。
-- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
+- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。すべての例外を同じメッセージにまとめると、種類がツールの中で消えるので、ツールの中で種類ごとに分けて返す。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
 - エージェントには、役割に必要なツールだけを渡す。必ずツールを呼ばせるなら `tool_choice` の `any`、特定のツールなら `tool`。呼ぶかどうかを入力ごとに Claude に決めさせるなら `auto`（既定）。呼ばせないなら `none` にするか、ツールを渡さない。
 - ツールが多すぎるのに、1 つの会話でどのツールも使える必要があるときは、ツール検索ツールを加え、よく使う 3〜5 個を除くツールに `defer_loading: true` を付ける。定義は全部送り、コンテキストには必要なものだけが入る。
 - チームで共有するサーバーは `.mcp.json`、自分だけのサーバーは `~/.claude.json`。秘密の値は環境変数の展開で渡す。オプションなしの `claude mcp add` はローカルの範囲で、チームには届かない。利用者の範囲にしても届かない。使えるデータの一覧はリソースで公開する。
@@ -1198,7 +1267,7 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 2.1 | 言葉に反応するシステムプロンプトの指示を見直す | （公式ドキュメントでは見つけていない） | 2.1 |
 | 2.2 | ツールの失敗は `isError` で伝える | MCP の仕様（Tools） | 2.2、実際にやってみる 1 |
 | 2.2 | 一時的、入力、業務のルール、権限のエラーを区別し、やり直してよいかを返す | （公式ドキュメントでは見つけていない） | 2.2 |
-| 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools） | 2.2（「入力のエラーは、直し方まで書いて返す」） |
+| 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools）、Agent SDK の Hooks（`PostToolUse` の `additionalContext`、`updatedToolOutput`） | 2.2（「入力のエラーは、直し方まで書いて返す」「すべての例外を 1 つのメッセージにまとめると、種類が消える」）、確認問題 13 |
 | 2.2 | 失敗と、0 件の成功を区別する | （公式ドキュメントでは見つけていない） | 2.2 |
 | 2.2 | サブエージェントの中で直せるものは直し、直せないものを途中の結果と一緒に伝える | （公式ドキュメントでは見つけていない） | 2.2 |
 | 5.3 | 失敗の種類、試したこと、途中の結果、ほかの手段を返し、調整役が次の手を選べるようにする | （公式ドキュメントでは見つけていない） | 2.2（「サブエージェントの失敗を、調整役にどう伝えるか」） |
@@ -1239,12 +1308,13 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/engineering/multi-agent-research-system)
 - [Architecture overview（Model Context Protocol、2026-07-28 版）](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（`mcpServers` の名前の参照とインライン）と [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`AgentDefinition` の `mcpServers`、`disallowedTools`）
+- [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`PostToolUse` で、ツールの結果に書き足す、置き換える）
 - [Model Context Protocol入門（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-model-context-protocol)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
