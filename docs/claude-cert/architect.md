@@ -48,7 +48,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 |---|---|---|---|
 | 1.1 | エージェントループを設計して、実装する | [分野 1](./architect-1-agents)（ツールの結果の返し方と、`stop_reason` の値ごとの対処） | <span class="nowrap">一部公開</span> |
 | 1.2 | 調整役とサブエージェントで、複数のエージェントを協調させる | [分野 1](./architect-1-agents)（足りないところを調べ直す流れのみ） | <span class="nowrap">一部公開</span> |
-| 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | [分野 1](./architect-1-agents)（任せるための 2 つの前提のみ） | <span class="nowrap">一部公開</span> |
+| 1.3 | サブエージェントの呼び出し、情報の渡し方、起動の設定をする | [分野 1](./architect-1-agents)（任せるための前提、受け取る情報と渡し方、並列の起動） | <span class="nowrap">一部公開</span> |
 | 1.4 | 手順の強制と、人への引き継ぎを組み込んだ、複数手順のワークフローを作る | [分野 1](./architect-1-agents)（手順を仕組みで守る方法と、人への引き継ぎで渡すもの） | <span class="nowrap">一部公開</span> |
 | 1.5 | Agent SDK のフックで、ツールの呼び出しの横取りと、データの整形を行う | [分野 1](./architect-1-agents)（手順を仕組みで守る方法のみ） | <span class="nowrap">一部公開</span> |
 | 1.6 | 複雑なワークフローのために、作業の分け方の方針を決める | [分野 1](./architect-1-agents)（作業の分け方の選び方） | <span class="nowrap">一部公開</span> |
@@ -99,7 +99,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 | 4.2 | 少数の例を添えて、出力の一貫性と品質を上げる | [分野 4](./architect-4-prompt-output)（例とスキーマで書き方をそろえる方法、形式がばらばらな文書から値を見つけさせる方法のみ） | <span class="nowrap">一部公開</span> |
 | 4.3 | ツールの利用と JSON スキーマで、構造化した出力を守らせる | [分野 4](./architect-4-prompt-output)（書かれていない情報を作らせない方法のみ） | <span class="nowrap">一部公開</span> |
 | 4.4 | 検証、やり直し、フィードバックの繰り返しで、取り出しの品質を上げる | [分野 4](./architect-4-prompt-output)（やり直しで直る失敗と、直らない失敗のみ） | <span class="nowrap">一部公開</span> |
-| 4.5 | 効率のよい、まとめて処理する方法を設計する | — | <span class="nowrap">準備中</span> |
+| 4.5 | 効率のよい、まとめて処理する方法を設計する | [分野 4](./architect-4-prompt-output)（Messages API と Message Batches API の使い分け、バッチの段取りのみ） | <span class="nowrap">一部公開</span> |
 | 4.6 | 複数のインスタンス、複数回に分けた見直しの仕組みを設計する | — | <span class="nowrap">準備中</span> |
 
 ### 出題分野 5：コンテキストの管理と信頼性（6 課題）
@@ -113,11 +113,11 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 
 | 課題 | 内容 | 解説のページ | 状態 |
 |---|---|---|---|
-| 5.1 | 長い対話でも、大事な情報が残るように、コンテキストを管理する | [分野 5](./architect-5-context-reliability)（要約を重ねても正確な値を失わない方法のみ） | <span class="nowrap">一部公開</span> |
+| 5.1 | 長い対話でも、大事な情報が残るように、コンテキストを管理する | [分野 5](./architect-5-context-reliability)（要約を重ねても正確な値を失わない方法、長い入力の並べ方） | <span class="nowrap">一部公開</span> |
 | 5.2 | 人への引き継ぎと、曖昧な依頼の解決のパターンを設計する | — | <span class="nowrap">準備中</span> |
 | 5.3 | 複数のエージェントの間で、エラーをどう伝えるかの方針を実装する | [分野 2](./architect-2-mcp)（2.2 の中で説明） | <span class="nowrap">一部公開</span> |
-| 5.4 | 大きなコードベースの調査で、コンテキストを管理する | [分野 3](./architect-3-claude-code)（3.4 の中で説明）、[分野 5](./architect-5-context-reliability)（スクラッチパッド） | <span class="nowrap">一部公開</span> |
-| 5.5 | 人が確認するワークフローと、確信度の調整を設計する | [分野 5](./architect-5-context-reliability)（人の確認を減らす前に確かめることのみ） | <span class="nowrap">一部公開</span> |
+| 5.4 | 大きなコードベースの調査で、コンテキストを管理する | [分野 3](./architect-3-claude-code)（3.4 の中で説明）、[分野 5](./architect-5-context-reliability)（スクラッチパッド、劣化したときの次の段階への引き継ぎ） | <span class="nowrap">一部公開</span> |
+| 5.5 | 人が確認するワークフローと、確信度の調整を設計する | [分野 5](./architect-5-context-reliability)（人の確認を減らす前に確かめること、確信度の高い答えを調べ続ける方法、人の手が限られているときに回すもの） | <span class="nowrap">一部公開</span> |
 | 5.6 | 複数の情報源をまとめるとき、情報の出どころを残し、不確かさを扱う | [分野 5](./architect-5-context-reliability)（まとめても出典を失わない方法のみ） | <span class="nowrap">一部公開</span> |
 
 ## 出題される場面

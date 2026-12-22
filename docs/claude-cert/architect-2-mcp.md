@@ -11,7 +11,7 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | 2.1 | 説明と境界がはっきりした、ツールの形（インターフェース）を設計する | このページ |
 | 2.2 | MCP のツールが、構造化したエラーを返すようにする | このページ |
 | 2.3 | ツールをエージェントに適切に振り分け、`tool_choice` を設定する | このページ |
-| 2.4 | MCP サーバーを、Claude Code とエージェントのワークフローに組み込む | [07. MCP とコネクター](../claude-code/07-mcp-and-connectors)、[08. MCP サーバーを自作する](../claude-code/08-build-an-mcp-server) |
+| 2.4 | MCP サーバーを、Claude Code とエージェントのワークフローに組み込む | このページ、[07. MCP とコネクター](../claude-code/07-mcp-and-connectors)、[08. MCP サーバーを自作する](../claude-code/08-build-an-mcp-server) |
 | 2.5 | 組み込みのツール（Read、Write、Edit、Bash、Grep、Glob）を、場面に合わせて選んで使う | このページ |
 
 ## 英語と日本語の用語
@@ -27,6 +27,10 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | `isError` | （エラーの印） | ツールの結果に付ける印。`true` なら、ツールの実行が失敗したことを表す |
 | transient / validation / permission error | 一時的なエラー / 入力のエラー / 権限のエラー | エラーの種類。やり直して直るかどうかが違う |
 | retryable | やり直してよい | 同じ呼び出しをもう一度試せば、成功する見込みがあること |
+| backoff / exponential backoff | バックオフ / 指数バックオフ | やり直す前に少し待ち、やり直すたびに待つ時間を延ばすやり方。毎回 2 倍にするものが指数バックオフ |
+| catch-all exception handling | すべての例外の受け止め | どの種類の失敗もまとめて受け止める書き方（Python の `except Exception:` など）。同じメッセージを返すと、失敗の種類が消える |
+| agent loop | エージェントループ | Claude に依頼を送り、返ってきた `tool_use` のツールを実行し、結果を `tool_result` として返す、を繰り返すプログラム |
+| hook | フック | 決まった時点で自動で動く処理。Agent SDK の `PostToolUse` は、ツールの結果が Claude に渡る前に動く |
 | coordinator / subagent | 調整役 / サブエージェント | 全体をまとめるエージェントと、仕事の一部を任されるエージェント |
 | resilience | レジリエンス（回復力） | 一部が失敗しても、全体としては役に立つ結果を出し続けられる性質 |
 | error propagation | エラーの伝え方（エラー伝播） | 下の担当で起きた失敗を、上の調整役へ伝えること |
@@ -42,6 +46,12 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | `.mcp.json` | （プロジェクトの MCP 設定） | プロジェクトの直下に置く、チームで共有する MCP サーバーの設定ファイル。先頭の点も名前に含む |
 | placeholder | プレースホルダー | あとで本物の値に置き換わる、仮の印。`.mcp.json` の `${名前}` がこれに当たる |
 | MCP Inspector | MCP Inspector | MCP サーバーを、ブラウザーの画面から手で試すための公式の道具 |
+| MCP host | MCP ホスト | Claude を動かすアプリケーション。MCP サーバーごとに MCP クライアントを作り、複数のサーバーに同時につながる |
+| MCP client | MCP クライアント | ホストの中で、MCP サーバー 1 つとの通信を受け持つ部品 |
+| transport | トランスポート | ホストとサーバーのつなぎ方。同じマシンの子プロセスとつなぐ stdio と、ネットワーク越しにつなぐ Streamable HTTP がある |
+| unified tool registry | 統一されたツールの登録簿 | ホストが、つないだすべてのサーバーのツールの一覧を、1 つにまとめたもの |
+| routing | 振り分け、ルーティング | 受け取ったものを、決まった行き先へ送ること。ツールの呼び出しをサーバーへ振り分けるのはホスト、仕事をサブエージェントへ振り分けるのはコーディネーター |
+| least privilege | 必要最小限の権限 | 役割に必要なものだけを使えるようにし、それ以外は渡さないという考え方 |
 
 ## MCP の 3 つの基本要素
 
@@ -125,6 +135,46 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 - **システムプロンプトに「〇〇のときは、このツールを使う」と書く**：言い方の違う質問では効かず、ほかのツールの選び方にも影響することがあります。
 - **Grep を外す**：エラーメッセージや関数名を探すなど、Grep にしかできない使い道まで失います。
 
+### 似たツールを取り違えるとき：試験ガイドの対処と、残る疑問
+
+似たツールの間で呼び間違いが起きたとき、何を直すかは原因によって変わります。試験ガイドが挙げる対処、公式ドキュメントの勧め、まだはっきりしない点を分けて書きます。
+
+#### 試験ガイドが挙げる対処（原因ごと）
+
+- **説明が短い、あいまい** → 説明を書き直す。何をするか、何を返すか、似たツールとどう使い分けるかまで書く（2.1 スキル 1）。説明は、Claude がツールを選ぶ主な手がかりです（2.1 知識 1）。
+- **違う仕事なのに、説明が似ている** → 名前と説明を変えて、重なりをなくす（2.1 スキル 2）。ガイドの例は、ほぼ同じ説明の `analyze_content` を、ウェブ用の名前と説明に変えるものです。
+- **1 つのツールが、いくつもの仕事を抱えている** → 目的ごとのツールに分ける（2.1 スキル 3）。
+- **依頼そのものがあいまい** → どちらを選ぶかの理由を示す few-shot の例を、2〜4 個加える（4.2）。4.2 は、few-shot の役割の 1 つに「曖昧なリクエストに対するツール選択」を挙げています。
+- **ツールが多すぎる** → 役割に必要なツールだけに絞る（2.3）。
+
+#### 公式ドキュメントの勧め：関連する操作を、少数のツールにまとめる
+
+Define tools は、操作ごとに別々のツールを作らず、`action` パラメータを持つ 1 つのツールにまとめることを勧めています。例は `create_pr`・`review_pr`・`merge_pr` をまとめるもので、ツールが少ないほど、選ぶときのあいまいさが減る、としています。試験ガイドには、この「まとめる」対処は出てきません。
+
+宿泊予約の例で考えます（説明のための例です）。
+
+- 料金を返す `refund_payment` と、次回使える割引券を渡す `issue_voucher` を、1 つの `compensate_guest` にまとめ、`method` パラメータで `refund` か `voucher` を選ばせる。
+- 予約を調べる `get_booking` が部屋の状態もすでに返しているなら、`get_room_status` を `get_booking` の `include_room_status` にまとめる。
+
+#### 残る疑問
+
+資料で確かめられなかった点や、資料によって扱いが分かれる点です。結論は出していません。
+
+1. **まとめると、取り違えはなくなるのか。**
+   - まとめると、ツールの名前を選ぶ場面はなくなります。しかし、返金にするか割引券にするかの判断は、パラメータの値として残ります。値を間違えれば、お客さんに起きる結果は、ツールを取り違えたときと同じです。
+   - 「ツール選択の正解率」のように、呼んだツールの名前で測っていると、誤りがパラメータに移っても数字に出ません。良くなったかを確かめるには、値まで含めて「正しい処理をしたか」で、まとめる前と後を測る必要があります。
+   - 一方、片方の仕事がもう片方に含まれている場合（`get_booking` が部屋の状態も返しているのに `get_room_status` を呼ぶ）は、まとめると、同じデータを 2 回取りに行く呼び出しはなくなります。
+2. **まとめるのは、few-shot の例を加えるより効くのか。** 比べた公式の資料は見つけていません。Define tools は、まとめるとあいまいさが減るとは書いていますが、ほかの方法とは比べていません。同じ物差しで測らないと分かりません。
+3. **few-shot の例は、例に近い場面でしか効かないのか。** 試験ガイド 4.2 は、few-shot の例によって、決めたケースだけでなく新しいパターンにも判断を広げられる、としています。「言い回しが違うと効かない」と言い切る根拠は見つけていません。
+4. **名前と説明を変える（試験ガイド）か、まとめる（公式ドキュメント）か。** どちらを選ぶかの基準は、どちらの資料にも書かれていません。「違う仕事なのに説明が似ているなら名前と説明を変え、仕事そのものが重なっているならまとめる」という分け方は考えられますが、資料で確かめたものではありません。
+
+#### 試験での扱い
+
+- 問題文に書かれた原因を見て、上の「試験ガイドが挙げる対処」から選びます。
+- 「最初のステップ」と問われたら、手間の小さい対処（説明を直す）を先に考えます。
+- 選択肢にガイドの対処がなく、重なる組を取り除くのが「まとめる」だけのときは、まとめる案が正解とされることがあります。その場合も、疑問 1 のとおり、判断がパラメータに移るだけの面があります。
+- 試験ガイドのサンプル問題にも、似たツールの選び間違いを扱う問題があります。統合と few-shot の例がどう扱われているかは、原文で確かめてください。
+
 ### 試験での見分け方
 
 - 「サーバーは正常に動いている」「ツールの一覧にも出ている」のに選ばれないなら、原因は接続ではなく説明。まず、競合するツールの説明と読み比べる。
@@ -175,6 +225,138 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 
 サーバーのログに詳しい原因を残すことは、開発者があとで調べるのに役立ちます。ただし、ログに書いただけの内容は、ツールの結果に入らないので、Claude の手がかりにはなりません。
 
+### すべての例外を 1 つのメッセージにまとめると、種類が消える
+
+ツールの中で、どの失敗もまとめて受け止め、同じメッセージを返す書き方があります。エージェント全体が止まらないように、とりあえず全部受け止めるときによく使われます。宿泊の予約を調べるツールで考えます（説明のための例です）。
+
+```python
+def find_booking(booking_id):
+    try:
+        return db.find_booking(booking_id)
+    except Exception:
+        return {"isError": True, "content": "エラーが発生しました"}
+```
+
+`try` の中で起きる失敗には、種類があります。
+
+- 予約番号の打ち間違いで、予約が見つからない。何度呼んでも見つからないので、別の方法で探す必要がある
+- データベースが混んでいて、時間切れになった。少し待ってやり直せば、直ることが多い
+
+`except Exception:` は、どちらも同じように受け止めて、同じ文字だけを返します。**どの種類の失敗だったかという情報は、`except` の中にしかなく、ツールが値を返した時点で消えます。** Claude には、やり直せば直るのかが分かりません。そのため、見つからない予約を上限まで探し続けたり、やり直せば直った時間切れで、すぐに人へ引き継いだりします。
+
+直すのは、情報が消えている場所、つまりツールの中です。例外の種類ごとに分けて、何が起きたかと、次に何を試すかを返します。
+
+```python
+def find_booking(booking_id):
+    try:
+        return db.find_booking(booking_id)
+    except BookingNotFound:
+        message = (
+            "予約が見つかりません。番号の打ち間違いの"
+            "おそれがあります。"
+            "search_bookings_by_email で、"
+            "メールアドレスから探してください。"
+        )
+    except DatabaseTimeout:
+        message = (
+            "データベースが時間切れになりました。"
+            "一時的なものです。"
+            "少し待ってやり直してください。"
+        )
+    return {"isError": True, "content": message}
+```
+
+`isError: true` は付けたままにします。失敗したことと、何をすればよいかの両方が、Claude に届きます。公式ドキュメントの Handle tool calls も、「failed」のような汎用のエラーの代わりに、何が起きたかと、次に何を試すべきかを書くよう勧めています。
+
+ツールの外で直そうとしても、効きません。
+
+- **システムプロンプトに「1 回やり直して、だめなら別のツール、それでもだめなら人へ」と書く**：エラーの種類が分からないので、どの失敗にも同じ手順を当てることになります。見つからない予約もやり直し、時間切れでも別のツールに移ります。
+- **`isError` を外して、普通の結果として返す**：失敗したことまで分かりにくくなります。メッセージが 1 種類なのも変わりません。
+- **エージェントループで、エラーを分類してから Claude に渡す**：エージェントループは、Claude に依頼を送り、返ってきた `tool_use` のツールを実行し、結果を `tool_result` として返す、を繰り返すプログラムです。Agent SDK では、ツールの結果が Claude に渡る前に動く `PostToolUse` のフックで、結果に情報を書き足したり（`additionalContext`）、置き換えたり（`updatedToolOutput`）できます。ここで「やり直す」「別のツールを試す」「人に引き継ぐ」のどれかの印を付ける案です。しかし、分類する処理が見る文字は、いつも「エラーが発生しました」です。同じ入力からは同じ印しか付けられないので、2 つの失敗を分けられません。情報が消えた後で、分類しようとしているからです。
+
+### 一時的な失敗は、ツールの中でバックオフ付きでやり直す
+
+失敗の種類を分けたら、次は「どれを、どこでやり直すか」です。
+
+#### 要点
+
+- **やり直して直る見込みがあるのは、一時的な失敗だけ。** 相手のサービスの時間切れや混雑は、時間を置けば成功することがあります。書類の形の誤りや、権限の拒否は、何度やり直しても同じ結果です。
+- **一時的な失敗は、ツールの中でバックオフ付きでやり直す。** バックオフ（backoff）は、やり直す前に少し待ち、やり直すたびに待つ時間を延ばしていくやり方です。待つ時間を毎回 2 倍にするものを、指数バックオフ（exponential backoff）と呼びます。待つ時間と回数には、上限を決めます。
+- **やり直し尽くしても直らなければ、そのことを構造化したエラーで返す。** 「やり直したが、まだ時間切れ」と分かれば、Claude は人に引き継ぐなどの次の手を選べます。最後に汎用の「失敗しました」を返すと、種類が消えて、前の節の問題に戻ります。
+- **一時的でない失敗は、やり直さずにすぐ返す。** 種類と、直し方のヒントを付けます。
+
+#### なぜ待つのか
+
+時間切れや「混んでいます」は、相手のサーバーに負荷がかかっているときに起きます。すぐにやり直すと、混んでいるところへさらに頼みを送ることになり、混雑が長引きます。少し待てば、相手が回復する時間ができます。1 回で直らなければ、混雑が長引いているかもしれないので、もっと長く待ちます。
+
+Claude API の SDK も、同じやり方をしています（公式ドキュメント「Claude API errors」の Retries）。
+
+- 失敗したリクエストを、既定で 2 回までやり直す（合わせて 3 回試す）。
+- やり直すのは、接続のエラー、時間切れ、408・409・429・500 以上のエラー。
+- 応答に `retry-after` ヘッダー（何秒待てばよいかを、サーバーが知らせる欄）があれば、その秒数だけ待つ。なければ、0.5 秒から 8 秒までの指数バックオフで待つ。
+- SDK を使わないときは、自分のコードで、バックオフと、やり直す回数の上限を設けるよう勧めている。
+
+#### 例：予約を調べるツールに、やり直しを加える
+
+前の節の `find_booking` に、時間切れのときだけのやり直しを加えます（説明のための例です）。
+
+```python
+import time
+
+def find_booking(booking_id):
+    wait = 0.5
+    for attempt in range(3):
+        try:
+            return db.find_booking(booking_id)
+        except DatabaseTimeout:
+            if attempt == 2:
+                break
+            time.sleep(wait)
+            wait *= 2
+        except BookingNotFound:
+            return {
+                "isError": True,
+                "content": (
+                    "予約が見つかりません。"
+                    "やり直しても結果は変わりません。"
+                    "search_bookings_by_email で、"
+                    "メールアドレスから探してください。"
+                ),
+            }
+    return {
+        "isError": True,
+        "content": (
+            "データベースが時間切れになりました。"
+            "3 回試しましたが、直りませんでした。"
+            "障害が続いている可能性があります。"
+        ),
+    }
+```
+
+- 時間切れなら、0.5 秒、1 秒と待って、合わせて 3 回試します。直れば、Claude は失敗があったことを知らずに済みます。
+- 予約が見つからないときは、やり直さずにすぐ返します。
+- 3 回とも時間切れなら、試した回数を書いて返します。
+
+#### 失敗の種類ごとの扱い
+
+抽出の結果を検証し、別のシステムに提出する仕組みで、よく起きる失敗を分けます。
+
+- **相手のサービスの時間切れ、混雑**：一時的。ツールの中でバックオフ付きでやり直し、直らなければ、そのことを返す。
+- **スキーマの検証の失敗**：同じ入力のままでは直らない。どの項目がどう違うかを返し、Claude に入力を直させる（[分野 4 の 4.4](./architect-4-prompt-output) の、エラーを添えたやり直し）。
+- **元の書類の形の誤り**：やり直しても直らない。人に回すための情報を返す。
+- **権限の拒否**：権限が変わらない限り直らない。人に回すための情報を返す。
+
+同じ「やり直し」でも、意味が違うものがあります。
+
+- **ツールの中のやり直し**（この節）：同じ呼び出しを、時間を置いてもう一度送る。判断はいらない。
+- **分野 4 の 4.4 のやり直し**：検証のエラーを Claude に見せて、抽出をやり直させる。Claude が中身を直す。
+
+#### ツールの中でやり直す理由
+
+待ってやり直すだけなら、判断はいりません。Claude にやり直させると、そのたびにやり取りが 1 往復増え、トークンも使います。決まった手順で済むことは、ツールの中で済ませます（ここは、このサイトの説明です）。
+
+複数のエージェントで組む場合も、考え方は同じです。下の「サブエージェントの失敗を、調整役にどう伝えるか」のとおり、一時的な失敗は、近いところで直します。
+
 ### サブエージェントの失敗を、調整役にどう伝えるか
 
 複数のエージェントで作業を分けるしくみでは、全体をまとめる**調整役**（コーディネーター）が、検索や分析などの担当（**サブエージェント**）に仕事を頼みます。担当はそれぞれ別のコンテキストで動き、調整役に見えるのは、担当が返した報告だけです。報告に書かれていないことは、調整役には分かりません。
@@ -214,6 +396,9 @@ Grep では分からないこと（実際に開けるかどうか）が書かれ
 
 - エラーへの対応を問う場面では、**種類と、やり直してよいかを返す**選択肢を選ぶ。汎用の「Operation failed」を返す選択肢や、エラーを空の結果に見せかける選択肢は誤り。
 - 迷ったら、「**Claude がこの返事だけを読んで、次の手を決められるか**」で確かめる。`isError: true` が付いていても、原因と合わない文章（入力のエラーなのに「時間を置いて」）では足りない。
+- ツールが**すべての例外を受け止めて、同じメッセージを返している**なら、失敗の種類はツールの中で消えている。直すのはツールの中で、種類ごとに原因と次に試すことを返す選択肢を選ぶ。システムプロンプトの手順、`isError` を外すこと、ループやフックでの分類は、消えた情報を取り戻せない。
+- 「**やり直す**」選択肢は、何をやり直すかを見る。時間切れのような一時的な失敗だけを、バックオフ付きで、回数の上限を決めてやり直すなら ○ の候補。すべての失敗をやり直すもの、すぐに続けてやり直すものは誤り。スキーマの違反や権限の拒否は、やり直しても直らない。
+- 失敗した結果を、スキーマを満たす空の JSON に置き換えて返す選択肢は誤り。失敗が、正常なデータのふりをして下流へ流れる。
 - 複数のエージェントの場面では、「**一時的な失敗は担当の中でやり直し、直らなければ、試したことと途中の結果を付けて返す**」選択肢を選ぶ。やり直しはしても、最後に「失敗」とだけ返すものは誤り。
 
 ## 2.3 ツールの振り分けと `tool_choice`
@@ -483,6 +668,157 @@ claude mcp add --scope project サーバーの名前 -- 起動のコマンド
 - 「チームで共有したい」なら `.mcp.json`、「自分だけで試したい」なら `~/.claude.json` を選ぶ。
 - 「秘密の値をコミットしたくない」なら、環境変数の展開を選ぶ。値をそのまま書く選択肢や、各自が手で設定ファイルを直す選択肢は誤り。
 
+### 複数の MCP サーバーを、同時につなぐ
+
+この節は、課題 2.4 のうち、エージェントのワークフローで複数の MCP サーバーを使うときの、つなぎ方と割り当て方を説明します。
+
+#### 要点
+
+- **MCP のホストは、サーバーごとにクライアントを 1 つ作り、複数のサーバーに同時につながる。** これが MCP の標準の形です（MCP の Architecture）。
+- **設定したすべてのサーバーのツールは、つないだときに見つかり、同時に使える**（試験ガイド 2.4）。「1 つずつつなぎ直す」必要はありません。
+- **ツールの一覧を 1 つにまとめ、呼び出しを持ち主のサーバーへ振り分けるのは、ホスト**です。MCP の Architecture は、まとめた一覧を unified tool registry（統一されたツールの登録簿）と呼んでいます。
+- **サブエージェントには、役割に必要なサーバーだけを割り当て、つないだままにする。** 余計な権限を与えず、途中のつなぎ直しも起きません。
+
+#### ホスト、クライアント、サーバー、Claude の関係
+
+- **MCP サーバー**：ツールを提供するプログラムです。データベースや文書の保管場所のような「サービス」と Claude の間に立ち、サービスの機能をツールの形にして見せます。
+- **MCP ホスト**：Claude を動かすアプリケーションです。Agent SDK で作ったシステムでは、その中で動く Claude Code がホストの役目をします。
+- **MCP クライアント**：ホストの中で、サーバー 1 つとの通信を受け持つ部品です。
+- **Claude（モデル）**：考える部分です。コーディネーターも、それぞれのサブエージェントも、中身は別々の Claude との会話です。違うのは、渡されたシステムプロンプトと、使えるツールだけです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 540" role="img" aria-labelledby="fig-host-title">
+<title id="fig-host-title">ホストの中で、コーディネーターとサブエージェントの会話が動き、Claude とやり取りする。サブエージェントのツールの呼び出しは、ホストが振り分けて、クライアントからサーバーへ送る</title>
+<defs><marker id="fig-a5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-purple"><rect x="80" y="30" width="170" height="56" rx="8"/><text class="fig-th" x="165" y="49" text-anchor="middle" dominant-baseline="central">Claude（モデル）</text><text class="fig-ts" x="165" y="69" text-anchor="middle" dominant-baseline="central">どの担当も、ここで考える</text></g>
+<rect class="fig-box" x="40" y="120" width="470" height="354" rx="20" stroke-dasharray="4 4"/>
+<text class="fig-th" x="275" y="148">ホスト</text>
+<text class="fig-ts" x="275" y="168">Agent SDK で作ったプログラム</text>
+<text class="fig-ts" x="275" y="186">中で Claude Code が動く</text>
+<line class="fig-arr" x1="165" y1="90" x2="165" y2="181" marker-start="url(#fig-a5)" marker-end="url(#fig-a5)"/>
+<g class="fig-purple"><rect x="80" y="185" width="170" height="56" rx="8"/><text class="fig-th" x="165" y="204" text-anchor="middle" dominant-baseline="central">コーディネーター</text><text class="fig-ts" x="165" y="224" text-anchor="middle" dominant-baseline="central">Agent ツールで任せる</text></g>
+<g class="fig-purple"><rect x="80" y="285" width="170" height="56" rx="8"/><text class="fig-th" x="165" y="304" text-anchor="middle" dominant-baseline="central">物件検索の担当</text><text class="fig-ts" x="165" y="324" text-anchor="middle" dominant-baseline="central">MCP のツールを呼ぶ</text></g>
+<g class="fig-purple"><rect x="80" y="375" width="170" height="56" rx="8"/><text class="fig-th" x="165" y="394" text-anchor="middle" dominant-baseline="central">契約確認の担当</text><text class="fig-ts" x="165" y="414" text-anchor="middle" dominant-baseline="central">MCP のツールを呼ぶ</text></g>
+<path class="fig-arr" d="M80 213 L62 213 L62 403 L76 403" marker-end="url(#fig-a5)"/>
+<path class="fig-arr" d="M62 313 L76 313" marker-end="url(#fig-a5)"/>
+<g class="fig-teal"><rect x="275" y="290" width="95" height="164" rx="8"/><text class="fig-th" x="322" y="350" text-anchor="middle" dominant-baseline="central">振り分け</text><text class="fig-ts" x="322" y="374" text-anchor="middle" dominant-baseline="central">ツール名で</text><text class="fig-ts" x="322" y="392" text-anchor="middle" dominant-baseline="central">持ち主を探す</text></g>
+<line class="fig-arr" x1="250" y1="313" x2="271" y2="313" marker-end="url(#fig-a5)"/>
+<line class="fig-arr" x1="250" y1="403" x2="271" y2="403" marker-end="url(#fig-a5)"/>
+<g class="fig-teal"><rect x="385" y="300" width="115" height="40" rx="6"/><text class="fig-ts" x="442" y="320" text-anchor="middle" dominant-baseline="central">クライアント 1</text></g>
+<g class="fig-teal"><rect x="385" y="352" width="115" height="40" rx="6"/><text class="fig-ts" x="442" y="372" text-anchor="middle" dominant-baseline="central">クライアント 2</text></g>
+<g class="fig-teal"><rect x="385" y="404" width="115" height="40" rx="6"/><text class="fig-ts" x="442" y="424" text-anchor="middle" dominant-baseline="central">クライアント 3</text></g>
+<line class="fig-arr" x1="370" y1="320" x2="381" y2="320" marker-end="url(#fig-a5)"/>
+<line class="fig-arr" x1="370" y1="372" x2="381" y2="372" marker-end="url(#fig-a5)"/>
+<line class="fig-arr" x1="370" y1="424" x2="381" y2="424" marker-end="url(#fig-a5)"/>
+<text class="fig-ts" x="580" y="282" text-anchor="middle">MCP サーバー</text>
+<g class="fig-gray"><rect x="520" y="300" width="120" height="40" rx="6"/><text class="fig-ts" x="580" y="320" text-anchor="middle" dominant-baseline="central">物件 DB</text></g>
+<g class="fig-gray"><rect x="520" y="352" width="120" height="40" rx="6"/><text class="fig-ts" x="580" y="372" text-anchor="middle" dominant-baseline="central">社内の契約書</text></g>
+<g class="fig-gray"><rect x="520" y="404" width="120" height="40" rx="6"/><text class="fig-ts" x="580" y="424" text-anchor="middle" dominant-baseline="central">地図</text></g>
+<line class="fig-arr" x1="500" y1="320" x2="516" y2="320" marker-end="url(#fig-a5)"/>
+<line class="fig-arr" x1="500" y1="372" x2="516" y2="372" marker-end="url(#fig-a5)"/>
+<line class="fig-arr" x1="500" y1="424" x2="516" y2="424" marker-end="url(#fig-a5)"/>
+<g class="fig-purple"><rect x="40" y="494" width="14" height="14" rx="3"/></g>
+<text class="fig-ts" x="62" y="501" dominant-baseline="central">Claude が考える部分（担当はどれも Claude との会話）</text>
+<g class="fig-teal"><rect x="40" y="516" width="14" height="14" rx="3"/></g>
+<text class="fig-ts" x="62" y="523" dominant-baseline="central">ホストのプログラムが機械的に行う部分</text>
+</svg>
+<figcaption>図 5　物件調査のエージェントの例。Claude からの矢印はコーディネーターにだけ描いたが、どの担当も同じように Claude とやり取りする。ツールの呼び出しを持ち主のサーバーへ振り分けるのはホストで、コーディネーターは関わらない。</figcaption>
+</figure>
+
+この図には、「振り分け」が 2 種類あります。何を、どこへ、誰が振り分けるかが違います。
+
+- **仕事の振り分け**：仕事を、サブエージェントへ。コーディネーター（Claude）が、Agent ツールで考えて決めます。
+- **ツールの呼び出しの振り分け**：Claude が出した `tool_use` を、そのツールを持つサーバーへ。ホストのプログラムが、ツールの名前から機械的に決めます。Claude Code では、MCP のツールは `mcp__サーバー名__ツール名` という名前になるので、名前から持ち主が分かります。
+
+#### 物理的な配置
+
+- **Claude** は、Anthropic のデータセンターで動いています。手元に置くことはできません。Amazon Bedrock などを通して使う場合も、モデルはその事業者のデータセンターにあります。
+- **ホスト**は、使う側が用意したマシン（開発者の PC、社内のサーバー、クラウドのコンテナなど）で動き、インターネット越しに Claude を呼び出します。
+- **MCP サーバー**のつなぎ方（トランスポート）は 2 種類あります。
+  - **stdio**：ホストと同じマシンの子プロセスとして動きます。MCP の Architecture によると、ふつう 1 つのクライアントだけを相手にします。
+  - **Streamable HTTP**：別のマシンで動き、ネットワーク越しにつなぎます。ふつう多くのクライアントを相手にします。
+
+<figure class="fig">
+<svg viewBox="0 0 680 500" role="img" aria-labelledby="fig-place-title">
+<title id="fig-place-title">Claude は Anthropic のクラウドにあり、ホストのプログラムは会社のマシンで動く。地図のサーバーは同じマシンの子プロセス、社内の契約書のサーバーは社内ネットワーク、物件 DB のサーバーは外部の提供元にある</title>
+<defs><marker id="fig-a6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="fig-box" x="100" y="30" width="260" height="90" rx="16" stroke-dasharray="4 4"/>
+<text class="fig-ts" x="116" y="50">Anthropic のクラウド</text>
+<g class="fig-purple"><rect x="140" y="62" width="180" height="44" rx="8"/><text class="fig-th" x="230" y="84" text-anchor="middle" dominant-baseline="central">Claude（モデル）</text></g>
+<rect class="fig-box" x="40" y="160" width="400" height="300" rx="20" stroke-dasharray="4 4"/>
+<text class="fig-ts" x="60" y="184">会社の環境（例）</text>
+<rect class="fig-box" x="60" y="200" width="365" height="150" rx="12"/>
+<text class="fig-th" x="260" y="222">ホストのマシン</text>
+<text class="fig-ts" x="260" y="240">PC、社内サーバーなど</text>
+<g class="fig-teal"><rect x="80" y="260" width="160" height="70" rx="8"/><text class="fig-th" x="160" y="285" text-anchor="middle" dominant-baseline="central">ホストのプログラム</text><text class="fig-ts" x="160" y="307" text-anchor="middle" dominant-baseline="central">担当の会話を動かす</text></g>
+<g class="fig-gray"><rect x="260" y="260" width="150" height="70" rx="8"/><text class="fig-th" x="335" y="285" text-anchor="middle" dominant-baseline="central">地図</text><text class="fig-ts" x="335" y="307" text-anchor="middle" dominant-baseline="central">stdio・子プロセス</text></g>
+<g class="fig-gray"><rect x="60" y="380" width="200" height="56" rx="8"/><text class="fig-th" x="160" y="399" text-anchor="middle" dominant-baseline="central">社内の契約書</text><text class="fig-ts" x="160" y="419" text-anchor="middle" dominant-baseline="central">HTTP・社内ネットワーク</text></g>
+<rect class="fig-box" x="470" y="160" width="170" height="300" rx="20" stroke-dasharray="4 4"/>
+<text class="fig-ts" x="486" y="184">外部のサービス（例）</text>
+<g class="fig-gray"><rect x="485" y="260" width="140" height="70" rx="8"/><text class="fig-th" x="555" y="285" text-anchor="middle" dominant-baseline="central">物件 DB</text><text class="fig-ts" x="555" y="307" text-anchor="middle" dominant-baseline="central">HTTP・提供元が運営</text></g>
+<line class="fig-arr" x1="225" y1="110" x2="225" y2="256" marker-start="url(#fig-a6)" marker-end="url(#fig-a6)"/>
+<text class="fig-ts" x="235" y="140">インターネット（API）</text>
+<line class="fig-arr" x1="240" y1="295" x2="256" y2="295" marker-end="url(#fig-a6)"/>
+<line class="fig-arr" x1="160" y1="330" x2="160" y2="376" marker-end="url(#fig-a6)"/>
+<path class="fig-arr" d="M205 330 L205 366 L555 366 L555 334" marker-end="url(#fig-a6)"/>
+</svg>
+<figcaption>図 6　物理的な配置の例。MCP サーバーとの接続は、すべて会社の側にあるホストが持つ。Claude はサーバーに直接つながらず、受け取るのはツールの名前と説明、実行した結果の文字だけ。どのサーバーを stdio と HTTP のどちらで置くかは、環境によって変わる。</figcaption>
+</figure>
+
+Claude はサーバーに直接つながらないので、社内の契約書のサーバーは、社内ネットワークに置いたまま使えます。ただし、ツールの結果として返した文書の中身は、会話の一部として Claude に送られます。
+
+つなぎ直しが重い理由も、配置から分かります。stdio のサーバーなら、つなぎ直すたびにプログラムを起動し直します。HTTP のサーバーなら、ネットワークの接続と、必要なら認証をやり直します（ここは、配置から導いた一般的な話です）。
+
+#### サブエージェントに、必要なサーバーだけを割り当てる
+
+Agent SDK のサブエージェントの定義（`AgentDefinition`）や、Claude Code のサブエージェントのファイルでは、`mcpServers` で MCP サーバーを割り当てます。
+
+- **名前で参照する**：すでに設定してあるサーバーの名前を書きます。親のセッションの接続を共有します。
+- **定義をその場に書く**（インライン）：サブエージェントが始まるときにつながり、そのサーバーを使う最後のエージェントが終わると切れます。
+- `mcpServers` は、親から**受け継いだサーバーに足す**ものです。受け継いだサーバーを使わせないときは、`disallowedTools` に `mcp__サーバー名` を書いて外します。
+
+```yaml
+---
+name: contract-checker
+description: 契約書を読み、条項の問題を探す
+mcpServers:
+  - contracts
+disallowedTools:
+  - mcp__property-db
+  - mcp__maps
+---
+```
+
+この例では、契約確認の担当に、設定済みの契約書のサーバー（`contracts`）を割り当て、物件 DB と地図のサーバーを外しています。サーバーの名前は、この例のために作ったものです。
+
+#### 試験での見分け方
+
+1. **設計案が前提にしている制約を探す。** 「1 つずつしかつなげない」のような制約が、MCP や Agent SDK の標準の仕組みに本当にあるかを確かめます。なければ、標準どおりに戻す選択肢を選びます。
+2. **同じ手間が残る選択肢は外す。** 段階の境目でつなぎ直すなど、タイミングを変えただけのものです。
+3. **自作や集約の選択肢は、問題文に理由がなければ外す。** 試験ガイド 2.4 は、既にある MCP サーバーを選び、自作はチームに固有の作業に限る、としています。
+4. **別々のサービスや役割のツールを、1 つにまとめる選択肢は、疑う。** 使い分けの手がかり（2.1）と、担当ごとの絞り込みを失います。仕事が重なる似たツールをまとめる話は、2.1 の「似たツールを取り違えるとき」で扱っています（扱いには疑問が残ります）。
+5. **2 つ選ぶ問題では、仕組みの側と使う側の組み合わせを疑う。** 「ホストが全部につなぎ、一覧をまとめて振り分ける」と「担当には必要なものだけを割り当て、つないだままにする」の組です。
+6. **「ルーティング」「振り分け」は、何を、どこへ、を確かめる。** 主語が書かれていなければ、問題文の設計案の主語で補います。
+
+#### 答えが変わる条件
+
+問題文に次のような条件が書かれていたら、判断を変えます。
+
+- 「同時に保てる接続の数に、厳しい上限がある」→ 段階ごとに切り替える案が候補になる
+- 「ツールが多すぎて、Claude が選び間違える」→ ツールを減らす案が候補になる。2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」も候補
+- 「既存のサーバーがなく、チームに固有の作業」→ 自作のサーバーが候補になる
+
+こうした条件がなければ、標準のやり方（同時につなぐ、役割で絞る）を選びます。
+
+#### 紛らわしいもの
+
+- **ツールの呼び出しの振り分けは、コーディネーターの仕事ではない。** コーディネーターが振り分けるのは仕事です。
+- **自作の 1 つのサーバーにまとめる案。** 既存の個別のサーバーを廃止して、自作のサーバーがサービスを直接呼ぶ形です。
+  - 3 つとも自作だった場合は、配置や監視が 1 つになり、運用の手間が減る面もあります。一方で、1 つが止まると全部が止まり、認証情報が 1 か所に集まります。どちらが得かは環境しだいです（一般的な運用の話）。
+  - 試験で問題になるのは運用の費用ではありません。困りごとを直接解いているか、余計な作り替えをしていないか、ほかの設計の原則を壊していないかです。
+  - 見せるツールを 1 つにまとめると、Claude が使い分けにくくなり、ツールを渡された担当は全員が全部のサービスに届きます。
+- **サーバーを 1 つにまとめても、ツールを分けて見せるなら、話は別。** Claude Code では、`disallowedTools` に `mcp__サーバー名__ツール名` と書いて、ツールを 1 つずつ外すこともできます。
+
 ## 2.5 組み込みのツールの使い分け
 
 ### 要点
@@ -496,12 +832,18 @@ claude mcp add --scope project サーバーの名前 -- 起動のコマンド
 | Bash | コマンドを実行する |
 
 - **Edit は、置き換える前の文字列が、ファイルの中にちょうど 1 回だけ出てくるときに使える。** 文字列がずれている（空白 1 つでも）と失敗し、2 回以上出てくると、周りを含めた長い文字列で場所を絞るか、すべてを置き換える設定にする必要があります。
+- **Edit は、文字列をそのまま照らし合わせる。** 正規表現（`.*` のような、文字の並びのパターン）や、だいたい合っていればよいという照らし合わせはできません。`old_string`（置き換える前の文字列）に正規表現の記号を書いても、その記号の文字そのものを探します。
 - **Edit で目印が見つからないときは、Read でファイル全体を読んでから、Write で書き直す。**
 - **大きなコードを理解するときは、最初に全部を読まない。** Grep で入口を見つけ、Read で import をたどって流れを追います。別のモジュールを経由して使われている関数は、まず外に出している名前をすべて調べ、それぞれをコード全体で検索します。
 
 ### 試験での見分け方
 
 - 「中身で探す」なら Grep、「名前の形で探す」なら Glob。逆の選択肢が、紛らわしい誤りとして出やすい。
+- Edit が「一意な目印が見つからない」で失敗したときの選択肢は、次のように見分ける。
+  - 周りの行を含めて `old_string` を長くし、1 か所に絞る → ○
+  - すべての出現を置き換えてよいなら、`replace_all: true` → ○
+  - Read でファイル全体を読み、Write で書き直す → ○（試験ガイドが挙げる、Edit の代わりの手）
+  - `old_string` に正規表現を書いて、場所を指定する → ×（Edit は正規表現を使えない）
 
 ## 実際にやってみる
 
@@ -1000,16 +1342,97 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="Agent SDK で、物件を調べるエージェントを作っています。物件検索の担当は、物件のデータベースの MCP サーバーと、地図の MCP サーバーの 2 つを使います。今は、地図のツールが要るたびに、データベースのサーバーとの接続を切って地図のサーバーにつなぎ直していて、待ち時間が長くなっています。最も適切な直し方はどれですか。"
+  :choices="['2 つのサーバーを、自作の 1 つのサーバーで置き換え、「物件調査」のツール 1 つだけを見せる', '物件検索の担当の定義に 2 つのサーバーを割り当て、実行中はどちらもつないだままにする', '仕事を「データベースで探す段階」と「地図で確かめる段階」に分け、段階の境目でつなぎ直す', 'コーディネーターが地図のツールの呼び出しを受け取り、地図のサーバーへ送り直す']"
+  answer="B"
+>
+
+「1 つずつしかつなげない」という前提が、そもそもありません。MCP のホストは、複数のサーバーに同時につながります。
+
+- **A（誤り）**：作り直しになるうえ、ツールが 1 つになり、Claude が使い分けにくくなります。問題文に、既存のサーバーでは足りない理由はありません。
+- **B（正解）**：標準のやり方です。役割に必要な 2 つだけを割り当て、つないだままにするので、つなぎ直しが起きません。
+- **C（誤り）**：つなぎ直す回数が減るだけで、つなぎ直し自体は残ります。
+- **D（誤り）**：ツールの呼び出しをサーバーへ振り分けるのは、ホストの仕事です。コーディネーターに転送させても、つなぎ直しの問題は解けません。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="13"
+  question="社内のヘルプデスクのエージェントが、MCP のツール reset_password でパスワードを再発行しています。このツールはすべての例外を受け止め、isError: true と「エラーが発生しました」だけを返します。記録を見ると、存在しない社員 ID のまま再発行を何度も繰り返す場合と、社員の名簿のサーバーが一時的に混んでいただけなのに、すぐに人へ引き継ぐ場合がありました。Claude が失敗の種類ごとに正しい次の手を選べるようにする変更はどれですか。"
+  :choices="['システムプロンプトに「ツールが失敗したら 2 回までやり直し、それでも失敗したら人に引き継ぐ」と書く', 'PostToolUse のフックで、ツールが失敗したら、結果に「推奨：やり直す」と書き足す', 'isError: true は付けたまま、「社員 ID が存在しません。find_user で氏名から探してください」「名簿のサーバーが混んでいます。少し待ってやり直してください」のように、原因ごとに違うメッセージを返す', 'isError を外し、「処理できませんでした」を普通の結果として返す']"
+  answer="C"
+>
+
+失敗の種類という情報は、ツールの中の例外の受け止め方で消えています。直すのは、ツールの中です。
+
+- **A（誤り）**：種類が分からないまま、どの失敗にも同じ手順を当てます。存在しない社員 ID でも 2 回やり直し、混んでいただけでも 2 回で人に引き継ぎます。
+- **B（誤り）**：フックが見る文字は、いつも「エラーが発生しました」です。どの失敗にも「やり直す」が付くので、存在しない社員 ID の繰り返しはむしろ増えます。
+- **C（正解）**：失敗したことと、原因と、次に試すことが Claude に届きます。存在しないなら別のツールで探し、混んでいるならやり直す、と選び分けられます。
+- **D（誤り）**：失敗したことまで分かりにくくなります。メッセージも 1 種類のままです。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="14"
+  question="Claude Code で、設定ファイルの timeout: 30 を timeout: 60 に変えたいところ、Edit が「old_string がファイルの中に 3 回出てくる」と失敗しました。変えたいのは、[database] の節にある 1 か所だけです。次の手として正しくないものはどれですか。"
+  :choices="['[database] の行から timeout: 30 までの数行を old_string にして、1 か所に絞る', 'old_string を「\\[database\\][\\s\\S]*?timeout: 30」のような正規表現にして、[database] の節の中だけを指定する', 'Read でファイル全体を読み、[database] の節の値だけを変えた内容を、Write で書き直す', '3 か所すべてを変えてよいか確かめ、よければ replace_all: true で置き換える']"
+  answer="B"
+>
+
+Edit は、`old_string` の文字列をそのまま探します。
+
+- **A（正しい）**：周りの行を含めると、ファイルの中で 1 回だけ出てくる文字列になり、Edit が通ります。
+- **B（正しくない）**：Edit は正規表現を使えません。記号を含んだ文字列そのものを探すので、見つからずに失敗します。
+- **C（正しい）**：試験ガイドが挙げる、Edit で一意な目印が見つからないときの手です。
+- **D（正しい）**：全部を変えてよい場合に限って使えます。今回は 1 か所だけなので、確かめてから使います。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="15"
+  question="Claude が、請求書から取り出した内容を会計システムに登録するツール post_invoice を使っています。このツールは、会計システムの時間切れ、取引先コードの未登録、登録の権限がないこと、のどれでも、isError: true と「登録に失敗しました」だけを返します。記録を見ると、権限がないのに何度も登録を試す場合と、会計システムが一瞬混んでいただけなのに人に引き継ぐ場合がありました。変更として最も適切な組み合わせはどれですか。"
+  :choices="['ツールの説明文に「登録の失敗には、時間切れ、未登録、権限など、いろいろな原因がある」と書き足す', 'ツールの中で、どの失敗でもすぐに 5 回続けてやり直し、それでも失敗したら「登録に失敗しました」を返す', 'ツールの中で、時間切れだけを、待つ時間を延ばしながら回数の上限までやり直す。それ以外と、やり直し尽くした時間切れは、種類・やり直してよいか・次に試すことを付けたエラーとして返す', '失敗したときは、会計システムの形に合う空の登録データを返し、処理を先に進める']"
+  answer="C"
+>
+
+やり直して直るのは、一時的な失敗（時間切れ）だけです。それ以外は、種類が分かる形で Claude に返します。
+
+- **A（誤り）**：説明文は、ツールを呼ぶ前に読む固定の文です。実行したときの返事は「登録に失敗しました」のままなので、今回の失敗がどれかは分かりません。
+- **B（誤り）**：権限がない失敗も 5 回やり直します。すぐに続けてやり直すので、混んでいる会計システムにさらに負荷をかけます。最後に汎用のメッセージを返すので、種類も消えたままです。
+- **C（正解）**：時間切れはツールの中で、待つ時間を延ばしながらやり直します（バックオフ）。直らなかった時間切れと、ほかの失敗は、種類と次に試すことが Claude に届くので、取引先コードを確かめるのか、人に引き継ぐのかを選べます。
+- **D（誤り）**：失敗が、正常な登録のふりをして先に進みます。誤りが隠れ、あとで見つけにくくなります。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="16"
+  question="社内のヘルプデスクのエージェントに、社内の手順書を探す search_kb と、過去の問い合わせの記録を探す search_tickets を渡しています。2 つのツールの説明は、どちらも「社内の情報を検索します」の 1 文だけです。手順を聞かれたのに過去の問い合わせを探す、という呼び間違いが続いています。最も適切な変更はどれですか。"
+  :choices="['システムプロンプトに、手順を聞かれた場合と過去の問い合わせを聞かれた場合の、ツールの選び方の例を 6 つ加える', '名前を search_procedures と search_past_tickets に変え、それぞれの説明に、何を探し、何を返すか、もう一方ではなくこちらを使う場面を書く', '2 つを 1 つの search ツールにまとめ、source パラメータで探す先を選ばせる', 'より性能の高いモデルに切り替える']"
+  answer="B"
+>
+
+2 つは違う仕事（手順書と、過去の問い合わせ）をしているのに、説明が同じです。原因は説明なので、名前と説明で違いを伝えます。
+
+- **A（誤り）**：2 つの説明が同じという原因が残ります。説明を直す前に例を足しても、Claude がツールを見分ける材料は増えません（試験ガイド 2.1 知識 1）。
+- **B（正解）**：試験ガイド 2.1 スキル 2（名前と説明を変えて、重なりをなくす）と、スキル 1（似たツールとの使い分けまで書く）に当たります。
+- **C（誤り）**：試験ガイドにない対処です。違う仕事をまとめても、どちらを探すかの判断は source の値に移るだけで、その値の違いを説明する必要は残ります。
+- **D（誤り）**：説明が同じままでは、どのモデルにとっても見分ける材料がありません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
 - ツールの説明は、`tools/list` でクライアントに届き、Claude への依頼に付けて送られる。Claude が見られるのは、名前、説明、入力のスキーマだけ。
-- Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。
-- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
+- Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。似たツールの取り違えは、原因（説明の不足、説明の重なり、依頼のあいまいさ、数の多さ）で対処を選ぶ。公式ドキュメントの「関連する操作を少数のツールにまとめる」は試験ガイドになく、判断がパラメータに移るだけではないか、という疑問が残る。
+- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。すべての例外を同じメッセージにまとめると、種類がツールの中で消えるので、ツールの中で種類ごとに分けて返す。時間切れのような一時的な失敗は、ツールの中でバックオフ付き（待つ時間を延ばしながら、回数の上限まで）でやり直し、直らなければそのことを返す。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
 - エージェントには、役割に必要なツールだけを渡す。必ずツールを呼ばせるなら `tool_choice` の `any`、特定のツールなら `tool`。呼ぶかどうかを入力ごとに Claude に決めさせるなら `auto`（既定）。呼ばせないなら `none` にするか、ツールを渡さない。
 - ツールが多すぎるのに、1 つの会話でどのツールも使える必要があるときは、ツール検索ツールを加え、よく使う 3〜5 個を除くツールに `defer_loading: true` を付ける。定義は全部送り、コンテキストには必要なものだけが入る。
 - チームで共有するサーバーは `.mcp.json`、自分だけのサーバーは `~/.claude.json`。秘密の値は環境変数の展開で渡す。オプションなしの `claude mcp add` はローカルの範囲で、チームには届かない。利用者の範囲にしても届かない。使えるデータの一覧はリソースで公開する。
-- 中身で探すなら Grep、名前で探すなら Glob。Edit が失敗したら、Read と Write に切り替える。
+- MCP のホストは、サーバーごとにクライアントを作り、複数のサーバーに同時につながる。ツールの一覧をまとめ、呼び出しを持ち主のサーバーへ振り分けるのはホストで、コーディネーターではない。サブエージェントには、役割に必要なサーバーだけを `mcpServers` で割り当て（受け継いだものは `disallowedTools` で外す）、つないだままにする。「1 つずつつなぎ直す」前提の設計案は、標準のやり方に戻す。
+- 中身で探すなら Grep、名前で探すなら Glob。Edit は文字列をそのまま照らし合わせ、正規表現は使えない。一意な目印が見つからなければ、周りを含めて長くするか、Read と Write に切り替える。
 
 ## 試験ガイドとの対応
 
@@ -1018,13 +1441,14 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 課題 | 試験ガイドの項目（要約） | 確かめた公式ドキュメント | このページの節 |
 |---|---|---|---|
 | 2.1 | ツールを選ぶ主な手がかりは説明。短い説明では選び方がぶれる | Define tools、MCP の仕様（Tools の一覧） | 2.1（「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」）、確認問題 9 |
+| 2.1 | 重なる説明は呼び間違いを生む。名前と説明を変えて重なりをなくす（4.2：あいまいなツール選択を示す few-shot の例） | Define tools（関連する操作を `action` パラメータを持つ少数のツールにまとめる。試験ガイドにはない） | 2.1「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」、確認問題 16 |
 | 2.1 | 説明に、入力の形、例、境界を書く | Define tools | 2.1 |
 | 2.1 | 似た説明のツールは、名前と説明を直して違いをはっきりさせる | Define tools | 2.1 |
 | 2.1 | 汎用のツールを、目的ごとのツールに分ける | Define tools | 2.1 |
 | 2.1 | 言葉に反応するシステムプロンプトの指示を見直す | （公式ドキュメントでは見つけていない） | 2.1 |
 | 2.2 | ツールの失敗は `isError` で伝える | MCP の仕様（Tools） | 2.2、実際にやってみる 1 |
-| 2.2 | 一時的、入力、業務のルール、権限のエラーを区別し、やり直してよいかを返す | （公式ドキュメントでは見つけていない） | 2.2 |
-| 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools） | 2.2（「入力のエラーは、直し方まで書いて返す」） |
+| 2.2 | 一時的、入力、業務のルール、権限のエラーを区別し、やり直してよいかを返す | （区別の項目は公式ドキュメントでは見つけていない）、Claude API errors（バックオフ付きのやり直し） | 2.2、「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、確認問題 15 |
+| 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools）、Agent SDK の Hooks（`PostToolUse` の `additionalContext`、`updatedToolOutput`） | 2.2（「入力のエラーは、直し方まで書いて返す」「すべての例外を 1 つのメッセージにまとめると、種類が消える」）、確認問題 13 |
 | 2.2 | 失敗と、0 件の成功を区別する | （公式ドキュメントでは見つけていない） | 2.2 |
 | 2.2 | サブエージェントの中で直せるものは直し、直せないものを途中の結果と一緒に伝える | （公式ドキュメントでは見つけていない） | 2.2 |
 | 5.3 | 失敗の種類、試したこと、途中の結果、ほかの手段を返し、調整役が次の手を選べるようにする | （公式ドキュメントでは見つけていない） | 2.2（「サブエージェントの失敗を、調整役にどう伝えるか」） |
@@ -1036,9 +1460,10 @@ claude -p "質問" --tools "Read,Grep,Glob,Edit" --allowedTools "Edit" \
 | 2.4 | `.mcp.json`（プロジェクト）と `~/.claude.json`（利用者）の使い分け | Claude Code の MCP、MCP quickstart（範囲ごとの保存先。ローカルが既定） | 2.4（「ほかの人には見えない」ときの見分け方）、確認問題 8 |
 | 2.4 | `.mcp.json` での環境変数の展開 | Claude Code の MCP | 2.4 |
 | 2.4 | 使えるデータの一覧を、リソースとして公開する | MCP の仕様（Resources） | MCP の 3 つの基本要素、2.4 |
-| 2.4 | 既にある MCP サーバーを先に使い、自作はチーム固有のものに限る | （公式ドキュメントでは見つけていない） | 2.4 |
+| 2.4 | 設定したすべての MCP サーバーのツールが、接続したときに見つかり、同時に使える | MCP の Architecture（サーバーごとにクライアント、unified tool registry、呼び出しを適切なサーバーへ振り分ける、stdio と Streamable HTTP）、Create custom subagents と Subagents in the SDK（`mcpServers`、`disallowedTools`） | 2.4「複数の MCP サーバーを、同時につなぐ」、確認問題 12 |
+| 2.4 | 既にある MCP サーバーを先に使い、自作はチーム固有のものに限る | （公式ドキュメントでは見つけていない） | 2.4、2.4「複数の MCP サーバーを、同時につなぐ」の見分け方 |
 | 2.5 | Grep は中身、Glob は名前の形で探す | Tools reference | 2.5 |
-| 2.5 | Edit は一意な文字列で置き換える。見つからなければ Read と Write | Tools reference | 2.5 |
+| 2.5 | Edit は一意な文字列で置き換える。見つからなければ Read と Write | Tools reference（Edit は文字列をそのまま照らし合わせ、正規表現は使えない） | 2.5、確認問題 14 |
 | 2.5 | Grep で入口を見つけ、Read でたどって、少しずつ理解する | （公式ドキュメントでは見つけていない） | 2.5 |
 
 「公式ドキュメントでは見つけていない」の項目は、試験ガイドに書かれている内容を、そのまま説明しています。
@@ -1056,18 +1481,22 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - [Define tools（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
 - [Tool search tool（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 - [Handle tool calls（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+- [Claude API errors（Claude Platform Docs）](https://platform.claude.com/docs/en/api/errors)（Retries：SDK のやり直しの回数と、指数バックオフ）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)
 - [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
 - [Batch processing（Claude Platform Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Architecture overview（Model Context Protocol、2026-07-28 版）](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)
+- [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（`mcpServers` の名前の参照とインライン）と [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`AgentDefinition` の `mcpServers`、`disallowedTools`）
+- [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`PostToolUse` で、ツールの結果に書き足す、置き換える）
 - [Model Context Protocol入門（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-model-context-protocol)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した。2.2 の「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、用語の表（バックオフ）、確認問題 15 を、試験ガイドの 2.2 と Claude API errors で確かめて足した。find_booking の例は、このサイトで作ったもの。同じ日に、2.1 の「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」と確認問題 16 を、試験ガイドの 2.1・2.3・4.2 と Define tools で確かめて足した。「残る疑問」は資料で確かめられなかった点で、結論は出していない。宿泊予約とヘルプデスクの例は、このサイトで作ったもの。同じ日に、2.4 の見分け方の「ツールを 1 つにまとめる選択肢は、疑う」を、別々のサービスや役割のツールの話に限る書き方に直した |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
