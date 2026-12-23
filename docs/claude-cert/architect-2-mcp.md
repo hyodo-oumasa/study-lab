@@ -384,6 +384,94 @@ def find_booking(booking_id):
 
 サーバーが一律の「失敗しました」を返すのは、よくあることです。すべての例外をまとめて受け止める書き方のほかに、内部の事情を外に出さないための配慮から、そうなることもあります。直すときも、人が読める説明には、利用者に見せてよい範囲だけを書きます。権限の内部の構成や、システムの詳しいエラーは、サーバーのログに残します。ここは一般的な現場の話で、公式ドキュメントで確かめた内容ではありません。
 
+### スキーマに合うのに、検証で拒否されたとき
+
+ツールの引数が、構文もスキーマも正しいのに、自分のプログラムの検証で拒否されることがあります。たとえば、経費の明細を登録するツール `submit_expense_items` で、社内の検証が「領収書のない明細」と「規程の上限を超える明細」を理由に拒否する場合です（説明のための例です）。
+
+スキーマが決めるのは、引数の形です。中身が業務の決まりに合うかは、スキーマでは決まりません。試験ガイドの 4.4 も、ツールの使用でなくなるスキーマの構文の誤りと、意味の検証エラーを分けています（[分野 4 の 4.4](./architect-4-prompt-output)）。
+
+#### 返し方：その呼び出しへの `tool_result` に、`is_error` と項目ごとの理由を書く
+
+拒否を知っているのは、ツールの実装（自分のプログラム）だけです。Claude がそれを知る道は、その `tool_use` への答えの `tool_result` しかありません。ツールの定義と実装の置き場所は、分野 1 の[図 3・図 4](./architect-1-agents#ツールの定義と実装は、どこにあるか) を見てください。
+
+<figure class="fig">
+<svg viewBox="0 0 680 740" role="img" aria-labelledby="fig-reject-title">
+<title id="fig-reject-title">検証で拒否されたときのやり取り。自分のプログラムが Claude に依頼し、Claude が tool_use を返す。プログラムが社内の検証にかけ、拒否されたら、履歴に is_error の tool_result を足して依頼し直す。Claude が直した明細で呼び直し、合格したら tool_result を返し、Claude が end_turn で終える</title>
+<defs><marker id="fig-rj" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-purple"><rect x="45" y="40" width="170" height="56" rx="8"/><text class="fig-th" x="130" y="60" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="130" y="78" text-anchor="middle" dominant-baseline="central">Claude API の向こう側</text></g>
+<g class="fig-teal"><rect x="255" y="40" width="170" height="56" rx="8"/><text class="fig-th" x="340" y="60" text-anchor="middle" dominant-baseline="central">自分のプログラム</text><text class="fig-ts" x="340" y="78" text-anchor="middle" dominant-baseline="central">ループとツールの実装</text></g>
+<g class="fig-gray"><rect x="465" y="40" width="170" height="56" rx="8"/><text class="fig-th" x="550" y="60" text-anchor="middle" dominant-baseline="central">社内の検証</text><text class="fig-ts" x="550" y="78" text-anchor="middle" dominant-baseline="central">規程で判定</text></g>
+<line class="fig-life" x1="130" y1="96" x2="130" y2="670" stroke-dasharray="4 4"/>
+<line class="fig-life" x1="340" y1="96" x2="340" y2="670" stroke-dasharray="4 4"/>
+<line class="fig-life" x1="550" y1="96" x2="550" y2="670" stroke-dasharray="4 4"/>
+<text class="fig-ts" x="235" y="128" text-anchor="middle">① 依頼：履歴とツールの定義</text>
+<line class="fig-arr" x1="336" y1="140" x2="136" y2="140" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="235" y="183" text-anchor="middle">② tool_use（toolu_1）明細 5 件</text>
+<line class="fig-arr" x1="134" y1="195" x2="334" y2="195" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="445" y="238" text-anchor="middle">③ 明細を検証にかける</text>
+<line class="fig-arr" x1="344" y1="250" x2="544" y2="250" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="445" y="293" text-anchor="middle">④ 拒否：明細 2・4 と理由</text>
+<line class="fig-arr" x1="546" y1="305" x2="346" y2="305" marker-end="url(#fig-rj)" style="stroke-width:2"/>
+<text class="fig-ts" x="235" y="336" text-anchor="middle">⑤ 新しい依頼：履歴 ＋ tool_result</text>
+<text class="fig-ts" x="235" y="354" text-anchor="middle">（toolu_1、is_error: true、理由）</text>
+<line class="fig-arr" x1="336" y1="366" x2="136" y2="366" marker-end="url(#fig-rj)" style="stroke-width:2"/>
+<text class="fig-ts" x="235" y="409" text-anchor="middle">⑥ tool_use（toolu_2）直した明細</text>
+<line class="fig-arr" x1="134" y1="421" x2="334" y2="421" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="445" y="464" text-anchor="middle">⑦ もう一度検証にかける</text>
+<line class="fig-arr" x1="344" y1="476" x2="544" y2="476" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="445" y="519" text-anchor="middle">⑧ 合格（経費システムに登録）</text>
+<line class="fig-arr" x1="546" y1="531" x2="346" y2="531" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="235" y="574" text-anchor="middle">⑨ tool_result（toolu_2）登録した</text>
+<line class="fig-arr" x1="336" y1="586" x2="136" y2="586" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="235" y="629" text-anchor="middle">⑩ 応答：end_turn（終わり）</text>
+<line class="fig-arr" x1="134" y1="641" x2="334" y2="641" marker-end="url(#fig-rj)"/>
+<text class="fig-ts" x="340" y="700" text-anchor="middle">Claude と社内の検証は直接つながらない。すべて自分のプログラムを通る</text>
+</svg>
+<figcaption>図 1　検証で拒否されたときのやり取り（Messages API で組む場合）。太い矢印が、拒否が Claude に届くまでの道。⑤ は、② の tool_use への答えとして、履歴のすぐ後ろに置く。</figcaption>
+</figure>
+
+⑤ の `user` メッセージは、たとえば次のようになります（説明のための例です）。
+
+```json
+{
+  "role": "user",
+  "content": [
+    {
+      "type": "tool_result",
+      "tool_use_id": "toolu_1",
+      "is_error": true,
+      "content": "明細 2 と 4 を受け付けませんでした。明細はまだ 1 件も登録していません。明細 2：領収書の番号がありません。領収書のない明細は登録できません。明細 4：交際費が 1 人あたりの上限 5,000 円を超えています。明細 2 と 4 を直すか外して、もう一度呼んでください。"
+    }
+  ]
+}
+```
+
+- **何が違うか**を、項目ごとに書きます。「2 件を受け付けませんでした」だけでは、Claude はどれを直せばよいか分かりません。
+- **今の状態**（まだ登録していない）と、**次にすること**も書きます。公式ドキュメント（Handle tool calls）も、「failed」のような汎用のエラーではなく、何が違ったかと、次に何を試すべきかを書くよう勧めています。
+
+#### ほかの返し方が外れる理由
+
+- **通った明細だけを登録して終える**：Claude には、拒否されたことも理由も届きません。検証が拒否したのは呼び出し全体なのに、自分のプログラムが一部だけを通すことになります。
+- **システムプロンプトに方針を足して、最初からやり直す**：方針を足しても、今回のどの明細がなぜ拒否されたかは届きません。ここまでの作業も捨てます。同じ拒否が何度も起きるなら、方針やツールの説明を見直すことは、開発の段階では役に立ちます。
+- **理由を、文章だけの `user` メッセージで送る**：中身は正しくても、形が誤りです。`tool_use` の直後には、その id への `tool_result` が要ります（分野 1 の [1.1](./architect-1-agents#_1-1-エージェントループ-ツールの結果の返し方)）。公式ドキュメントは、このとき「tool_use ids were found without tool_result blocks immediately after」のようなエラーになると書いています。
+
+#### やり直させるか：Claude が入力を変えれば、拒否の理由がなくなるか
+
+上の「要点」には、業務のルールに反したら「やり直してはいけない」という印を返す、とあります。この節と食い違うように見えますが、見ている場面が違います。
+
+- **やり直させない**：同じ依頼を何度送っても、決まりは変わらないとき。例は、上限を超える返金の依頼です。Claude が入力を変えても、拒否の理由はなくなりません。
+- **理由を返して直させる**：Claude の入力そのものが、拒否の原因のとき。この節の例では、明細を直すか外せば、規程を満たせます。
+
+`isRetryable: false` を「同じ入力のままでは直らない」の意味で使うことは、上の「入力のエラーは、直し方まで書いて返す」で書いたとおりです。
+
+#### やり直しには上限を決める
+
+公式ドキュメント（Handle tool calls）は、`is_error` を受け取った Claude はツールを呼び直す「かもしれない」とし、ループで許すやり直しの回数を制限するよう書いています。Claude が必ず直すとは限りません。
+
+上限まで直らなかったときは、通った明細だけを登録し、拒否された明細を人の確認に回す、という終え方が考えられます。ここは一般的な作り方の話で、公式ドキュメントで確かめた内容ではありません。
+
+Agent SDK で組む場合も、Claude に届くものは同じです。ツールの処理の関数が、`"is_error": True`（Python）を付けた結果と理由を返せば、SDK がそれを `tool_result` にして Claude に届けます（Give Claude custom tools の Handle errors）。
+
 ### サブエージェントの失敗を、調整役にどう伝えるか
 
 複数のエージェントで作業を分けるしくみでは、全体をまとめる**調整役**（コーディネーター）が、検索や分析などの担当（**サブエージェント**）に仕事を頼みます。担当はそれぞれ別のコンテキストで動き、調整役に見えるのは、担当が返した報告だけです。報告に書かれていないことは、調整役には分かりません。
@@ -426,6 +514,7 @@ def find_booking(booking_id):
 - ツールが**すべての例外を受け止めて、同じメッセージを返している**なら、失敗の種類はツールの中で消えている。直すのはツールの中で、種類ごとに原因と次に試すことを返す選択肢を選ぶ。システムプロンプトの手順、`isError` を外すこと、ループやフックでの分類は、消えた情報を取り戻せない。
 - 「**やり直す**」選択肢は、何をやり直すかを見る。時間切れのような一時的な失敗だけを、バックオフ付きで、回数の上限を決めてやり直すなら ○ の候補。すべての失敗をやり直すもの、すぐに続けてやり直すものは誤り。スキーマの違反や権限の拒否は、やり直しても直らない。
 - 問題文が、**失敗したときのふるまいをいくつか挙げ、それぞれが不適切な理由を添えている**なら、理由の中に「種類ごとに正しい手が違う」ことが書かれている。エラーの文が 1 種類なら、ツールの中で種類とやり直してよいかを返す選択肢を選ぶ。few-shot の例やエラーを分析するツールは、同じ文しか読めない。
+- 引数が**スキーマに合うのに、自分のプログラムの検証で拒否された**なら、その `tool_use_id` への `tool_result` に `is_error: true` と項目ごとの理由を書いて返す選択肢を選ぶ。理由を文章だけの `user` メッセージで送る選択肢は、`tool_result` がないので形の誤り。やり直させるかは、「Claude が入力を変えれば、拒否の理由がなくなるか」で決める。
 - 失敗した結果を、スキーマを満たす空の JSON に置き換えて返す選択肢は誤り。失敗が、正常なデータのふりをして下流へ流れる。
 - 複数のエージェントの場面では、「**一時的な失敗は担当の中でやり直し、直らなければ、試したことと途中の結果を付けて返す**」選択肢を選ぶ。やり直しはしても、最後に「失敗」とだけ返すものは誤り。
 
@@ -468,7 +557,7 @@ def find_booking(booking_id):
 <text class="fig-ts" x="340" y="388" text-anchor="middle">⑤ 応答：最終的な答え</text>
 <line class="fig-arr" x1="540" y1="400" x2="142" y2="400" marker-end="url(#fig-a1)"/>
 </svg>
-<figcaption>図 1　クライアントツールの往復。<code>tool_choice</code> は ① に入る「頼み方の指定」（アプリ → Claude）、<code>tool_use</code> は ② で返る「頼みごとそのもの」（Claude → アプリ）。③ を実行するのは、いつもアプリケーション。</figcaption>
+<figcaption>図 2　クライアントツールの往復。<code>tool_choice</code> は ① に入る「頼み方の指定」（アプリ → Claude）、<code>tool_use</code> は ② で返る「頼みごとそのもの」（Claude → アプリ）。③ を実行するのは、いつもアプリケーション。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -488,7 +577,7 @@ def find_booking(booking_id):
 <line class="fig-arr" x1="260" y1="314" x2="318" y2="314" marker-end="url(#fig-a2)"/>
 <g class="fig-purple"><rect x="320" y="286" width="320" height="56" rx="8"/><text class="fig-th" x="480" y="304" text-anchor="middle" dominant-baseline="central">文章だけ</text><text class="fig-ts" x="480" y="324" text-anchor="middle" dominant-baseline="central">ツールは呼ばない</text></g>
 </svg>
-<figcaption>図 2　<code>tool_choice</code> の値と、Claude の応答。どの値でも、ツールを実行するのはアプリケーション。</figcaption>
+<figcaption>図 3　<code>tool_choice</code> の値と、Claude の応答。どの値でも、ツールを実行するのはアプリケーション。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -508,7 +597,7 @@ def find_booking(booking_id):
 <line class="fig-arr" x1="495" y1="232" x2="495" y2="260" marker-end="url(#fig-a3)"/>
 <g class="fig-teal"><rect x="370" y="262" width="250" height="56" rx="8"/><text class="fig-th" x="495" y="280" text-anchor="middle" dominant-baseline="central">アプリは input を読む</text><text class="fig-ts" x="495" y="300" text-anchor="middle" dominant-baseline="central">実行するものはない</text></g>
 </svg>
-<figcaption>図 3　試験ガイドに出てくる 2 つの使い方。使い方 1 は、最初の 1 回だけ <code>tool</code> で強制し、次の回からは Claude に任せる。使い方 2 は、ツールの入力のスキーマを「取り出したいデータの形」として作り、<code>tool_use</code> の input を答えとして読む。</figcaption>
+<figcaption>図 4　試験ガイドに出てくる 2 つの使い方。使い方 1 は、最初の 1 回だけ <code>tool</code> で強制し、次の回からは Claude に任せる。使い方 2 は、ツールの入力のスキーマを「取り出したいデータの形」として作り、<code>tool_use</code> の input を答えとして読む。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -532,7 +621,7 @@ def find_booking(booking_id):
 <line class="fig-arr" x1="515" y1="184" x2="515" y2="226" marker-start="url(#fig-a4)" marker-end="url(#fig-a4)"/>
 <text class="fig-ts" x="527" y="209">中で実行</text>
 </svg>
-<figcaption>図 4　バッチ処理とツールの場所。サーバーツールは Anthropic の中で実行されるので、バッチの中でも結果まで進む。クライアントツールは ② の <code>tool_use</code> で止まって返るので、<code>custom_id</code> でどのリクエストかを照合し、③ アプリで実行して、④ <code>tool_result</code> を付けた次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）。</figcaption>
+<figcaption>図 5　バッチ処理とツールの場所。サーバーツールは Anthropic の中で実行されるので、バッチの中でも結果まで進む。クライアントツールは ② の <code>tool_use</code> で止まって返るので、<code>custom_id</code> でどのリクエストかを照合し、③ アプリで実行して、④ <code>tool_result</code> を付けた次のリクエストを送る（次のバッチでも、通常の呼び出しでもよい）。</figcaption>
 </figure>
 
 ### ツールが多すぎて、絞れないとき（ツール検索ツール）
@@ -793,7 +882,7 @@ claude mcp add --scope project サーバーの名前 -- 起動のコマンド
 <g class="fig-teal"><rect x="40" y="516" width="14" height="14" rx="3"/></g>
 <text class="fig-ts" x="62" y="523" dominant-baseline="central">ホストのプログラムが機械的に行う部分</text>
 </svg>
-<figcaption>図 5　物件調査のエージェントの例。Claude からの矢印はコーディネーターにだけ描いたが、どの担当も同じように Claude とやり取りする。ツールの呼び出しを持ち主のサーバーへ振り分けるのはホストで、コーディネーターは関わらない。</figcaption>
+<figcaption>図 6　物件調査のエージェントの例。Claude からの矢印はコーディネーターにだけ描いたが、どの担当も同じように Claude とやり取りする。ツールの呼び出しを持ち主のサーバーへ振り分けるのはホストで、コーディネーターは関わらない。</figcaption>
 </figure>
 
 この図には、「振り分け」が 2 種類あります。何を、どこへ、誰が振り分けるかが違います。
@@ -833,7 +922,7 @@ claude mcp add --scope project サーバーの名前 -- 起動のコマンド
 <line class="fig-arr" x1="160" y1="330" x2="160" y2="376" marker-end="url(#fig-a6)"/>
 <path class="fig-arr" d="M205 330 L205 366 L555 366 L555 334" marker-end="url(#fig-a6)"/>
 </svg>
-<figcaption>図 6　物理的な配置の例。MCP サーバーとの接続は、すべて会社の側にあるホストが持つ。Claude はサーバーに直接つながらず、受け取るのはツールの名前と説明、実行した結果の文字だけ。どのサーバーを stdio と HTTP のどちらで置くかは、環境によって変わる。</figcaption>
+<figcaption>図 7　物理的な配置の例。MCP サーバーとの接続は、すべて会社の側にあるホストが持つ。Claude はサーバーに直接つながらず、受け取るのはツールの名前と説明、実行した結果の文字だけ。どのサーバーを stdio と HTTP のどちらで置くかは、環境によって変わる。</figcaption>
 </figure>
 
 Claude はサーバーに直接つながらないので、社内の契約書のサーバーは、社内ネットワークに置いたまま使えます。ただし、ツールの結果として返した文書の中身は、会話の一部として Claude に送られます。
@@ -1567,13 +1656,29 @@ Edit は、`old_string` の文字列をそのまま探します。
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="20"
+  question="Messages API で組んだ発注のエージェントが、place_orders ツールで 6 行の発注を求めました。引数はスキーマに完全に合っていましたが、自分のプログラムの検証が、取引を止めている仕入れ先あての行と、部署の予算を超える行があるとして、呼び出し全体を受け付けませんでした。どの行を直すかは、Claude が決められます。プログラムが次にすることとして、最も適切なものはどれですか。"
+  :choices="['検証を通った行だけを発注し、受け付けなかった行は捨てて、処理を終える', 'その tool_use_id への tool_result に is_error: true を付け、受け付けなかった行ごとに理由を書いて返す', '受け付けなかった行と理由を書いた文章を、tool_result を付けずに次の user メッセージとして送り、発注のやり直しを頼む', 'その tool_use_id への tool_result に、一部を受け付けませんでした、とだけ書いて返す']"
+  answer="B"
+>
+
+形は正しく、中身が業務の決まりに合いません。Claude が行を直せば、拒否の理由はなくなります。
+
+- **A（誤り）**：Claude には、受け付けなかったことも理由も届きません。検証が受け付けなかったのは呼び出し全体です。
+- **B（正解）**：失敗したことと、どの行をどう直すかが、その呼び出しへの答えとして Claude に届きます。
+- **C（誤り）**：`tool_use` の直後に、その id への `tool_result` がないので、リクエストがエラーになります。
+- **D（誤り）**：形は正しいものの、どの行がなぜ受け付けられなかったかが分かりません。`is_error` もないので、失敗したことも伝わりにくくなります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 大きなリポジトリで識別子が大量に出るときは、パスで絞る（Glob）→ 中身で探す（Grep）→ 必要なものだけ読む（Read）の順に狭める。最初の道具は、手がかりが名前と中身のどちらにはっきり出ているかで選ぶ。
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
 - ツールの説明は、`tools/list` でクライアントに届き、Claude への依頼に付けて送られる。Claude が見られるのは、名前、説明、入力のスキーマだけ。
 - Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。似たツールの取り違えは、原因（説明の不足、説明の重なり、依頼のあいまいさ、数の多さ）で対処を選ぶ。公式ドキュメントの「関連する操作を少数のツールにまとめる」は試験ガイドになく、判断がパラメータに移るだけではないか、という疑問が残る。
-- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。すべての例外を同じメッセージにまとめると、種類がツールの中で消えるので、ツールの中で種類ごとに分けて返す。時間切れのような一時的な失敗は、ツールの中でバックオフ付き（待つ時間を延ばしながら、回数の上限まで）でやり直し、直らなければそのことを返す。失敗したときのふるまいがばらばらなのは、エラーの文が 1 種類で種類を読み取れないから。直すのはツールの中で、few-shot の例や分析用のツール、すべての失敗へのやり直しでは直らない。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
+- ツールの実行の失敗は `isError: true` で返し、種類とやり直してよいかを入れる。入力のエラーなら、今の状態と、直すための手がかりも入れる。失敗と 0 件の成功を区別する。すべての例外を同じメッセージにまとめると、種類がツールの中で消えるので、ツールの中で種類ごとに分けて返す。時間切れのような一時的な失敗は、ツールの中でバックオフ付き（待つ時間を延ばしながら、回数の上限まで）でやり直し、直らなければそのことを返す。失敗したときのふるまいがばらばらなのは、エラーの文が 1 種類で種類を読み取れないから。直すのはツールの中で、few-shot の例や分析用のツール、すべての失敗へのやり直しでは直らない。引数がスキーマに合うのに自分の検証で拒否したときは、その `tool_use_id` への `tool_result` に `is_error: true` と項目ごとの理由を書く。Claude が入力を変えれば拒否の理由がなくなるなら直させ、やり直しには上限を決める。サブエージェントは、一時的な失敗を自分の中でやり直し、直らなければ、試したことと途中の結果を付けて調整役に返す。
 - 1 回の呼び出しに役割の違う処理とツールを詰めると、場違いなツールの呼び出しと、文章の応答が起きる。ステップを分けて必要なツールだけを渡し（選べる範囲）、決まった形で返すステップでは `tool_choice` でツールを指定する（呼ぶかどうか）。説明は手がかりで、どちらも保証しない。「残す」という制約は結果を決めていて、構成は縛らない。
 - エージェントには、役割に必要なツールだけを渡す。必ずツールを呼ばせるなら `tool_choice` の `any`、特定のツールなら `tool`。呼ぶかどうかを入力ごとに Claude に決めさせるなら `auto`（既定）。呼ばせないなら `none` にするか、ツールを渡さない。
 - ツールが多すぎるのに、1 つの会話でどのツールも使える必要があるときは、ツール検索ツールを加え、よく使う 3〜5 個を除くツールに `defer_loading: true` を付ける。定義は全部送り、コンテキストには必要なものだけが入る。
@@ -1596,6 +1701,7 @@ Edit は、`old_string` の文字列をそのまま探します。
 | 2.2 | ツールの失敗は `isError` で伝える | MCP の仕様（Tools） | 2.2、実際にやってみる 1 |
 | 2.2 | 一時的、入力、業務のルール、権限のエラーを区別し、やり直してよいかを返す | （区別の項目は公式ドキュメントでは見つけていない）、Claude API errors（バックオフ付きのやり直し） | 2.2、「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、確認問題 15 |
 | 2.2 | 汎用の「失敗しました」では、正しく回復できない | Handle tool calls、Writing effective tools for agents、MCP の仕様（Tools）、Agent SDK の Hooks（`PostToolUse` の `additionalContext`、`updatedToolOutput`） | 2.2（「入力のエラーは、直し方まで書いて返す」「すべての例外を 1 つのメッセージにまとめると、種類が消える」「失敗したときのふるまいがばらばらなら、エラーの返し方を疑う」）、確認問題 13、19 |
+| 2.2・4.4 | （知識 4・スキル 1 の組み合わせ）スキーマに合うのに意味や業務の決まりで拒否したときは、具体的な誤りを添えて直させる | Handle tool calls（`is_error` は失敗または無効な呼び出し、`tool_result` は `tool_use` の直後、汎用のエラーでなく次に試すことを書く、やり直しの回数を制限する）、Give Claude custom tools（Agent SDK の `is_error`） | 2.2「スキーマに合うのに、検証で拒否されたとき」、図 1、確認問題 20 |
 | 2.2 | 失敗と、0 件の成功を区別する | （公式ドキュメントでは見つけていない） | 2.2、「「存在しない」は、エラーか 0 件か」、確認問題 19 |
 | 2.2 | サブエージェントの中で直せるものは直し、直せないものを途中の結果と一緒に伝える | （公式ドキュメントでは見つけていない） | 2.2 |
 | 5.3 | 失敗の種類、試したこと、途中の結果、ほかの手段を返し、調整役が次の手を選べるようにする | （公式ドキュメントでは見つけていない） | 2.2（「サブエージェントの失敗を、調整役にどう伝えるか」） |
@@ -1632,6 +1738,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - [Structured outputs（Claude Platform Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（応答を決めた JSON の形にする）
 - [Tool search tool（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 - [Handle tool calls（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+- [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)（Handle errors：処理の関数が返す `is_error`）
 - [Claude API errors（Claude Platform Docs）](https://platform.claude.com/docs/en/api/errors)（Retries：SDK のやり直しの回数と、指数バックオフ）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)
 - [Tool use with Claude（Claude Platform Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
@@ -1647,7 +1754,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 1〜4）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 5、図 6）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した。2.2 の「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、用語の表（バックオフ）、確認問題 15 を、試験ガイドの 2.2 と Claude API errors で確かめて足した。find_booking の例は、このサイトで作ったもの。同じ日に、2.1 の「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」と確認問題 16 を、試験ガイドの 2.1・2.3・4.2 と Define tools で確かめて足した。「残る疑問」は資料で確かめられなかった点で、結論は出していない。宿泊予約とヘルプデスクの例は、このサイトで作ったもの。同じ日に、2.4 の見分け方の「ツールを 1 つにまとめる選択肢は、疑う」を、別々のサービスや役割のツールの話に限る書き方に直した。2026 年 12 月 23 日。2.5 の「大きなリポジトリでは、パスで絞ってから中身を探す」、見分け方の 1 項目、確認問題 17 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。2026 年 12 月 23 日。2.3 の「困りごとが 2 つあるとき：ステップを分け、それぞれを仕組みで決める」（何をどこまで保証するか、「残す」という制約の読み方）、見分け方の 1 項目、確認問題 18 を、試験ガイドの 2.3 と、上の Define tools、Strict tool use、Structured outputs で確かめて足した。同じ日に、2.2 の「失敗したときのふるまいがばらばらなら、エラーの返し方を疑う」（「存在しない」は、エラーか 0 件か、実際の現場では）、見分け方の 1 項目、確認問題 19 を、試験ガイドの 2.2 と、上の Handle tool calls、MCP の仕様（Tools）で確かめて足した。番号を指定するツールで「存在しない」をどちらで返すべきかは、資料で確かめられなかった。部品の在庫と図書館の例は、このサイトで作ったもの |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 2〜5）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 6、図 7）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した。2.2 の「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、用語の表（バックオフ）、確認問題 15 を、試験ガイドの 2.2 と Claude API errors で確かめて足した。find_booking の例は、このサイトで作ったもの。同じ日に、2.1 の「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」と確認問題 16 を、試験ガイドの 2.1・2.3・4.2 と Define tools で確かめて足した。「残る疑問」は資料で確かめられなかった点で、結論は出していない。宿泊予約とヘルプデスクの例は、このサイトで作ったもの。同じ日に、2.4 の見分け方の「ツールを 1 つにまとめる選択肢は、疑う」を、別々のサービスや役割のツールの話に限る書き方に直した。2026 年 12 月 23 日。2.5 の「大きなリポジトリでは、パスで絞ってから中身を探す」、見分け方の 1 項目、確認問題 17 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。2026 年 12 月 23 日。2.3 の「困りごとが 2 つあるとき：ステップを分け、それぞれを仕組みで決める」（何をどこまで保証するか、「残す」という制約の読み方）、見分け方の 1 項目、確認問題 18 を、試験ガイドの 2.3 と、上の Define tools、Strict tool use、Structured outputs で確かめて足した。同じ日に、2.2 の「失敗したときのふるまいがばらばらなら、エラーの返し方を疑う」（「存在しない」は、エラーか 0 件か、実際の現場では）、見分け方の 1 項目、確認問題 19 を、試験ガイドの 2.2 と、上の Handle tool calls、MCP の仕様（Tools）で確かめて足した。番号を指定するツールで「存在しない」をどちらで返すべきかは、資料で確かめられなかった。部品の在庫と図書館の例は、このサイトで作ったもの。同じ日に、2.2 の「スキーマに合うのに、検証で拒否されたとき」（図 1、`tool_result` の例、ほかの返し方が外れる理由、やり直させるかの見分け方、やり直しの上限）、見分け方の 1 項目、確認問題 20 を、試験ガイドの 2.2・4.4 と、上の Handle tool calls、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 1〜6 を図 2〜7 に番号を振り直した。上限まで直らなかったときの終え方は、一般的な作り方の話。経費と発注の例は、このサイトで作ったもの |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
