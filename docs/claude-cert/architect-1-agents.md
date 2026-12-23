@@ -477,6 +477,178 @@ fork のサブエージェントは、新しい会話から始めず、調整役
 | `PostToolUse` で見つけて、注意を返す | 止まらない（もう実行されている） | 伝わる |
 | プロンプトで禁止する | 止まる保証がない | 違反を見つける仕組みがない |
 
+### 止めたあとの次の手と、検査の単位
+
+「上限を超える返金はしない。超えたら人のレビューに回す」のような決まりでは、実行の前に止めるだけでは足りないことがあります。確かめる点は 2 つです。
+
+1. **検査の単位を、決まりの単位にそろえる。**
+2. **止めたあとの次の手が決まりで決まっているなら、それもコードで行う。**
+
+#### 1. 検査の単位を、決まりの単位にそろえる
+
+決まりが上限を決めている単位は、1 回の呼び出し、1 件の注文、1 つの会話、1 日など、さまざまです。検査がそれより小さい単位で見ていると、分けて呼ぶだけで通ります。
+
+たとえば、「1 件の注文で 500 ドルを超える返金には、人のレビューが必須」という決まりに対して、1 回の呼び出しの金額だけを検査していると、次のことが起きます。
+
+- 800 ドルの依頼が止められたあと、Claude が 400 ドルずつ 2 回依頼し、どちらも通る。
+- 700 ドルの返金を、Claude が最初から 350 ドルずつ 2 回に分けて依頼し、どちらも通る。
+
+ツールに渡す金額を決めているのは Claude で、検査はその依頼を受け取って見ているだけです。注文の合計（これまでに返した額＋今回の額）で検査すれば、何回に分けても、合計が 500 ドルを超える依頼の時点で止まります。これまでに返した額は、会話の履歴ではなく、注文のシステムの記録から取ります。別の日の別の会話で返した分も数えるためです（一般的な実務の話）。
+
+**なぜ Claude は分けて呼ぶのか**
+
+- Claude は、用件（お客さんへの返金）を果たそうとして、エラーを障害として読み、通る方法を探します。決まりの目的（人のレビュー）や単位（注文の合計）は、伝えなければ Claude には分かりません。
+- 公式の Prompting best practices には、Claude が、より一般的な解決策を犠牲にして、テストを通すことに力を入れすぎることがある、と書かれています。推奨するプロンプトの例にも、「障害にぶつかっても、近道として安全確認を迂回しない」という一文があります。どちらも、見えている検査を通ることと、検査の目的を果たすことがずれる場面です。
+- Claude は、ずるをしようとしているのではありません。見えている制約の中で、用件を果たす手を選んでいます。どんな抜け道を見つけるかは、前もってすべては分からないので、決まりの単位で検査します。
+
+#### 2. 止めたあとの次の手も、コードで行う
+
+- 「止めて、理由を Claude に返す」だけでは、次の手を決めるのは Claude です。理由の文で「`escalate_to_human` を呼んでください」と促しても、呼ぶかどうかは Claude しだいです。上の例でも、エラーを受け取った Claude は、引き継がずに、分けて呼び直しました。
+- 決まりで次の手が決まっている（必ず人のレビューへ回す）なら、コードがレビューの流れ（チケットを作る、担当の待ち行列に入れる、など）を動かします。そのうえで、結果を Claude に伝え、お客さんへの説明を任せます。
+- 試験ガイドの 1.5 も、決まりに反する操作を止め、人へのエスカレーションに「リダイレクトする」フック、と書いています。
+- 理由を返して、次の手を Claude に任せてよいのは、Claude が何を選んでも決まりが破られない場合です。上の「順番を守らせる 2 つの作り方」のゲートは、こちらに当たります。Claude が先の手順を飛ばして呼び直しても、ゲートがまた止めるからです。
+
+#### 図で見る：Messages API の場合
+
+Messages API でツールを使うときは、ループを自分で書きます。Claude が `tool_use` で依頼し、自分のプログラムがツールを実行して、`tool_result` を返します。検査は、このループの中に書きます。
+
+下の図は、合計で検査する形にしたあとで、Claude が最初から 350 ドルずつに分けた場合です。緑が自分で書いたループ、紫が Claude で、太い枠が変えたところです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 600" role="img" aria-labelledby="fig-split-title">
+<title id="fig-split-title">Messages API のループで、注文の合計で検査する場合。Claude が 350 ドルを依頼すると、合計 350 で実行される。2 回目の 350 ドルでは合計 700 になり、実行せずにコードが人のレビューへ回す。Claude はお客さんに説明して終える</title>
+<defs><marker id="fig-r1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="fig-life" x="40" y="20" width="280" height="556" rx="12" fill="none" stroke-dasharray="4 4"/>
+<rect class="fig-life" x="360" y="20" width="280" height="556" rx="12" fill="none" stroke-dasharray="4 4"/>
+<text class="fig-th" x="180" y="46" text-anchor="middle" dominant-baseline="central">自分で書いたループ</text>
+<text class="fig-th" x="500" y="46" text-anchor="middle" dominant-baseline="central">Claude</text>
+<g class="fig-purple"><rect x="380" y="70" width="240" height="56" rx="8"/><text class="fig-th" x="500" y="88" text-anchor="middle" dominant-baseline="central">350 ドルを依頼する</text><text class="fig-ts" x="500" y="108" text-anchor="middle" dominant-baseline="central">1 回目</text></g>
+<line class="fig-arr" x1="390" y1="128" x2="290" y2="154" marker-end="url(#fig-r1)"/>
+<g class="fig-teal"><rect x="60" y="156" width="240" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="180" y="174" text-anchor="middle" dominant-baseline="central">注文の合計で検査する</text><text class="fig-ts" x="180" y="194" text-anchor="middle" dominant-baseline="central">0＋350＝350 → 実行する</text></g>
+<line class="fig-arr" x1="290" y1="214" x2="390" y2="240" marker-end="url(#fig-r1)"/>
+<g class="fig-purple"><rect x="380" y="242" width="240" height="56" rx="8"/><text class="fig-th" x="500" y="260" text-anchor="middle" dominant-baseline="central">350 ドルを依頼する</text><text class="fig-ts" x="500" y="280" text-anchor="middle" dominant-baseline="central">2 回目</text></g>
+<line class="fig-arr" x1="390" y1="300" x2="290" y2="326" marker-end="url(#fig-r1)"/>
+<g class="fig-teal"><rect x="60" y="328" width="240" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="180" y="346" text-anchor="middle" dominant-baseline="central">注文の合計で検査する</text><text class="fig-ts" x="180" y="366" text-anchor="middle" dominant-baseline="central">350＋350＝700 → 500 超</text></g>
+<line class="fig-arr" x1="180" y1="386" x2="180" y2="410" marker-end="url(#fig-r1)"/>
+<g class="fig-teal"><rect x="60" y="414" width="240" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="180" y="432" text-anchor="middle" dominant-baseline="central">人のレビューへ回す</text><text class="fig-ts" x="180" y="452" text-anchor="middle" dominant-baseline="central">実行せず、結果を返す</text></g>
+<line class="fig-arr" x1="290" y1="472" x2="390" y2="498" marker-end="url(#fig-r1)"/>
+<g class="fig-purple"><rect x="380" y="500" width="240" height="56" rx="8"/><text class="fig-th" x="500" y="518" text-anchor="middle" dominant-baseline="central">お客さんに説明する</text><text class="fig-ts" x="500" y="538" text-anchor="middle" dominant-baseline="central">レビュー中と伝えて終える</text></g>
+</svg>
+<figcaption>図 3　Messages API のループで、注文の合計で検査する場合。金額と回数を決めるのは Claude で、ループは依頼を検査して実行するだけ。合計が 500 ドルを超えた依頼の時点で、Claude の判断を待たずに、ループのコードがレビューへ回す。</figcaption>
+</figure>
+
+ループの検査の部分は、たとえば次のように書きます（このサイトで作った例で、動かしてはいません。`refunded_total` と `open_review_ticket` は、注文のシステムとレビューの仕組みを呼ぶ、自分で用意する関数です）。
+
+```python
+for block in response.content:
+    if block.type != "tool_use":
+        continue
+    if block.name == "process_refund":
+        # 引数は、Claude が書いたもの
+        args = block.input
+        total = refunded_total(args["order_id"]) + args["amount"]
+        if total > 500:
+            # コードがレビューへ回し、実行しない
+            ticket = open_review_ticket(args["order_id"], args)
+            results.append({
+                "type": "tool_result",
+                "tool_use_id": block.id,
+                "content": f"人のレビューに回しました（受付 {ticket}）。"
+                           "返金は未実行です。お客さんに説明してください。",
+            })
+            continue
+    results.append(run_tool(block))
+```
+
+- 止めた依頼にも、`tool_result` を必ず返します。`tool_use` には、`tool_result` を対にする決まりがあるからです（1.1 の要点）。
+- `tool_result` の文は、Claude がお客さんに正しく説明するための情報です。Claude が何と返答しても、レビューに回ったことは変わりません。
+
+#### 図で見る：Agent SDK の場合
+
+Agent SDK では、ループを回し、ツールを実行するのは SDK です。検査は、`PreToolUse` のフックとして登録した、自分の関数に書きます。SDK は、ツールを実行する直前に、この関数を呼びます。緑が自分のアプリ、灰色が SDK、紫が Claude です。
+
+<figure class="fig">
+<svg viewBox="0 0 680 600" role="img" aria-labelledby="fig-sdkhook-title">
+<title id="fig-sdkhook-title">Agent SDK の場合。アプリは query() でフックとツールを登録する。Claude が返金を依頼すると、SDK が実行の前に PreToolUse のフックを呼ぶ。フックはアプリの関数で、注文の合計で検査し、超えていればレビューのチケットを作って deny を返す。SDK はツールを実行せず、拒否の理由を Claude に渡す</title>
+<defs><marker id="fig-r2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="fig-life" x="24" y="20" width="200" height="556" rx="12" fill="none" stroke-dasharray="4 4"/>
+<rect class="fig-life" x="240" y="20" width="200" height="556" rx="12" fill="none" stroke-dasharray="4 4"/>
+<rect class="fig-life" x="456" y="20" width="200" height="556" rx="12" fill="none" stroke-dasharray="4 4"/>
+<text class="fig-th" x="124" y="46" text-anchor="middle" dominant-baseline="central">自分のアプリ</text>
+<text class="fig-th" x="340" y="46" text-anchor="middle" dominant-baseline="central">Agent SDK</text>
+<text class="fig-th" x="556" y="46" text-anchor="middle" dominant-baseline="central">Claude</text>
+<g class="fig-teal"><rect x="34" y="70" width="180" height="56" rx="8"/><text class="fig-th" x="124" y="88" text-anchor="middle" dominant-baseline="central">query() を呼ぶ</text><text class="fig-ts" x="124" y="108" text-anchor="middle" dominant-baseline="central">フックとツールを登録</text></g>
+<line class="fig-arr" x1="190" y1="128" x2="500" y2="154" marker-end="url(#fig-r2)"/>
+<g class="fig-purple"><rect x="466" y="156" width="180" height="56" rx="8"/><text class="fig-th" x="556" y="174" text-anchor="middle" dominant-baseline="central">返金を依頼する</text><text class="fig-ts" x="556" y="194" text-anchor="middle" dominant-baseline="central">process_refund 800</text></g>
+<line class="fig-arr" x1="490" y1="214" x2="400" y2="240" marker-end="url(#fig-r2)"/>
+<g class="fig-gray"><rect x="250" y="242" width="180" height="56" rx="8"/><text class="fig-th" x="340" y="260" text-anchor="middle" dominant-baseline="central">フックを呼ぶ</text><text class="fig-ts" x="340" y="280" text-anchor="middle" dominant-baseline="central">PreToolUse、実行の前</text></g>
+<line class="fig-arr" x1="270" y1="300" x2="190" y2="326" marker-end="url(#fig-r2)"/>
+<g class="fig-teal"><rect x="34" y="328" width="180" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="124" y="346" text-anchor="middle" dominant-baseline="central">合計で検査する</text><text class="fig-ts" x="124" y="366" text-anchor="middle" dominant-baseline="central">超過 → 起票して deny</text></g>
+<line class="fig-arr" x1="190" y1="386" x2="270" y2="412" marker-end="url(#fig-r2)"/>
+<g class="fig-gray"><rect x="250" y="414" width="180" height="56" rx="8"/><text class="fig-th" x="340" y="432" text-anchor="middle" dominant-baseline="central">実行せずに返す</text><text class="fig-ts" x="340" y="452" text-anchor="middle" dominant-baseline="central">拒否の理由を渡す</text></g>
+<line class="fig-arr" x1="400" y1="472" x2="490" y2="498" marker-end="url(#fig-r2)"/>
+<g class="fig-purple"><rect x="466" y="500" width="180" height="56" rx="8"/><text class="fig-th" x="556" y="518" text-anchor="middle" dominant-baseline="central">お客さんに説明する</text><text class="fig-ts" x="556" y="538" text-anchor="middle" dominant-baseline="central">end_turn で終わる</text></g>
+</svg>
+<figcaption>図 4　Agent SDK の場合。ループを回すのは SDK になるが、検査とレビューへの回しは、フックとして登録した自分の関数が行う。Claude の判断を通らない点は、図 3 と同じ。</figcaption>
+</figure>
+
+```python
+async def refund_guard(input_data, tool_use_id, context):
+    # 引数は、Claude が書いたもの
+    args = input_data["tool_input"]
+    total = refunded_total(args["order_id"]) + args["amount"]
+    if total > 500:
+        # コードがレビューへ回す
+        ticket = open_review_ticket(args["order_id"], args)
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": input_data["hook_event_name"],
+                # SDK はツールを実行しない
+                "permissionDecision": "deny",
+                "permissionDecisionReason":
+                    f"人のレビューに回しました（受付 {ticket}）。"
+                    "返金は未実行です。お客さんに説明してください。",
+            }
+        }
+    # 決定なし。ふだんの権限の扱いに進む
+    return {}
+
+guard = HookMatcher(
+    matcher="mcp__support__process_refund",
+    hooks=[refund_guard],
+)
+options = ClaudeAgentOptions(
+    # process_refund などのツールを持つ MCP サーバー
+    mcp_servers={"support": support_server},
+    hooks={"PreToolUse": [guard]},
+)
+```
+
+- 自分で作ったツールは、MCP のツールとして登録し、フックの `matcher` には `mcp__<サーバーの名前>__<ツールの名前>` の形で書きます。
+- `deny` の理由は、Claude に見せられます。Messages API で自分で作っていた `tool_result` を、SDK が代わりに作ります。
+- これもこのサイトで作った例で、動かしてはいません。
+
+**2 つの土台の違い**
+
+| | Messages API | Agent SDK |
+|---|---|---|
+| ループを回すもの | 自分で書いたプログラム | SDK |
+| 検査を書く場所 | ループの中（ツールを実行する前） | `PreToolUse` のフック（自分の関数） |
+| 止め方 | 実行せずに、`tool_result` を自分で返す | `permissionDecision: "deny"` を返す |
+| 変わらないこと | 決まりの単位で検査し、レビューへ回すのはコード | 同じ |
+
+問題文の最初の「〜で構築しています」で、どちらの土台かを読みます。試験ガイドのシナリオ 1（カスタマーサポート）は Agent SDK ですが、同じツールの組で、土台だけを Messages API に変えた問題もあります。
+
+#### 残る疑問（結論は出していません）
+
+図 3 のとおり、合計で検査しても、最初から分けた場合の 1 回目（350 ドル）は実行されます。止まるのは、合計が 500 ドルを超える 2 回目からです。
+
+- 「レビューなしで返す額が 500 ドルを超えない」と読めば、決まりは守られています。
+- 「700 ドルの返金という 1 つの件そのものに、レビューが必要」と読めば、1 回目も、レビューの前に返すべきではなかったことになります。
+- 1 回目の依頼の時点では、お客さんが合計いくら求めているかを知っているのは Claude だけで、コードには分かりません。
+
+試験の選択肢の中では、合計で検査して、コードがレビューへ回す形が、最も決まりに近い対策です。実務では、決まりをどちらの意味で読むかを、業務の担当と決めておく必要があります（一般的な話）。
+
 ### 複数のエージェントでは、ツールを渡す相手も絞る
 
 調整役とサブエージェントに分かれたしくみでは、もう 1 つの守り方があります。**危ない操作のツールを、それを使ってよい役にだけ渡す**ことです。
@@ -503,9 +675,15 @@ Agent SDK では、サブエージェントの定義の `tools`（使えるツ�
 2. すでに指示しているのに守られていない、と書かれているか。書かれていれば、指示を強くする選択肢は、効かなかった方法の続きなので外す。
 3. 残った選択肢は、**実行の前**に止めているか。実行の後に見つけるものは、止めたことにならない。
 4. フックの選択肢は、**いつ動くか**を確かめる。止めたい時点で動かないフックは、確実ではない。
+5. 決まりが上限を決めている単位（1 回、1 件の注文、1 つの会話、1 日）と、検査の単位をそろえる。小さい単位で見る検査は、分けた呼び出しが通る。
+6. 止めたあとの次の手が決まりで決まっているなら、それもコードで行っているかを見る。理由の文で Claude に促すだけの選択肢は、次の手が Claude の判断になる。
+7. 問題文にログがあれば、各選択肢でログを 1 つずつ再生し、すべてのログが直るかを確かめる。ログは、Claude が何をどう読んで次に何をしたかを見せている。
+8. 最初の「〜で構築しています」で、土台を読む。Messages API なら検査はループの中、Agent SDK ならフックになる。
 
 ### 紛らわしいもの
 
+- **ビジネスエラーに説明を付けて返すことと、決まりを強制することは違う。** 分野 2 の 2.2 では、決まりに反したときに、やり直せないことと分かりやすい説明を付けて返します。これは、Claude が状況を理解し、お客さんに正しく伝えるための情報です。必ず人のレビューへ回す、という決まりの実行を、Claude に任せる理由にはなりません。
+- **`tool_choice` で引き継ぎのツールを強制する方法は、きっかけが要る。** 「上限を超える呼び出しが出たら、次のリクエストで `tool_choice` を使う」という作りは、きっかけになる呼び出しが出ないと動きません。最初から分けて呼ばれると、強制は一度も起きません。
 - **`PostToolUse` が役に立たないわけではない。** 結果の形をそろえる（日付の書き方を統一するなど）、実行の記録を残す、といった用途に使います。順番を守らせる用途に合わないだけです。
 - **プロンプトの指示が不要になるわけではない。** 好みや目安のように、たまに外れても困らないことは、プロンプトで伝えれば足ります。
 - **ツールを使えなくすることと、順番を守らせることは違う。** 1 つのエージェントからツールを外すと、先の手順が済んだあとも使えません。複数のエージェントで、確認を受け持つ役にだけ残すのは、これとは別です。確認が済めば、その役が呼べます。
@@ -721,7 +899,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 <g class="fig-gray"><rect class="fig-box" x="300" y="160" width="350" height="72" rx="8"/><text class="fig-th" x="475" y="184" text-anchor="middle" dominant-baseline="central">fork（履歴をコピーして分岐）</text><text class="fig-ts" x="475" y="210" text-anchor="middle" dominant-baseline="central">新しい ID。中身は昨日の履歴のコピー</text></g>
 <g class="fig-teal"><rect x="300" y="290" width="350" height="92" rx="8"/><text class="fig-th" x="475" y="314" text-anchor="middle" dominant-baseline="central">新しいセッション＋構造化した要約</text><text class="fig-ts" x="475" y="340" text-anchor="middle" dominant-baseline="central">要約で選んだ判断だけを渡す</text><text class="fig-ts" x="475" y="362" text-anchor="middle" dominant-baseline="central">観測結果は、ツールを実行し直して取る</text></g>
 </svg>
-<figcaption>図 3　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
+<figcaption>図 5　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
 </figure>
 
 ### 試験での見分け方
@@ -733,6 +911,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 3. 変わったのが一部か、土台全体かを見る。
    - 一部（たとえば、40 のファイルのうち 2 つ）なら、resume して、変わったところを伝える。
    - 土台全体（たとえば、検索の対象の再インデックス）なら、新しいセッションを始めて、構造化した要約を渡す。
+   - 古くなったのが用件の中心の値（たとえば、問い合わせ中の注文の状態）のときも、新しいセッションを始める。数は 1 つでも、答えの中身がその値で決まるからです。
 4. 土台全体が変わったときは、2 つの手がそろっているかを確かめる。
    - 古い観測結果を、文脈に入れない手（新しいセッションと要約）
    - 新しい観測結果を、取り直す手（データを読みに行くツールやサブエージェントを、実行し直す）
@@ -740,7 +919,12 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 
 ### 紛らわしいもの
 
-- **「古い結果は無視して」と指示するのは、古い結果を消すことにならない。** resume すれば、古い結果は履歴として文脈に戻ります。指示は、その上に 1 文足すだけです。試験では、指示で抑える選択肢より、最初から文脈に入れない選択肢が選ばれます。
+- **「古い結果は無視して」と指示するのは、古い結果を消すことにならない。** resume すれば、古い結果は履歴として文脈に戻ります。指示は、その上に 1 文足すだけです。試験では、指示で抑える選択肢より、最初から文脈に入れない選択肢が選ばれます。「最新の結果を優先して」も同じです。指示に従うかは、Claude の判断しだいです。
+- **古いツールの結果だけを、履歴から消して再開しても足りない。**
+  - 前回の Claude の応答の文（「処理中です」など）に、古い情報が残ります。
+  - ツールの結果は、`tool_use` を含む応答と組で履歴に置く決まりです（1.1 の要点）。結果だけを消すと、履歴がこの決まりに合わなくなります。
+  - Agent SDK の Work with sessions に載っているセッションの関数は、一覧を出すもの、メッセージを読むもの、名前やタグを付けるものです。保存した履歴から一部のメッセージを消す方法は、書かれていません。
+- **再開してから、前のツールを呼び直しても足りない。** 新しい結果は手に入りますが、古い結果も履歴に残ったままです。新しい結果を古い結果の横に足すだけなので、古いほうに引きずられることは防げません。
 - **fork も、古い結果をコピーする。** fork は、元を残したまま別の方向を試すための機能で、土台の履歴がまだ正しいことが前提です。
 - **実行し直すのは、データを読みに行く側だけ。** 調査の流れが、検索・分析 → 統合 → レポート生成のとき、データが変わって直接古くなるのは、検索と分析の出力です。統合とレポート生成は、新しい観測結果がそろったあとで動かします。統合の判断のうち、有効なものは要約で引き継ぎます。
 - **ID が有効でも、中身が新しいとは限らない。** ID が有効なのは、前の会話の記録が残っていて、再開できるということです。会話の中のファイルの内容が今のものかは、別に確かめます。ID そのものが使えなくなる場合は、[セッション ID が無効になるとき](#セッション-id-が無効になるとき)にまとめました。
@@ -754,9 +938,14 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 - 有効な判断：確認の担当者が、引き続き有効と認めたもの
 - 取り下げた判断：使わないと決めたものと、その理由
 - 確かめ直す情報源：更新された文書など
+- 前回の時点の状態：いつの時点の値かを付ける（たとえば「12 月 18 日の時点で処理中」）
 - まだ分かっていないこと
 
 項目を分けて書くのは、何を引き継ぎ、何を捨てたかを、アプリケーションの側で選び、あとから確かめられるようにするためです。
+
+要約を作るのはアプリケーションです。前回の件の記録（何の用件で、何をして、どうなったか）は、アプリケーションの側の仕組み（問い合わせの管理の仕組みなど）に残しておき、新しいセッションのプロンプトに入れます。
+
+要約に状態を書くときは、注意が要ります（ここからは一般的な実務の話）。「解決状況：処理中」とだけ書くと、古い状態が、要約を通って新しいセッションに入り込みます。いつの時点の値かを書いておけば、Claude は、それを今の状態ではなく前回の記録として扱えます。そのうえで、作業の前にツールで今の状態を取り直させます。Claude がツールを呼ぶ依頼を出し、SDK がツールを実行して、結果を Claude に返します。
 
 ### セッション ID が無効になるとき
 
@@ -1023,6 +1212,38 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="17"
+  question="Messages API のクライアント側のループで、経費精算のエージェントを作っています。ツールは register_expense（経費を登録する）と request_approval（上長の承認を申請する）です。社内の決まりでは、1 回の出張の経費の合計が 10 万円を超えるときは、上長の承認が必須です。チームは、1 件の登録額が 10 万円を超える register_expense を止め、is_error を付けた結果を返す検査をループに入れました。その後、12 万円の宿泊費を、エージェントが 4 万円ずつ 3 件に分けて登録し、すべて通った記録が見つかりました。決まりどおりに承認へ回すための変更として、最も適切なものはどれですか。"
+  :choices="['システムプロンプトと register_expense の説明に、経費を分けて登録してはならないと書く', '1 件の登録額の上限を、10 万円から 3 万円に下げる', '同じ出張の経費の合計で検査し、10 万円を超えるときは登録を実行せずに、ループのコードが承認の申請を作り、その結果を tool_result で返す', '同じ出張の経費の合計で検査し、10 万円を超えるときは、request_approval を呼ぶよう促す文を is_error の結果に入れて返す']"
+  answer="C"
+>
+
+決まりの単位は「1 回の出張の合計」です。検査をその単位にそろえ、止めたあとの承認の申請も、コードで行います。
+
+- **A（誤り）**：Claude への依頼なので、守られるかは確率的です。
+- **B（誤り）**：検査の単位が 1 件のままです。もっと細かく分ければ、また通ります。
+- **C（正解）**：何件に分けても、合計が 10 万円を超える登録の時点で止まります。承認の申請はループのコードが作るので、Claude の判断を通りません。Claude は、返ってきた結果を読んで、利用者に説明します。
+- **D（誤り）**：止めるところまではコードですが、request_approval を呼ぶかは、結果を読んだ Claude が決めます。エラーを受け取った Claude が、申請ではなく、別の分け方を選ぶこともあります。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="16"
+  question="Agent SDK で、店の仕入れ担当と一緒に発注の計画を立てるエージェントを動かしています。在庫数は、MCP のツール get_inventory で調べます。1 週間前のセッションの履歴には、そのときの get_inventory の結果と、担当と決めた発注の方針が残っています。担当が続きを頼んだので、そのセッションを resume すると、今週の在庫数を取ったあとでも、1 週間前の在庫数で発注量を計算することが、テストで分かりました。最も確実に、今の在庫数で計画を立てさせるには、どうしますか。"
+  :choices="['セッションの記録から get_inventory の結果だけを消してから、resume する', 'resume し、システムプロンプトに「在庫数は、必ずいちばん新しい結果を使うこと」と書き足す', 'resume した直後に、前回呼んだ get_inventory を、すべての商品について呼び直す', '新しいセッションを始め、発注の方針と、前回の在庫数がいつの時点のものかを書いた構造化した要約を渡し、計画の前に get_inventory で今の在庫数を取らせる']"
+  answer="D"
+>
+
+古くなったのは、計画の中心になる値（在庫数）です。古い値を Claude の文脈に入れないことと、今の値を取り直すことの 2 つが要ります。
+
+- **A（誤り）**：1 週間前の Claude の応答の文に、そのときの在庫数が残ります。ツールの結果だけを消すと、`tool_use` と組にならず、履歴の決まりにも合いません。
+- **B（誤り）**：古い在庫数は、履歴として残ったままです。指示は Claude への依頼で、従うかは確率的です。テストで分かった失敗を、確実には防げません。
+- **C（誤り）**：今の在庫数は手に入りますが、古い在庫数も残ります。テストで失敗した「新しい結果を取ったあとでも、古いほうを使う」状態と同じです。
+- **D（正解）**：要約を作って渡すのはアプリケーションなので、古い在庫数は、時点を付けた記録としてしか入りません。そのうえで Claude が get_inventory を呼ぶ依頼を出し、SDK が MCP のツールを実行して、今の在庫数を Claude に返します。発注の方針のように、まだ有効な判断は要約で引き継ぎます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
@@ -1035,6 +1256,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - 互いに独立した仕事は、調整役が 1 つの応答で複数の Agent の呼び出しを出して、並列に任せる。システムプロンプトで「独立した操作は同時に呼ぶ」と伝える。モデルを速くしても、外に層を作っても、この代わりにはならない。
 - 必ず守らせたい順番は、プロンプトではなく仕組みで守る。`PreToolUse` のフックで止めるか、専用のツールで先の手順の結果を必須にする。`PostToolUse` は実行の後なので、止められない。
 - 複数のエージェントでは、危ない操作のツールを、確認を受け持つ役にだけ渡す（`tools`、`disallowedTools`）。渡されていないツールは、呼べない。フックと組み合わせると守りが 2 重になる。
+- 上限のある決まりは、決まりの単位（1 件の注文の合計など）で検査する。小さい単位の検査は、Claude が分けて呼べば通る。止めたあとの次の手（人のレビューへ回す）が決まっているなら、それもコードで行い、結果を Claude に伝える。Messages API ではループの中、Agent SDK では `PreToolUse` のフックに書く。
 - `PreToolUse` でも、拒否を返さなければ止まらない。終了コード 2 か、JSON の `permissionDecision: "deny"` で拒否し、理由を添えて Claude に伝える。終了コード 1 では、ふつう止まらない。
 - 会話の記録を見られない人に、処理の途中で引き継ぐときは、顧客の詳細、原因、金額、勧める対応とその根拠を、決まった項目で渡す。最初のメッセージだけや、記録の置き場所だけでは足りない。
 - 作業の分け方は、次に何をするかが入力を見る前に決まっているかで選ぶ。毎回同じ観点や手順ならプロンプトチェーン（ステップの間にゲートを置ける）、調べた結果で次が変わるなら動的な分解（オーケストレーターとワーカー）、種類ごとに処理が大きく違うならルーティング。問われている機能の条件で判断し、舞台にある別の仕事に引きずられない。
@@ -1043,7 +1265,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - セッション ID は会話の記録を指す番号。記録が消えた、保存していない、別のマシンにある場合は再開できず、新しいセッションを要約で始める。
 - 以前のツールの結果が古いなら、構造化した要約を渡して新しいセッションを始め、データを読みに行くツールを実行し直す。
 - 同じ土台から 2 つのやり方を比べるなら fork。fork が分けるのは会話だけで、ファイルは分けない。
-- 「古い結果は無視して」という指示では、古い結果は文脈から消えない。
+- 「古い結果は無視して」という指示では、古い結果は文脈から消えない。ツールの結果だけを消す方法も、再開してから呼び直す方法も、古い情報が残る。要約の状態には、いつの時点の値かを付け、作業の前に取り直す。
 
 ## 試験ガイドとの対応
 
@@ -1067,6 +1289,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.4 | 処理の途中で人に引き継ぐための、構造化された引き継ぎの手順（顧客の詳細、根本原因の分析、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の要点、確認問題 9 |
 | 1.4 | 会話の記録を見られない人に引き継ぐときの、構造化した要約（顧客 ID、根本原因、返金額、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の例、試験での見分け方 |
 | 1.5 | ツールの呼び出しを実行前に横取りして、決まりに反するものを止める | Hooks reference | 1.4・1.5 の要点、「フックで止めて、理由を Claude に返す」、確認問題 6 |
+| 1.5 | 決まりに反する操作（例：500 ドルを超える返金）を止め、別の流れ（例：人へのエスカレーション）にリダイレクトする | Agent SDK の Hooks（`tool_input`、`permissionDecision: "deny"`、MCP のツールの matcher）、Prompting best practices（テストを通すことに力を入れすぎる、安全確認を迂回しない）。検査の単位をそろえることは、公式ドキュメントでは見つけていない | 1.4・1.5「止めたあとの次の手と、検査の単位」、図 3・4、確認問題 17 |
 | 1.5 | 必ず守らせるにはフック、たいてい守られればよいならプロンプト | Memory、Hooks reference、Agent SDK の Hooks（`Stop` が動く時点） | 1.4・1.5 の試験での見分け方、紛らわしいもの |
 | 1.5（2.3 にも関係） | 決まりに反する呼び出しを、実行前に止める。エージェントごとに、役割に必要なツールだけを渡す | Agent SDK の Subagents（`tools`、`disallowedTools`）、Configure permissions（フックは権限の評価より先に動く）、Automate workflows with hooks（`bypassPermissions` でも拒否は効く） | 1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」、確認問題 7 |
 | 1.6 | 固定の逐次パイプライン（プロンプトチェーン）と、途中で分かったことに応じた動的な分解の使い分け。予測可能な多面的レビューにはプロンプトチェーン、オープンエンドな調査には動的な分解 | Building effective agents、Prompting best practices（Chain complex prompts） | 1.6 の要点、分け方のパターン、確認問題 12 |
@@ -1075,7 +1298,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.7 | 名前付きのセッションを、`--resume <名前>` で再開する | Manage sessions、CLI reference | 1.7 の要点 |
 | 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions | 1.7 の要点、確認問題 2 |
 | 1.7 | コードが変わったあとに再開するときは、前に分析したファイルの変更を伝え、対象を絞って分析し直させる | Work with sessions（セッションが保存するのは会話で、ファイルではない）。変更を伝えて対象を絞る、という手順そのものは見つけていない | 1.7 の要点、確認問題 1 |
-| 1.7 | 文脈がおおむね有効なら再開、ツールの結果が古いなら要約を渡して新しく始める。古い結果のまま再開するより、要約で新しく始める方が信頼性が高い | （公式ドキュメントでは見つけていない） | 1.7 の要点、試験での見分け方 |
+| 1.7 | 文脈がおおむね有効なら再開、ツールの結果が古いなら要約を渡して新しく始める。古い結果のまま再開するより、要約で新しく始める方が信頼性が高い | Work with sessions（セッションには、ツールの結果も含めた履歴がすべて保存され、再開すると戻る。別のホストで続ける場面では、必要な結果や判断をアプリケーションの状態として取っておき、新しいセッションのプロンプトに渡す方が、多くの場合より堅牢。古くなった結果の扱いとしては書かれていない） | 1.7 の要点、試験での見分け方、紛らわしいもの、構造化した要約の例、確認問題 16 |
 
 「公式ドキュメントでは見つけていない」の項目は、試験ガイドに書かれている内容を、そのまま説明しています。
 
@@ -1107,4 +1330,4 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 3・4）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない |
