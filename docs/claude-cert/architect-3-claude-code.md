@@ -544,12 +544,70 @@ Claude Code には、コードを調べるための組み込みのサブエー�
 | `--json-schema` | `--output-format json` と一緒に使い、答えの形を JSON スキーマで決める。決めた形の答えは `structured_output` に入る |
 | `--bare` | フック、スキル、MCP サーバー、CLAUDE.md などの自動の読み込みを省いて、速く起動する。CI ではこちらが勧められている |
 | `--allowedTools` | 確認なしで使ってよい道具を指定する |
+| `--max-turns` | エージェントのターン数に上限を設ける（下の「終わらない実行を止める」） |
+| `--max-budget-usd` | 費用の見積もりに上限を設ける |
 
 CI で使うときの注意点は、次のとおりです。
 
 - **`structured_output` がないこともある。** Claude が依頼を断った場合などは、`structured_output` が入らない。スクリプトで使う前に、項目があるかを確かめる。
 - **`-p` では、フォルダーの信頼の確認が出ない。** `--bare` を付けないと、プロジェクトの `.claude/settings.json` のフックや、`.mcp.json` の MCP サーバーが、確認なしで動く。知らないリポジトリで動かすときは、特に気をつける。
 - **`--bare` を付けると、CLAUDE.md も読み込まれない。** CI の Claude に、テストの決まりや見直しの基準を伝える手段は、ふつうは CLAUDE.md です。`--bare` を付ける場合は、必要な決まりを `--append-system-prompt` などで明示的に渡します。
+
+### 終わらない実行を止める
+
+`claude -p` で動かした Claude が、テストの修正と再実行のように、ツールの呼び出しをくり返して終わらないことがあります。CI のランナーの時間の制限で強制終了されると、後続のステップが動かず、それまでの成果物も失われます。
+
+こうした実行を確実に止めるには、Claude に頼むのではなく、CLI のフラグで上限を設け、Claude Code に止めさせます。
+
+- **`--max-turns`**：エージェントのターン数の上限です。print モード（`-p`）だけで使え、既定では上限はありません。ターンとは、Claude が出力し、その中のツールの呼び出しを実行して、結果を Claude に返す 1 往復です。修正と再実行は 1 回ごとにターンを重ねるので、上限に届いたところで止まります。
+- **`--max-budget-usd`**：費用の見積もりが、この金額に届いたら止めます。これも print モードだけです。届いたかどうかは応答が返った後に確かめるので、最後の 1 回の応答の分だけ、上限を超えることがあります。
+- Agent SDK の `max_turns`・`max_budget_usd`（[分野 1 の「主な止め方と、歯止めの違い」](./architect-1-agents#主な止め方と、歯止めの違い)）と同じ考え方です。主な止め方は Claude が自分で終えることで、これらは終わらない実行を止める歯止めです。
+
+上限で止まった実行の扱いも、あわせて決めます。
+
+- CLI のドキュメントは、成功なら終了コード 0、失敗なら 0 以外としています。ターンの上限で止まったときがどちらになるかの明記は、見つけていません。
+- 上限で止まっても成果物を拾いたいなら、後続のステップを、前のステップの結果にかかわらず動く条件にします（GitHub Actions なら `if: always()` など）。
+
+#### 引っ掛けに注意：`Stop` フックでは、くり返しを止められない
+
+「確実に止める」と聞くと、「確実ならフック」と考え、名前が「止める」に見える `Stop` フックを選びたくなります。しかし `Stop` は、**止めるためのフックではなく、Claude が止まったときに動くフック**です。
+
+<figure class="fig">
+<svg viewBox="0 0 680 460" role="img" aria-labelledby="fig-stoploop-title">
+<title id="fig-stoploop-title">ツールの呼び出しのくり返しと、フックが動く時点。Claude がツールを呼び、Claude Code がツールを動かし、結果が Claude に返る、をくり返す。PreToolUse はツールの前、PostToolUse はツールの後に、くり返しの中で動く。--max-turns は毎ターン数える。Stop は、Claude がツールを呼ばずに応答を終え、くり返しを出たときに初めて動く</title>
+<defs><marker id="fig-s1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="fig-life" x="16" y="16" width="530" height="424" rx="12" fill="none" stroke-dasharray="4 4"/>
+<text class="fig-ts" x="281" y="40" text-anchor="middle" dominant-baseline="central">くり返しの中：Claude はまだ応答を終えていない</text>
+<g class="fig-purple"><rect x="60" y="64" width="220" height="56" rx="8"/><text class="fig-th" x="170" y="82" text-anchor="middle" dominant-baseline="central">Claude がツールを呼ぶ</text><text class="fig-ts" x="170" y="102" text-anchor="middle" dominant-baseline="central">テストを直す・実行する</text></g>
+<line class="fig-arr" x1="170" y1="122" x2="170" y2="196" marker-end="url(#fig-s1)"/>
+<g class="fig-gray"><rect x="60" y="200" width="220" height="56" rx="8"/><text class="fig-th" x="170" y="218" text-anchor="middle" dominant-baseline="central">ツールが動く</text><text class="fig-ts" x="170" y="238" text-anchor="middle" dominant-baseline="central">Claude Code が実行する</text></g>
+<line class="fig-arr" x1="170" y1="258" x2="170" y2="336" marker-end="url(#fig-s1)"/>
+<g class="fig-gray"><rect x="60" y="340" width="220" height="56" rx="8"/><text class="fig-th" x="170" y="358" text-anchor="middle" dominant-baseline="central">結果が Claude に返る</text><text class="fig-ts" x="170" y="378" text-anchor="middle" dominant-baseline="central">失敗なら、また直す</text></g>
+<path class="fig-arr" d="M60 368 H36 V92 H56" fill="none" marker-end="url(#fig-s1)"/>
+<g class="fig-teal"><rect x="320" y="136" width="200" height="44" rx="8"/><text class="fig-th" x="420" y="158" text-anchor="middle" dominant-baseline="central">PreToolUse：ツールの前</text></g>
+<line class="fig-arr" x1="320" y1="158" x2="176" y2="158" stroke-dasharray="3 3"/>
+<g class="fig-teal"><rect x="320" y="200" width="200" height="56" rx="8"/><text class="fig-th" x="420" y="218" text-anchor="middle" dominant-baseline="central">--max-turns</text><text class="fig-ts" x="420" y="238" text-anchor="middle" dominant-baseline="central">毎ターン数え、上限で止める</text></g>
+<g class="fig-teal"><rect x="320" y="274" width="200" height="44" rx="8"/><text class="fig-th" x="420" y="296" text-anchor="middle" dominant-baseline="central">PostToolUse：ツールの後</text></g>
+<line class="fig-arr" x1="320" y1="296" x2="176" y2="296" stroke-dasharray="3 3"/>
+<line class="fig-arr" x1="282" y1="84" x2="558" y2="84" marker-end="url(#fig-s1)"/>
+<text class="fig-ts" x="420" y="70" text-anchor="middle" dominant-baseline="central">ツールを呼ばずに応答する</text>
+<g class="fig-purple"><rect x="562" y="64" width="108" height="56" rx="8"/><text class="fig-th" x="616" y="82" text-anchor="middle" dominant-baseline="central">応答を</text><text class="fig-th" x="616" y="102" text-anchor="middle" dominant-baseline="central">終える</text></g>
+<line class="fig-arr" x1="616" y1="122" x2="616" y2="196" marker-end="url(#fig-s1)"/>
+<g class="fig-teal"><rect x="562" y="200" width="108" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="616" y="218" text-anchor="middle" dominant-baseline="central">Stop</text><text class="fig-ts" x="616" y="238" text-anchor="middle" dominant-baseline="central">ここで動く</text></g>
+</svg>
+<figcaption>図 1　くり返しと、フックやフラグが働く時点。紫が Claude、灰色が Claude Code、緑が自分で設定するもの。PreToolUse、PostToolUse、--max-turns はくり返しの中で働く。Stop は、Claude がくり返しを出て応答を終えたときに、初めて動く。</figcaption>
+</figure>
+
+- 修正と再実行をくり返している間、Claude はツールを呼び続けていて、応答を終えていません。そのため `Stop` フックは一度も動かず、くり返しを途中で止められません。
+- Hooks reference での `Stop` の役割は、むしろ逆向きです。`decision` に `"block"` を返すと、止まろうとする Claude を止まらせず、`reason` で続ける理由を伝えます。`/goal` コマンドは、この使い方の近道として紹介されています。
+- フックで止められないわけではありません。どのフックでも、`continue: false` を返すと、Claude はそのターンを終えます。くり返しの中で動く `PostToolUse` で回数を数えて `continue: false` を返せば、途中で止められます。止められるかどうかは、フックかどうかではなく、**そのフックが動く時点**で決まります。
+
+#### 試験での見分け方
+
+1. 回数、時間、費用の上限で止めたいなら、作りごとの既製の設定を先に探す。CLI なら `--max-turns`・`--max-budget-usd`、Agent SDK なら `max_turns`・`max_budget_usd`、自分で書く Messages API のループなら自分のコードで数える。
+2. フックの選択肢があったら、困っているくり返しを「Claude がツールを呼ぶ → ツールが動く → 結果が返る」と書き出し、そのフックが動く時点を置く。くり返しの外で動くもの（`Stop`）は、くり返しを止められない。
+3. `Stop` が答えになるのは、「Claude が終えるときに確かめたい・続けさせたい」問題。たとえば、テストが通らないまま終えようとしたら、続けさせる。
+4. プロンプト（`--append-system-prompt` など）で回数を頼む案は、守られるかが確率的なので、「確実に」には合わない。ツールを丸ごと禁じる案は、作業の進め方が成り立つかを確かめる。
 
 ### 結果の受け取り方の選び方
 
@@ -1021,6 +1079,38 @@ Claude は、sample_user があることを知りません。知らせる場所�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="19"
+  question="CI で claude -p にリファクタリングをさせています。Claude が作業を終えたと応答して終了するのに、テストが失敗したままのことがあります。テストが通っていないうちは終わらせず、作業を続けさせたいと考えています。最も適切な方法はどれですか。"
+  :choices="['--max-turns の値を大きくする', 'Stop フックでテストを実行し、失敗していれば decision に block を返して、失敗の内容を reason で伝える', 'PreToolUse フックで、テストを実行する Bash のコマンドを拒否する', '--append-system-prompt に、必ずテストを通してから終えるよう書く']"
+  answer="B"
+>
+
+`Stop` は、Claude が応答を終えたときに動くフックです。終えようとした時点で確かめ、続けさせるのが本来の使い方です。
+
+- **A（誤り）**：上限を大きくしても、Claude が自分で終えるのは止められません。上限は、終わらない実行を止めるためのものです。
+- **B（正解）**：`block` を返すと Claude は止まらず、`reason` を受け取って作業を続けます。同じ条件で何度も止めないよう、`stop_hook_active` を確かめることも勧められています。
+- **C（誤り）**：テストを実行できなくなり、通ったかどうかを確かめられません。
+- **D（誤り）**：守られるかが確率的で、「終わらせない」を確実にはできません。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="20"
+  question="毎晩、claude -p でドキュメントの更新を自動で行っています。ある晩、Claude がツールの呼び出しを長くくり返し、1 回の実行に想定の 10 倍の費用がかかりました。1 回の実行の費用を、決めた金額の近くで確実に止めたいと考えています。最も適切な方法はどれですか。"
+  :choices="['Stop フックで費用の合計を確かめ、超えていたら実行を終わらせる', '--append-system-prompt に、費用を抑えて作業するよう書く', '--max-budget-usd に金額を指定する', '--max-turns 1 を指定し、ツールの呼び出しを 1 回にする']"
+  answer="C"
+>
+
+費用の上限は、CLI のフラグで Claude Code に止めさせます。
+
+- **A（誤り）**：引っ掛けの選択肢です。`Stop` は Claude が応答を終えたときに動くので、ツールの呼び出しをくり返している間は動きません。止めたいのは、まさにそのくり返しです。
+- **B（誤り）**：Claude に頼むだけで、確実には止まりません。Claude は、実行の費用がいくらになったかを見て動いているわけでもありません。
+- **C（正解）**：費用の見積もりが金額に届いたところで、Claude Code が止めます。最後の 1 回の応答の分だけ超えることがあるので、少し余裕を持たせて決めます。
+- **D（誤り）**：ドキュメントの更新に要るターンも足りなくなり、毎晩の作業が成り立ちません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
@@ -1035,6 +1125,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - 出力の多い調査は、Explore や汎用のサブエージェントに任せ、要点だけを返させる。任せ方は、「何を渡して始めるか」と「何が返ってくるか」で選ぶ。fork は、それまでの会話が必要な仕事に使う。
 - Claude が自分で合否を確かめられるもの（テスト、例）を渡し、早めに軌道を直す。要件とエッジケースが分かっているなら、テストを先に作り、失敗の結果を伝えながら直させる。
 - 1 つ直すと別のところが壊れるときは、失敗と決まりと確かめ方をまとめて渡し、Plan モードで計画してから、範囲を絞って直す。互いに関係しない不具合は、1 つずつ直す。
+- `claude -p` の終わらない実行は、`--max-turns`・`--max-budget-usd` で Claude Code に止めさせる。`Stop` フックは Claude が応答を終えたときに動くので、くり返しの最中は動かない（引っ掛けの選択肢）。`Stop` の本来の役割は、終えようとする Claude を確かめ、続けさせること。
 - CI では `claude -p` を使う。`--output-format json` で実行の記録を、`--json-schema` を足して決まった形の答えを受け取る。答えは `structured_output` に入るが、入らないこともあるので、ないときは失敗として扱う。CI の Claude にも、決まりは CLAUDE.md で伝える（`--bare` を付けると CLAUDE.md は読み込まれない）。見直しは、コードを書いた会話とは別の会話に任せる。
 - 見直しをくり返すときは、前回の指摘を渡し、今のコードで直ったかを確かめさせて、新しい問題と、まだ直っていない問題だけを報告させる。場所（ファイル名と行番号）が同じというだけで省かない。
 - テストを作らせるときは、価値のあるテストの基準（良い例と悪い例）と、使えるフィクスチャと用途を、リポジトリの CLAUDE.md に書く。フィクスチャは、テストの前に用意する、決まった材料と状態。
@@ -1069,6 +1160,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 3.5 | 聞き取りのやり方で、考え漏れを洗い出す | Best practices | 3.5 |
 | 3.5 | 関係する問題はまとめて、独立した問題は 1 つずつ | （12 月 20 日の時点では、公式ドキュメントで見つけていない） | 3.5 直すたびに別のところが壊れるとき、確認問題 11 |
 | 3.6 | `-p` で、対話なしで動かす | Headless | 3.6 |
+| 3.6 | （試験ガイドに書かれていない）終わらない実行に上限を設ける。`Stop` フックでは、くり返しの最中は止められない | CLI reference（`--max-turns`、`--max-budget-usd`）、Hooks reference（`Stop` の時点、`decision: block`、`continue: false`）、Agent SDK の How the agent loop works（ターンの定義）、Headless（終了コード） | 3.6 の「終わらない実行を止める」、確認問題 19、20 |
 | 3.6 | `--output-format json` と `--json-schema` で、決まった形の結果を得る | Headless、Structured outputs | 3.6（「結果の受け取り方の選び方」）、実際にやってみる 3 |
 | 3.6 | CI の Claude にも、決まりは CLAUDE.md で伝える | GitHub Actions、Best practices | 3.6 |
 | 3.6 | 書いた会話とは別の会話で見直すほうがよい | Best practices | 3.6 CI での見直しと、テストの作成のコツ |
@@ -1121,6 +1213,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
 - [Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)
+- [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)、[How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)
 - [Get structured output from agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)
 - [Read and request reviews on a pull request（Claude Code Docs）](https://code.claude.com/docs/en/code-review-pull-requests)
 - [About fixtures](https://docs.pytest.org/en/stable/explanation/fixtures.html)、[How to use fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html)、[How to use temporary directories and files in tests](https://docs.pytest.org/en/stable/how-to/tmp_path.html)（pytest のドキュメント）
@@ -1132,4 +1225,4 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、管理の設定の配布（ファイル、MDM、管理画面）、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない |
+| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない。2026 年 12 月 23 日。3.6 の「終わらない実行を止める」（図 1）、`-p` の表の 2 行、確認問題 19、20 を、上の CLI reference、Hooks reference、How the agent loop works、Run Claude Code programmatically で確かめて足した。`--max-turns` と `Stop` フックは、実際には試していない |
