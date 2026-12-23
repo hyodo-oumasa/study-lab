@@ -104,7 +104,7 @@
 
 ### 図で見る：並列のツール呼び出しと結果の並び
 
-緑はアプリケーションが送る `user` のメッセージ、紫は Claude が返す `assistant` のメッセージです。アプリケーションと Claude の往復の全体は、分野 2 の[図 2](./architect-2-mcp#図で見る-ツールの往復と-tool-choice) を見てください。
+緑はアプリケーションが送る `user` のメッセージ、紫は Claude が返す `assistant` のメッセージです。アプリケーションと Claude の往復の全体は、分野 2 の[図 3](./architect-2-mcp#図で見る-ツールの往復と-tool-choice) を見てください。
 
 <figure class="fig">
 <svg viewBox="0 0 680 504" role="img" aria-labelledby="fig-parallel-title">
