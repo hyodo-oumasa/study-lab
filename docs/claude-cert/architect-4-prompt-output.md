@@ -2,7 +2,7 @@
 
 [Claude Certified Architect – Foundations](./architect) の出題分野 4「プロンプトと構造化した出力（Prompt Engineering & Structured Output）」の解説です。比重は 20%（60 問のうち約 12 問）です。
 
-このページは、課題 4.1 の一部（重大度の基準を、レベルごとのコードの例で決める方法、揺れと見落としの見分け方、誤検知の多い種類が全体の信頼を落とすときの直し方）、課題 4.2 の一部（例とスキーマやテンプレートで、書き方をそろえる方法、形式がばらばらな文書から取り出す方法）、課題 4.3 の一部（スキーマどおりの出力を、仕組みで守らせる方法と、書かれていない情報を、作らせない方法）、課題 4.4 の一部（やり直しで直る失敗と、直らない失敗）、課題 4.5 の一部（Messages API と Message Batches API の使い分け、バッチの段取り）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
+このページは、課題 4.1 の一部（重大度の基準を、レベルごとのコードの例で決める方法、揺れと見落としの見分け方、誤検知の多い種類が全体の信頼を落とすときの直し方）、課題 4.2 の一部（例とスキーマやテンプレートで、書き方をそろえる方法、形式がばらばらな文書から取り出す方法）、課題 4.3 の一部（スキーマどおりの出力を、仕組みで守らせる方法、形は合うのに意味の違う値が入るときの直し方、書かれていない情報を、作らせない方法）、課題 4.4 の一部（やり直しで直る失敗と、直らない失敗）、課題 4.5 の一部（Messages API と Message Batches API の使い分け、バッチの段取り）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
 
 ## この出題分野の課題
 
@@ -509,6 +509,111 @@ Structured outputs は、「最も確実に」形を守らせる方法です。�
 
 どちらかに通らなかった件は、下流に送らず、やり直すか人の確認に回します。どこに回すかは一般的な作り方の話で、公式ドキュメントで確かめた内容ではありません。下の「紛らわしいもの」の「あとで検証する仕組みは、むだではない」は、この 2 つのことです。
 
+### 形は合うのに、意味の違う値が入るとき
+
+試験ガイドの 4.3 は、厳密なスキーマでも防げない意味の誤りの例に、「値が違う項目に入る」ことを挙げています。この節では、その起き方と直し方を、1 つの場面で説明します。
+
+社内の研修の案内メールから申し込みの締め切りを取り出し、締め切りの 3 日前に通知を送る仕組みを作ったとします（説明のための例です）。
+
+- スキーマの欄は `deadline`（文字列）の 1 つだけで、説明は書いていない。出力は Structured outputs で縛っている。
+- 案内メールには、申し込みの締め切り、開催日、受講料の支払い期限の 3 つの日付が書かれている。
+- 通知が、締め切りを過ぎてから届くことがある。調べると、`deadline` に開催日や支払い期限が入っていた。
+
+<figure class="fig">
+<svg viewBox="0 0 680 390" role="img" aria-labelledby="fig-sv-title">
+<title id="fig-sv-title">案内メールには締め切り、開催日、支払い期限の 3 つの日付がある。Claude は deadline に開催日を入れる。形の検証も、本文にある値かの確認も通り、通知が締め切りを過ぎてから送られる</title>
+<defs><marker id="fig-sv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-gray"><rect x="30" y="30" width="180" height="120" rx="8"/><text class="fig-th" x="120" y="54" text-anchor="middle" dominant-baseline="central">案内メール</text><text class="fig-ts" x="120" y="82" text-anchor="middle" dominant-baseline="central">申し込みの締め切り 1/10</text><text class="fig-ts" x="120" y="104" text-anchor="middle" dominant-baseline="central">支払い期限 1/17</text><text class="fig-ts" x="120" y="126" text-anchor="middle" dominant-baseline="central">開催日 1/24</text></g>
+<g class="fig-purple"><rect x="250" y="55" width="150" height="70" rx="8"/><text class="fig-th" x="325" y="78" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="325" y="102" text-anchor="middle" dominant-baseline="central">どの日付か迷う</text></g>
+<g class="fig-gray"><rect x="440" y="55" width="210" height="70" rx="8"/><text class="fig-th" x="545" y="78" text-anchor="middle" dominant-baseline="central">deadline</text><text class="fig-ts" x="545" y="102" text-anchor="middle" dominant-baseline="central">2027-01-24（開催日）</text></g>
+<line class="fig-arr" x1="212" y1="90" x2="246" y2="90" marker-end="url(#fig-sv)"/>
+<line class="fig-arr" x1="402" y1="90" x2="436" y2="90" marker-end="url(#fig-sv)"/>
+<path class="fig-arr" d="M545 127 L545 165 L175 165 L175 186" fill="none" marker-end="url(#fig-sv)"/>
+<line class="fig-arr" x1="495" y1="165" x2="495" y2="186" marker-end="url(#fig-sv)"/>
+<rect class="fig-box" x="30" y="190" width="290" height="60" rx="8"/>
+<text class="fig-th" x="175" y="211" text-anchor="middle" dominant-baseline="central">形の検証（スキーマ）</text>
+<text class="fig-ts" x="175" y="233" text-anchor="middle" dominant-baseline="central">文字列の欄に文字列 → 通る</text>
+<rect class="fig-box" x="350" y="190" width="290" height="60" rx="8"/>
+<text class="fig-th" x="495" y="211" text-anchor="middle" dominant-baseline="central">本文にある値か</text>
+<text class="fig-ts" x="495" y="233" text-anchor="middle" dominant-baseline="central">メールに書かれた日付 → 通る</text>
+<path class="fig-arr" d="M175 252 L175 268 L340 268 L340 282" fill="none" marker-end="url(#fig-sv)"/>
+<path class="fig-arr" d="M495 252 L495 268 L340 268" fill="none"/>
+<rect class="fig-box" x="170" y="286" width="340" height="60" rx="8"/>
+<text class="fig-th" x="340" y="307" text-anchor="middle" dominant-baseline="central">通知（コード）</text>
+<text class="fig-ts" x="340" y="329" text-anchor="middle" dominant-baseline="central">1/21 に送る → 締め切りを過ぎている</text>
+<text class="fig-ts" x="340" y="372" text-anchor="middle" dominant-baseline="central">紫は Claude、灰色はデータ、白はコード</text>
+</svg>
+<figcaption>図 3　形の検証も、本文にあるかの確認も通る。取り違えた値も、メールに書かれた本物の日付だから。</figcaption>
+</figure>
+
+#### なぜ、確かめても通るのか
+
+- **形の検証が見るのは、形だけ。** Structured outputs や、Claude Code の `claude -p --json-schema` が確かめるのは、欄があり、型が合うことです。開催日も、文字列の欄に入った文字列です。
+- **本文にあるかの確認も通る。** 開催日は、メールに書かれた本物の日付です。本文にない値を作った場合なら、本文と照らして見つけられます（4.4）。取り違えた値は、この確認では見つかりません。
+- **確信度でふるい分けても拾えない。** Claude は、取り違えた値にも高い確信度を付けることがあります。自分で付けた確信度が、正しさの確かな目安にならないことは、[分野 5 の 5.5](./architect-5-context-reliability#_5-5-人の確認を減らす前に、確かめること) で扱っています。
+
+#### 原因は、欄の意味が決まっていないこと
+
+人のプログラマーなら、`deadline` の意味を設計書で確かめるか、作った人に聞きます。Claude が受け取るのは、欄の名前と型と説明だけです。説明がなければ、「締め切り」という名前は、申し込みの締め切りとも、支払いの期限とも読めます。おかしいのは Claude の動きではなく、意味を決めないまま、名前だけで仕事を頼んだことです。
+
+そのため、欄の説明（`description`）に、欄の意味と、似た値との見分け方を書きます。
+
+```json
+"deadline": {
+  "type": ["string", "null"],
+  "description": "研修に申し込める最後の日（YYYY-MM-DD）。「お申し込みは〜まで」「受付終了」のように書かれる日付を入れる。開催日（「開催」「実施」）と、受講料の支払い期限（「お支払い」「お振り込み」）は入れない。申し込みの締め切りが書かれていなければ null。"
+}
+```
+
+公式ドキュメント（Define tools）は、ツールの説明をとても詳しく書くことが、ツールの働きに最も大きく効くとしています。各パラメータが何を意味するかも書くよう勧め、短い説明の悪い例は、Claude に多くの疑問を残す、としています。
+
+試験ガイドには、「欄の説明に意味を書く」という項目はありません。近いのは、[分野 2 の 2.1](./architect-2-mcp#_2-1-ツールの説明と境界) の「ツールの説明に、入力の形、例、端のケース、境界を書く」です。それを欄に当てはめた形だと、このサイトでは読んでいます。
+
+#### 説明は、ヒントではなく欄の仕様
+
+1 つの欄に別々の意味の日付が入りうる作りは、それ自体が設計の弱さです。説明は、その弱さを隠す小手先の工夫ではありません。抜けていた欄の仕様を、書き足すものです。
+
+現場で直すなら、確実なものから順に、次のように進めます。ここからは、このサイトの分析です。
+
+1. **そもそも、Claude に取り出させない。** 案内メールを社内で作っているなら、締め切りを申し込みフォームの設定などに、機械が読める形で持たせ、コードで読みます。取り違えは起こりません。
+2. **欄を、意味ごとに分ける。** 申し込みの締め切り、開催日、支払い期限を別々の欄にし、それぞれ `null` を許します。似た値の置き場ができるので、1 つの欄に押し込まれなくなります。下流のコードは、使う欄だけを読みます。
+3. **それぞれの欄に、説明を書く。** 分けても、名前だけでは境界は決まりません。支払い期限が「お支払いの締め切り」と書かれていれば、申し込みの締め切りの欄に入ることがあります。
+4. **迷いやすい書き方を、例で示す。** 例で示すと、新しい書き方にも判断が広がります（4.2）。
+5. **正しい値の分かっているメールで、効いたかを測る。** 直したかどうかは、測って確かめます（4.1 の「適合率と再現率は、別の材料で測る」）。
+
+欄を分けると、コードで食い違いを見つけることもできます。「申し込みの締め切りが開催日より後」なら、どこかで取り違えています。試験ガイドの 4.4 も、書かれた合計と計算した合計を両方取り出して食い違いを見つける、という欄の作り方を挙げています。考え方は同じです。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "application_deadline": {
+      "type": ["string", "null"],
+      "description": "研修に申し込める最後の日（YYYY-MM-DD）。書かれていなければ null。"
+    },
+    "event_date": {
+      "type": ["string", "null"],
+      "description": "研修を開催する日（YYYY-MM-DD）。複数日なら初日。書かれていなければ null。"
+    },
+    "payment_due_date": {
+      "type": ["string", "null"],
+      "description": "受講料を支払う最後の日（YYYY-MM-DD）。書かれていなければ null。"
+    }
+  },
+  "required": ["application_deadline", "event_date", "payment_due_date"],
+  "additionalProperties": false
+}
+```
+
+実際には、各欄の説明に、上の `deadline` の例のような見分け方も書きます。
+
+#### 試験では、どう考えるか
+
+- 試験ガイドが書いているのは、この誤りがスキーマでは防げないこと（4.3）と、意味の誤りと構文の誤りの違い（4.4）までです。欄の説明に意味を書く、欄を分ける、という直し方は書かれていません。
+- 選択肢からは、原因（欄の意味が決まっていない）に当たるものを選びます。形の検証を足す、本文にあるかを確かめる、確信度でふるい分ける、は原因に当たりません。
+- 欄を意味ごとに分け、それぞれの意味を説明に書く選択肢があれば、それも原因に当たります。これはこのサイトの判断で、試験ガイドに書かれたものではありません。
+- 本文にない値を作った場合と、本文にある別の値を取り違えた場合は、直し方が違います。作った場合は、本文との照合や、`null` を許すこと（下の「書かれていない情報を、作らせない」）が効きます。
+
 ### 試験での見分け方
 
 1. 「**最も確実に強制する**」→ API の機能で縛るもの（`strict: true` のツール、Structured outputs）を選ぶ。
@@ -516,11 +621,13 @@ Structured outputs は、「最も確実に」形を守らせる方法です。�
 3. 「プリフィル」「停止シーケンス」→ 今のモデルでは使えず、使えても中身は縛れない。
 4. 受け取る側の設計を見る。ツール呼び出しを受け取るなら `strict` のツール、本文の JSON を受け取るなら Structured outputs。
 5. 「パースに失敗したら、送り直す」は、パースの失敗しか拾わない。パースが通っても、スキーマに合っているとは限らない。
+6. 「形は合うのに、本文にある別の値が入る」→ 欄の説明に、欄の意味と似た値との見分け方を書く。形の検証、本文にあるかの確認、確信度のふるい分けでは見つからない。
 
 ### 紛らわしいもの
 
 - **あとで検証する仕組みは、むだではない。** 下流を守る最後の守りとして役に立ちます。ただし、「最も確実に強制する」方法ではありません。
 - **スキーマを書いただけでは、縛られない。** プロンプトにスキーマを書いても、それは頼んでいるだけです。`strict: true` のツールか Structured outputs で使ったときに、生成が縛られます。
+- **本文にあるかの確認は、作った値には効くが、取り違えた値には効かない。** 本文にない値は照合で見つかります。本文にある別の値（開催日を締め切りの欄に入れる、など）は、照合を通ります。
 
 ## 4.3 書かれていない情報を、作らせない
 
@@ -983,6 +1090,22 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="15"
+  question="経理の部署で、取引先から届く請求書の PDF から、今回支払う金額を取り出し、支払いの予定に登録しています。スキーマの欄は amount_due（数）の 1 つだけで、出力は Structured outputs で縛っています。請求書には、今回の請求額のほかに、税抜きの小計や、前回からの繰越額も書かれています。amount_due に、小計や繰越額が入ることがあると分かりました。取り出した値は、どれも請求書に書かれた金額です。最も直接の対処はどれですか。"
+  :choices="['取り出した金額が請求書の本文に出てくるかをプログラムで確かめ、なければやり直す', 'amount_due の説明に、今回支払う税込みの請求額であることと、小計や繰越額との見分け方を書き、書かれていなければ null にする', '出力を、Structured outputs から strict: true のツールでの受け取りに変える', '金額ごとに確信度を返させ、0.9 未満のものだけを人が確かめる']"
+  answer="B"
+>
+
+形は合っていて、値も請求書にあります。欄が「どの金額か」を決めていないので、似た金額を取り違えています。
+
+- **A（誤り）**：小計も繰越額も、請求書に書かれた金額です。確認を通ってしまいます。
+- **B（正解）**：欄の意味と見分け方を書くと、どの金額を入れるかが一通りに決まります。原因に直接当たります。欄を「今回の請求額」「小計」「繰越額」に分けるのも、同じ原因に当たる直し方です。
+- **C（誤り）**：どちらも形を縛る仕組みです。意味の誤りは防げません。
+- **D（誤り）**：取り違えた値にも、高い確信度が付くことがあります。欄の意味が決まっていないという原因も残ります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 重大度や分類が揺れるとき（同じ種類のものに違う結果）は、レベルごとに、そのレベルにする例を理由付きで示す。言葉（観点や注意）を足すと、当てはめは Claude に残る。ある種類がいつも指摘されない（見落とし）ときは、報告すべき種類を基準に足す。
@@ -998,6 +1121,7 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 - 文書にない値を作るとき、スキーマが `null` を許していなければスキーマを直し、もう許していればプロンプトで条件を伝える。症状は同じなので、スキーマの状態を書いた文で決める。
 - 公式の勧めは、必須のまま `null` を許す形。任意の項目は、値があっても省かれることがある。「ない」を `不明` などの文字で表すと、スキーマと食い違い、本物の値とも区別できない。
 - スキーマが守るのは形で、中身の正しさは守れない。
+- 形は合うのに、本文にある別の値が欄に入るときは、欄の意味が決まっていない。欄の説明に、意味と似た値との見分け方を書く（欄を意味ごとに分ければ、なお確か）。形の検証、本文にあるかの確認、確信度では見つからない。
 - Structured outputs でも「常に」ではない。JSON は `stop_reason` が `end_turn` のときだけ読む（`max_tokens`、`refusal`、まれに `schema_enforcement_failed` では合わないことがある）。`minLength`・`maxLength` は守らせず、数の制約は使えないので、下流だけにある決まりはコードで確かめてから渡す。
 - やり直しは、間違いの内容を添えると、形の間違いに効く。正しい答えが入力の中にないときは、何度やり直しても直らない。
 - 結果をいつまでに必要とするかで、呼び出し方を分ける。待てる処理は Message Batches API で 50% にし、上限の時間がある処理や、人が待っている処理は Messages API で同期に呼ぶ。バッチは最大 24 時間で、優先の指定はない。
@@ -1020,7 +1144,7 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 | 4.3 | スキーマに合った出力を確実に得て構文の間違いをなくす、最も信頼できる方法は、JSON スキーマを使ったツールの使用（`tool_use`） | Strict tool use、Handle tool calls、Using the Messages API（プリフィル）、Troubleshooting structured outputs（`end_turn` のときだけ読む、3 つの例外）、Structured outputs schema rules（守らせない決まり、使えない決まり） | 4.3 の「スキーマどおりの出力を、仕組みで守らせる」、「縛っても、使う前に `stop_reason` を確かめる」、「縛れない決まりは、コードで確かめる」、確認問題 7、13 |
 | 4.3 | `tool_choice` の `auto`、`any`、名前で指定する強制の違い | Define tools（新しいモデルでは `any` と `tool` は 400） | 4.3 の「`strict` が保証しないこと」 |
 | 4.3 | 元の文書に情報がない可能性がある項目は、任意（null 許容）にして、値を作るのを防ぐ | Structured outputs schema rules（`null` の書き方）、Reduce hallucinations（「分からない」と答えることを許す）、Troubleshooting structured outputs（必須のまま `null` を許す。任意の項目は省かれることがある。プロンプトとスキーマが同じ値を求めているか確かめる） | 4.3 の要点、書き方の例、「必須のまま `null` を許すのが、公式の勧め」、「「ない」を、プレースホルダーで表さない」、確認問題 1、12 |
-| 4.3 | 厳密な JSON スキーマは、構文の間違いをなくすが、意味の間違いは防げない | （公式ドキュメントでは見つけていない） | 4.3 の紛らわしいもの |
+| 4.3 | 厳密な JSON スキーマは、構文の間違いをなくすが、意味の間違いは防げない（値が違う項目に入る、など） | Define tools（説明はとても詳しく。各パラメータの意味を書く）、Run Claude Code programmatically（`--json-schema` は形を検証する） | 4.3 の「形は合うのに、意味の違う値が入るとき」、図 3、紛らわしいもの、確認問題 15 |
 | 4.4 | やり直すとき、具体的な検証の間違いをプロンプトに加える | （公式ドキュメントでは見つけていない） | 4.4 の要点 |
 | 4.4 | 必要な情報が元の文書にない場合、やり直しは効かない。直る失敗と、直らない失敗を見分ける | （公式ドキュメントでは見つけていない） | 4.4 の要点、例、確認問題 2 |
 | 4.5 | Message Batches API は 50% 安く、最大 24 時間の時間枠で、レイテンシの SLA はない。待てる処理に向き、結果を待つ処理には向かない | Batch processing（50 percent、most batches in less than 1 hour、24 hours で expired）、Using the Messages API（同期、ステートレス） | 4.5 の要点、Messages API の基本、確認問題 8 |
@@ -1043,7 +1167,8 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 - [Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)
 - [Strict tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)
 - [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
-- [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+- [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)（説明を詳しく書くこと、各パラメータの意味）
+- [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`--json-schema` と `structured_output`）
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（プリフィルと、その代わりの方法。同期で、ステートレスであること）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 
@@ -1051,4 +1176,4 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 21 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。スキーマ、プロンプト、`strict` のツールの例は、手では試していない |
-| 追記 | 2026 年 12 月 22 日。4.5 の「待てる処理はまとめて預け、待てない処理はその場で呼ぶ」と確認問題 8、9 を、試験ガイドの 4.5 と、上の「Batch processing」「Using the Messages API」で確かめて足した。バッチのリクエストの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。4.1 の節（重大度の基準と例、揺れと見落としの見分け方）、用語の表（重大度、誤検知）、確認問題 10、11 を、試験ガイドの 4.1・4.2 と、上の「Prompting best practices」で確かめて足した。プロンプトの例は、このサイトで作ったもので、手では試していない。同じ日に、4.3 の「必須のまま `null` を許すのが、公式の勧め」「「ない」を、プレースホルダーで表さない」、見分け方の 1 項目、紛らわしいものの 2 項目、確認問題 12 を、試験ガイドの 4.3・5.5 と、上の「Troubleshooting structured outputs」で確かめて足した。同じ日に、4.2 の「「ない」が返るとき、どれに当たるか」の表で、値を作る場面を、スキーマが `null` を許すかどうかで 2 行に分け、確かめる順を足した。2026 年 12 月 24 日。4.3 の「縛っても、使う前に `stop_reason` を確かめる」「縛れない決まりは、コードで確かめる」、見分け方の 1 項目、確認問題 13 を、試験ガイドの 4.3 と、上の Troubleshooting structured outputs、Structured outputs schema rules で確かめて足した。通らなかった件をどこに回すかは、一般的な作り方の話。病院の予約の例は、このサイトで作ったもの。同じ日に、4.1 の「誤検知の多い種類が、全体の信頼を落とすとき」、図 1、2、用語の表の 2 行、見分け方の 1 項目、確認問題 14 を、試験ガイドの 4.1・5.5 と、上の Define success criteria and build evaluations で確かめて足した。社内ツールのレビューの例は、このサイトで作ったもの。アラート疲れ、再現率の材料、信頼を戻すまでの手順は、一般的な話とこのサイトの分析 |
+| 追記 | 2026 年 12 月 22 日。4.5 の「待てる処理はまとめて預け、待てない処理はその場で呼ぶ」と確認問題 8、9 を、試験ガイドの 4.5 と、上の「Batch processing」「Using the Messages API」で確かめて足した。バッチのリクエストの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。4.1 の節（重大度の基準と例、揺れと見落としの見分け方）、用語の表（重大度、誤検知）、確認問題 10、11 を、試験ガイドの 4.1・4.2 と、上の「Prompting best practices」で確かめて足した。プロンプトの例は、このサイトで作ったもので、手では試していない。同じ日に、4.3 の「必須のまま `null` を許すのが、公式の勧め」「「ない」を、プレースホルダーで表さない」、見分け方の 1 項目、紛らわしいものの 2 項目、確認問題 12 を、試験ガイドの 4.3・5.5 と、上の「Troubleshooting structured outputs」で確かめて足した。同じ日に、4.2 の「「ない」が返るとき、どれに当たるか」の表で、値を作る場面を、スキーマが `null` を許すかどうかで 2 行に分け、確かめる順を足した。2026 年 12 月 24 日。4.3 の「縛っても、使う前に `stop_reason` を確かめる」「縛れない決まりは、コードで確かめる」、見分け方の 1 項目、確認問題 13 を、試験ガイドの 4.3 と、上の Troubleshooting structured outputs、Structured outputs schema rules で確かめて足した。通らなかった件をどこに回すかは、一般的な作り方の話。病院の予約の例は、このサイトで作ったもの。同じ日に、4.1 の「誤検知の多い種類が、全体の信頼を落とすとき」、図 1、2、用語の表の 2 行、見分け方の 1 項目、確認問題 14 を、試験ガイドの 4.1・5.5 と、上の Define success criteria and build evaluations で確かめて足した。社内ツールのレビューの例は、このサイトで作ったもの。アラート疲れ、再現率の材料、信頼を戻すまでの手順は、一般的な話とこのサイトの分析。同じ日に、4.3 の「形は合うのに、意味の違う値が入るとき」、図 3、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 15 を、試験ガイドの 4.3・4.4・2.1 と、上の Define tools、Run Claude Code programmatically で確かめて足した。研修の案内メールと請求書の例は、このサイトで作ったもので、スキーマは手では試していない。欄を分ける直し方と、現場での直し方の順は、このサイトの分析 |
