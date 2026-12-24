@@ -2,7 +2,7 @@
 
 [Claude Certified Architect – Foundations](./architect) の出題分野 4「プロンプトと構造化した出力（Prompt Engineering & Structured Output）」の解説です。比重は 20%（60 問のうち約 12 問）です。
 
-このページは、課題 4.1 の一部（重大度の基準を、レベルごとのコードの例で決める方法と、揺れと見落としの見分け方）、課題 4.2 の一部（例とスキーマやテンプレートで、書き方をそろえる方法、形式がばらばらな文書から取り出す方法）、課題 4.3 の一部（スキーマどおりの出力を、仕組みで守らせる方法と、書かれていない情報を、作らせない方法）、課題 4.4 の一部（やり直しで直る失敗と、直らない失敗）、課題 4.5 の一部（Messages API と Message Batches API の使い分け、バッチの段取り）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
+このページは、課題 4.1 の一部（重大度の基準を、レベルごとのコードの例で決める方法、揺れと見落としの見分け方、誤検知の多い種類が全体の信頼を落とすときの直し方）、課題 4.2 の一部（例とスキーマやテンプレートで、書き方をそろえる方法、形式がばらばらな文書から取り出す方法）、課題 4.3 の一部（スキーマどおりの出力を、仕組みで守らせる方法と、書かれていない情報を、作らせない方法）、課題 4.4 の一部（やり直しで直る失敗と、直らない失敗）、課題 4.5 の一部（Messages API と Message Batches API の使い分け、バッチの段取り）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
 
 ## この出題分野の課題
 
@@ -49,6 +49,8 @@
 | SLA | SLA | Service Level Agreement。「何時間以内に結果を出す」のような、守ると約束した水準 |
 | severity | 重大度 | 指摘の深刻さの段階。high、medium、low など |
 | false positive | 誤検知 | 問題ではないものを、問題として指摘すること |
+| precision | 適合率 | 出した指摘（答え）のうち、正しかったものの割合 |
+| recall | 再現率 | 本当にあった問題のうち、拾えたものの割合 |
 | `custom_id` | `custom_id` | バッチの 1 件ずつに自分で付ける識別子。結果と、元のリクエストを突き合わせるのに使う |
 | polling | ポーリング | 処理が終わったかを、間を空けて何度も確かめること |
 
@@ -124,12 +126,97 @@ d = calc(items)
 
 試験ガイドの 4.1 には、確信度でふるい分けるのではなく、報告すべき問題（バグ、セキュリティ）と飛ばす問題（細かい書き方、その場所だけの書き癖）を決めた具体的な基準を作る、という項目もあります。見落としの直し方は、こちらに当たります。
 
+### 誤検知の多い種類が、全体の信頼を落とすとき
+
+試験ガイドの 4.1 は、誤検知の多い種類があると、正確な種類の指摘まで信用されなくなる、としています。直し方は、その種類だけを一時的に止めて信頼を取り戻し、その間にその種類のプロンプトを直すことです。
+
+社内のツールの PR に、Claude Code のカスタムコマンドで、バグ、セキュリティ、命名、ドキュメントの 4 種類の指摘を付けているとします（説明のための例です）。
+
+- バグとセキュリティの指摘は、開発者に受け入れられている。
+- 命名の指摘は、「好みの問題」として却下されることが多い。
+- その結果、開発者がボットのコメント全体を読まなくなり、セキュリティの指摘まで見落とされるようになった。
+
+#### 主語をそろえて読む
+
+「受け入れる」「却下する」の主語は、PR の指摘を読んだ開発者（人間）です。その記録が評価のデータになり、コマンドを作ったチームがそれを見てプロンプトを直します。Claude がするのは、指摘を書くことだけです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 290" role="img" aria-labelledby="fig-rv-title">
+<title id="fig-rv-title">Claude が指摘を書き、PR のコメントになる。開発者が受け入れるか却下し、その記録が評価データになる。チームがカテゴリ別に測り、ノイズの多い種類の基準を絞るか止める</title>
+<defs><marker id="fig-rv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-purple"><rect x="40" y="40" width="135" height="56" rx="8"/><text class="fig-th" x="107" y="59" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="107" y="79" text-anchor="middle" dominant-baseline="central">コマンドで指摘</text></g>
+<g class="fig-gray"><rect x="195" y="40" width="135" height="56" rx="8"/><text class="fig-th" x="262" y="59" text-anchor="middle" dominant-baseline="central">PR のコメント</text><text class="fig-ts" x="262" y="79" text-anchor="middle" dominant-baseline="central">4 つの種類</text></g>
+<g class="fig-teal"><rect x="350" y="40" width="135" height="56" rx="8"/><text class="fig-th" x="417" y="59" text-anchor="middle" dominant-baseline="central">開発者</text><text class="fig-ts" x="417" y="79" text-anchor="middle" dominant-baseline="central">受け入れ・却下</text></g>
+<g class="fig-teal"><rect x="505" y="40" width="135" height="56" rx="8"/><text class="fig-th" x="572" y="59" text-anchor="middle" dominant-baseline="central">チーム</text><text class="fig-ts" x="572" y="79" text-anchor="middle" dominant-baseline="central">種類別に測る</text></g>
+<line class="fig-arr" x1="177" y1="68" x2="191" y2="68" marker-end="url(#fig-rv)"/>
+<line class="fig-arr" x1="332" y1="68" x2="346" y2="68" marker-end="url(#fig-rv)"/>
+<g class="fig-gray"><rect x="350" y="130" width="135" height="44" rx="8"/><text class="fig-th" x="417" y="152" text-anchor="middle" dominant-baseline="central">評価データ</text></g>
+<line class="fig-arr" x1="417" y1="98" x2="417" y2="126" marker-end="url(#fig-rv)"/>
+<path class="fig-arr" d="M487 152 L572 152 L572 100" marker-end="url(#fig-rv)"/>
+<path class="fig-arr" d="M642 68 L660 68 L660 220 L107 220 L107 100" marker-end="url(#fig-rv)"/>
+<text class="fig-ts" x="380" y="206" text-anchor="middle" dominant-baseline="central">ノイズの多い種類の基準を、例で絞るか止める（プロンプトを直す）</text>
+<text class="fig-ts" x="340" y="256" text-anchor="middle" dominant-baseline="central">紫は Claude、緑は人間、灰色はデータ</text>
+</svg>
+<figcaption>図 1　誰が何をするか。「受け入れる」「却下する」の主語は開発者で、プロンプトを直すのはチーム。</figcaption>
+</figure>
+
+#### 種類ごとに測ってから、その種類だけを直す
+
+1. **種類ごとに測る。** 全体の受け入れ率では、命名の悪さが、バグやセキュリティの良さと平均されて見えなくなります（[分野 5 の 5.5](./architect-5-context-reliability) の「全体の数字が隠すもの」と同じ形です）。
+2. **ノイズの多い種類だけを、絞るか止める。** 命名の基準を、「指摘する例」と「指摘しない例」で具体的にします。すぐに直せなければ、いったん止めます。受け入れられているバグとセキュリティには、手を付けません。
+3. **一律に絞らない。** 「全部の種類で、確信の高いものだけを」と指示すると、役に立っているセキュリティの指摘まで減ります。この節の上の「紛らわしいもの」のとおり、一般的な指示では精度は上がりません。
+
+開発者のセキュリティの意識が低いから無視した、と読む必要はありません。役に立たない指摘が多いと、役に立つ 1 件を探す手間に見合わなくなり、ボットのコメントがまとめて読まれなくなります。監視や静的解析のツールで「アラート疲れ」と呼ばれる、よく知られた現象です（一般的な話です）。直すのは人の意識ではなく、ツールが出すものです。
+
+#### 適合率と再現率は、別の材料で測る
+
+- **適合率**（precision）：出した指摘のうち、正しかった割合。
+- **再現率**（recall）：本当にあった問題のうち、拾えた割合。
+
+公式ドキュメント（Define success criteria and build evaluations）は、測れる成功の基準を決めるよう勧め、指標の例に precision、recall、F1 を挙げています。
+
+<figure class="fig">
+<svg viewBox="0 0 680 330" role="img" aria-labelledby="fig-pr-title">
+<title id="fig-pr-title">Claude が出した指摘は、誤検知と正しい指摘に分かれる。本当にあった問題は、正しい指摘と見逃しに分かれる。開発者の受け入れと却下で分かるのは、誤検知と正しい指摘だけ</title>
+<path d="M60 96 L60 88 L430 88 L430 96" fill="none" class="fig-arr"/>
+<text class="fig-ts" x="245" y="72" text-anchor="middle" dominant-baseline="central">Claude が出した指摘（PR に出る）</text>
+<g class="fig-gray"><rect x="60" y="104" width="180" height="64" rx="8"/><text class="fig-th" x="150" y="126" text-anchor="middle" dominant-baseline="central">誤検知</text><text class="fig-ts" x="150" y="148" text-anchor="middle" dominant-baseline="central">却下される</text></g>
+<g class="fig-teal"><rect x="250" y="104" width="180" height="64" rx="8"/><text class="fig-th" x="340" y="126" text-anchor="middle" dominant-baseline="central">正しい指摘</text><text class="fig-ts" x="340" y="148" text-anchor="middle" dominant-baseline="central">受け入れられる</text></g>
+<rect class="fig-box" x="440" y="104" width="180" height="64" rx="8" stroke-dasharray="4 3"/>
+<text class="fig-th" x="530" y="126" text-anchor="middle" dominant-baseline="central">見逃し</text>
+<text class="fig-ts" x="530" y="148" text-anchor="middle" dominant-baseline="central">PR に出てこない</text>
+<path d="M250 176 L250 184 L620 184 L620 176" fill="none" class="fig-arr"/>
+<text class="fig-ts" x="435" y="200" text-anchor="middle" dominant-baseline="central">本当にあった問題</text>
+<text class="fig-th" x="60" y="240" dominant-baseline="central">適合率 ＝ 正しい指摘 ÷ 出した指摘（左＋中）</text>
+<text class="fig-th" x="60" y="266" dominant-baseline="central">再現率 ＝ 正しい指摘 ÷ 本当にあった問題（中＋右）</text>
+<text class="fig-ts" x="60" y="296" dominant-baseline="central">開発者の受け入れ・却下で分かるのは、左と中だけ</text>
+</svg>
+<figcaption>図 2　適合率と再現率が数えるもの。見逃しは PR のコメントに出てこないので、再現率は受け入れの記録だけでは測れない。</figcaption>
+</figure>
+
+- 開発者の受け入れ・却下の記録で、おおよそ測れるのは適合率です。受け入れ＝正しさ、でもありません。正しい指摘が、好みとして却下されることもあります。
+- 再現率には、見逃した問題の一覧が要ります。問題が分かっている PR を集めた検証セットや、あとで見つかったバグをさかのぼって数えたものです（一般的な評価の作り方の話です）。
+- 誤検知で信頼が落ちたときに直接効くのは、適合率です。再現率は、絞ったときに、拾うべきものまで落としていないかを確かめるのに使います。
+
+#### 止めたあと、信頼を戻すまで
+
+原因を取り除いても、信頼はすぐには戻りません。開発者は、もうコメントを読まずに閉じる習慣ができているからです。ここからは、このサイトの分析です。
+
+- 変えたことを、開発者に知らせる。知らせなければ、良くなったことに気づかれません。
+- 種類ごとの受け入れ率を、変更の前と後で見せる。
+- 1 つの PR に付く指摘を少なく保ち、当たるものだけを出し続ける。
+- 受け入れ率のほかに、コメントに何かの反応（返信、対応、却下）が付いた割合を見る。読まれるようになったかが分かります。
+- 止めた種類は、測れる目標（「受け入れ率が○% を超えたら」など）を決め、検証のデータで満たしてから戻す。確かめずに戻すと、またノイズが増えます。
+
+「最初に」と問われたら、原因を取り除く手（種類ごとに測り、ノイズの元を絞るか止める）を選びます。「開発者を教育する」「必ず読むよう周知する」は、原因（ツールのノイズ）に手を付けていません。
+
 ### 試験での見分け方
 
 1. 最後の問いから読み、困りごとの種類を決める。「同じものに同じ結果を」なら揺れ、「見つからない」なら見落としです。
 2. 問題文が引用している理由や記録を読み、原因を拾う。同じ定義の言葉が、別々の意味で使われていれば、定義の当てはめが決まっていないことが原因です。
 3. 各選択肢が、その原因に当たるかを見る。揺れには、答えの側を決める例が当たります。言葉（観点や注意）を足す案は、当てはめを Claude に残します。
 4. 問題文に具体例が複数あれば、各選択肢で 1 つずつ再生し、すべてが直るかを確かめる。
+5. 「ある種類は受け入れられ、別の種類は却下される」「全体が無視されるようになった」とあれば、種類ごとに測り、ノイズの多い種類だけを絞るか止める。一律のしきい値、全体の平均、表示の順番は、原因の種類に手が届かない。
 
 ### 紛らわしいもの
 
@@ -880,9 +967,26 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="14"
+  question="PR に指摘を付けるレビューで、命名の指摘が「好みの問題」として却下されることが多かったため、命名の基準を「指摘する例」と「指摘しない例」で絞りました。却下は減りましたが、本当に直すべき命名の問題まで指摘しなくなっていないかを確かめたいと考えています。最も適切な方法はどれですか。"
+  :choices="['命名の指摘の受け入れ率を、絞る前と後で比べる', '命名の問題があると分かっている PR を集めた検証セットで、Claude が拾えた割合を測る', '全種類の指摘を合わせた受け入れ率の平均を、絞る前と後で比べる', '開発者に、命名の指摘が減って困っていないかを聞く']"
+  answer="B"
+>
+
+確かめたいのは再現率（本当にあった問題のうち、拾えた割合）です。見逃しは PR のコメントに出てこないので、問題が分かっている検証セットが要ります。
+
+- **A（誤り）**：受け入れ率で分かるのは、出した指摘が当たったか（適合率）です。出さなかった問題は数えられません。
+- **B（正解）**：答えの分かっている PR で、拾えた問題と見逃した問題を数えられます。
+- **C（誤り）**：平均では、命名の変化が、ほかの種類に埋もれます。見逃しも数えられません。
+- **D（誤り）**：開発者の印象で、見逃しの数は分かりません。気づいていない見逃しは、答えに出てきません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 重大度や分類が揺れるとき（同じ種類のものに違う結果）は、レベルごとに、そのレベルにする例を理由付きで示す。言葉（観点や注意）を足すと、当てはめは Claude に残る。ある種類がいつも指摘されない（見落とし）ときは、報告すべき種類を基準に足す。
+- 誤検知の多い種類があると、正確な種類まで信用されなくなる。種類ごとに測り、その種類だけを例で絞るか一時的に止める。一律に絞らない。受け入れの記録で分かるのはほぼ適合率で、再現率には問題の分かっている検証セットが要る。
 - 言葉のルールを書いてもそろわないときは、ルールを強めるのではなく、例を見せ、スキーマで形を縛る。
 - 「ない」の書き方をそろえるには、項目を必須にし、`null` 以外の「ない」を入れられない形にする。
 - くだけた書き方の誤りには、困っている欄の書き方を例で見せる。種類を記録する欄を別に足しても、困っている欄は直らない。
@@ -907,6 +1011,7 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 |---|---|---|---|
 | 4.1 | 一貫した分類のため、重大度レベルごとに具体的なコード例を示して、明確な重大度の基準を決める | Prompting best practices（例は出力を導く最も確実な方法の 1 つ。精度と一貫性を高める。実際の用途に近く、多様に、タグで囲む） | 4.1 の要点、例、確認問題 10 |
 | 4.1 | 確信度でふるい分けるのではなく、報告すべき問題（バグ、セキュリティ）と飛ばす問題を決めた具体的な基準を作る。「慎重に」「確信の高いものだけ」のような一般的な指示では、精度は上がらない | （公式ドキュメントでは見つけていない） | 4.1 の「揺れと見落としは、直し方が違う」、紛らわしいもの、確認問題 11 |
+| 4.1 | 誤検知の多い種類は、正確な種類の指摘まで信用を落とす。その種類を一時的に止めて信頼を取り戻し、その間にプロンプトを直す | Define success criteria and build evaluations（測れる基準、precision、recall、F1） | 4.1 の「誤検知の多い種類が、全体の信頼を落とすとき」、図 1、2、確認問題 14 |
 | 4.2 | 詳しい指示だけでは結果がそろわないとき、少数の例が最も効果的。求める形を、例で示す | Prompting best practices（例の使い方、3〜5 個、タグで囲む） | 4.2 の要点、例、確認問題 3 |
 | 4.2 | 求める具体的な出力の形を示す例を含め、形をそろえる | Prompting best practices（出力の形を具体的に指定する、例は形をそろえる最も確かな方法の 1 つ、強い言い回しは和らげる） | 4.2 の「出力が文章のときは、テンプレートで型を決める」、紛らわしいもの、確認問題 5 |
 | 4.2 | 取り出しで値を作るのを減らすには、例が効く（くだけた分量の書き方など） | Prompting best practices（例は実際の用途に近く、端のほうの場合も含める） | 4.2 の「欄を足すことと、書き方を教えることは違う」、確認問題 6 |
@@ -930,6 +1035,7 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 
 - Claude Certified Architect – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations)
+- [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（測れる成功の基準。precision、recall、F1）
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
 - [Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（temperature などの扱い）
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
@@ -945,4 +1051,4 @@ Structured outputs は形を縛りますが、`maxLength` は受け付けるだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 21 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。スキーマ、プロンプト、`strict` のツールの例は、手では試していない |
-| 追記 | 2026 年 12 月 22 日。4.5 の「待てる処理はまとめて預け、待てない処理はその場で呼ぶ」と確認問題 8、9 を、試験ガイドの 4.5 と、上の「Batch processing」「Using the Messages API」で確かめて足した。バッチのリクエストの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。4.1 の節（重大度の基準と例、揺れと見落としの見分け方）、用語の表（重大度、誤検知）、確認問題 10、11 を、試験ガイドの 4.1・4.2 と、上の「Prompting best practices」で確かめて足した。プロンプトの例は、このサイトで作ったもので、手では試していない。同じ日に、4.3 の「必須のまま `null` を許すのが、公式の勧め」「「ない」を、プレースホルダーで表さない」、見分け方の 1 項目、紛らわしいものの 2 項目、確認問題 12 を、試験ガイドの 4.3・5.5 と、上の「Troubleshooting structured outputs」で確かめて足した。同じ日に、4.2 の「「ない」が返るとき、どれに当たるか」の表で、値を作る場面を、スキーマが `null` を許すかどうかで 2 行に分け、確かめる順を足した。2026 年 12 月 24 日。4.3 の「縛っても、使う前に `stop_reason` を確かめる」「縛れない決まりは、コードで確かめる」、見分け方の 1 項目、確認問題 13 を、試験ガイドの 4.3 と、上の Troubleshooting structured outputs、Structured outputs schema rules で確かめて足した。通らなかった件をどこに回すかは、一般的な作り方の話。病院の予約の例は、このサイトで作ったもの |
+| 追記 | 2026 年 12 月 22 日。4.5 の「待てる処理はまとめて預け、待てない処理はその場で呼ぶ」と確認問題 8、9 を、試験ガイドの 4.5 と、上の「Batch processing」「Using the Messages API」で確かめて足した。バッチのリクエストの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。4.1 の節（重大度の基準と例、揺れと見落としの見分け方）、用語の表（重大度、誤検知）、確認問題 10、11 を、試験ガイドの 4.1・4.2 と、上の「Prompting best practices」で確かめて足した。プロンプトの例は、このサイトで作ったもので、手では試していない。同じ日に、4.3 の「必須のまま `null` を許すのが、公式の勧め」「「ない」を、プレースホルダーで表さない」、見分け方の 1 項目、紛らわしいものの 2 項目、確認問題 12 を、試験ガイドの 4.3・5.5 と、上の「Troubleshooting structured outputs」で確かめて足した。同じ日に、4.2 の「「ない」が返るとき、どれに当たるか」の表で、値を作る場面を、スキーマが `null` を許すかどうかで 2 行に分け、確かめる順を足した。2026 年 12 月 24 日。4.3 の「縛っても、使う前に `stop_reason` を確かめる」「縛れない決まりは、コードで確かめる」、見分け方の 1 項目、確認問題 13 を、試験ガイドの 4.3 と、上の Troubleshooting structured outputs、Structured outputs schema rules で確かめて足した。通らなかった件をどこに回すかは、一般的な作り方の話。病院の予約の例は、このサイトで作ったもの。同じ日に、4.1 の「誤検知の多い種類が、全体の信頼を落とすとき」、図 1、2、用語の表の 2 行、見分け方の 1 項目、確認問題 14 を、試験ガイドの 4.1・5.5 と、上の Define success criteria and build evaluations で確かめて足した。社内ツールのレビューの例は、このサイトで作ったもの。アラート疲れ、再現率の材料、信頼を戻すまでの手順は、一般的な話とこのサイトの分析 |
