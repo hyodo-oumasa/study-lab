@@ -39,6 +39,8 @@
 | context degradation / context rot | コンテキストの劣化 | コンテキストが長くなるほど、モデルが中の情報を正確に思い出しにくくなること |
 | scratchpad file | スクラッチパッド（ファイル） | 作業中の事実や発見を書いておく、会話の履歴とは別のメモ用のファイル |
 | case facts | ケースファクト | 金額、日付、注文番号などの事実を、要約される履歴の外にまとめ、毎回のプロンプトに含めるブロック |
+| turn | ターン | 会話では、顧客とエージェントの 1 往復。Agent SDK では、ループの 1 回（Claude の出力と、ツールの実行と結果の戻り） |
+| context layer | コンテキストレイヤー（層） | 会話の履歴とは別に、コードが持って毎回のリクエストに差し込む部分。製品の機能の名前ではない |
 | position effect | 位置の影響 | 入力の中のどこに置かれたかで、情報の扱われ方が変わること |
 | lost in the middle | （中ほどの取りこぼし） | 長い入力の先頭と末尾は確実に処理されるが、中ほどにある情報を取りこぼすことがある現象 |
 | metadata | メタデータ | 中身についての情報。出典の URL、文書名、ページ番号、日付など |
@@ -119,6 +121,88 @@ Claude Code では、要約のときに残すものを指示できます。
 - `/compact` に指示を付ける。例：`/compact 金額、日付、契約の条件は原文のまま残す`
 - CLAUDE.md に「Compact Instructions」の節を作り、要約で残すものを書いておく。
 
+### 用件が複数あるとき：用件ごとに、別の層に持つ
+
+試験ガイドの 5.1 は、用件が複数あるセッションでは、用件ごとの構造化したデータ（注文 ID、金額、状態）を取り出し、別のコンテキストレイヤー（層）に保つ、としています。上のケースファクトを、用件ごとに分けて持つ形です。
+
+#### 2 つの言葉：ターンと、コンテキストレイヤー
+
+**ターン**には、2 つの意味があります。
+
+- **会話のターン**：顧客が 1 回話し、エージェントが 1 回答える、その 1 往復です。問題文が「ターン 1〜12」のように顧客とのやり取りに番号を振っていれば、こちらです。
+- **Agent SDK のターン**：公式ドキュメント（How the agent loop works）は、ターンを「ループの 1 回」と定義しています。Claude が出力し、ツールの呼び出しがあれば SDK が実行して、結果を Claude に戻すまでです。顧客の 1 回の発言でツールを何回か呼べば、SDK のターンは何回にもなります。`max_turns` が数えるのは、こちらです。
+
+**コンテキストレイヤー**は、製品の機能の名前ではありません。試験ガイドの言い方です（Claude Code と Agent SDK のドキュメントで、用語としての定義は見つけていません）。このサイトでは、次の意味で読みます。
+
+- 会話の履歴とは別に、アプリケーションのコードが持っている部分。
+- リクエストを作るたびに、そのまま差し込む部分。
+- 会話の履歴が要約されても、変わらない部分。
+
+コードが用件ごとの記録を辞書やデータベースに持ち、毎回システムプロンプトなどに書き込む、という作り方が考えられます。どこに差し込むかは作り方しだいで、公式ドキュメントで確かめた手順ではありません。
+
+#### 例：1 つのセッションに、3 つの用件
+
+家電の通販サイトのチャットで、顧客が 1 回のセッションの中で、修理の受付（ターン 1〜12）、保証の確認（ターン 13〜25）、請求の訂正（ターン 26〜40）を相談したとします。ターン 44 で、顧客が「修理はどうなっていますか」と最初の用件に話を戻しました。コンテキストは上限に近づいています（説明のために作った例です）。
+
+<figure class="fig">
+<svg viewBox="0 0 680 470" role="img" aria-labelledby="fig-layer-title">
+<title id="fig-layer-title">ターン 44 で Claude に送るもの。システムプロンプト、用件ごとの事実の層、ターン 1〜25 の要約、ターン 26〜44 のそのままの記録が重なる。事実の層は、アプリケーションのコードが持ち、毎回差し込む</title>
+<defs><marker id="fig-ly" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="fig-box" x="200" y="30" width="460" height="400" rx="20" stroke-dasharray="4 4"/>
+<text class="fig-th" x="220" y="56" dominant-baseline="central">ターン 44 で Claude に送るもの</text>
+<g class="fig-gray"><rect x="220" y="78" width="420" height="44" rx="8"/><text class="fig-th" x="430" y="100" text-anchor="middle" dominant-baseline="central">システムプロンプト（役割と決まり）</text></g>
+<g class="fig-teal"><rect x="220" y="138" width="420" height="124" rx="8"/><text class="fig-th" x="240" y="160" dominant-baseline="central">用件ごとの事実（別の層）</text><text class="fig-ts" x="240" y="188" dominant-baseline="central">修理：受付 R-5521・ドライヤー・部品待ち</text><text class="fig-ts" x="240" y="212" dominant-baseline="central">保証：2028-03-31 まで有効</text><text class="fig-ts" x="240" y="236" dominant-baseline="central">請求：3,980 円の二重請求を取り消す約束（3 営業日）</text></g>
+<g class="fig-gray"><rect x="220" y="278" width="420" height="56" rx="8" stroke-dasharray="4 3"/><text class="fig-th" x="430" y="297" text-anchor="middle" dominant-baseline="central">ターン 1〜25 の要約</text><text class="fig-ts" x="430" y="317" text-anchor="middle" dominant-baseline="central">文章なので、金額や番号がぼやけうる</text></g>
+<g class="fig-purple"><rect x="220" y="350" width="420" height="56" rx="8"/><text class="fig-th" x="430" y="369" text-anchor="middle" dominant-baseline="central">ターン 26〜44</text><text class="fig-ts" x="430" y="389" text-anchor="middle" dominant-baseline="central">やり取りをそのまま</text></g>
+<g class="fig-gray"><rect x="24" y="160" width="160" height="80" rx="8"/><text class="fig-th" x="104" y="188" text-anchor="middle" dominant-baseline="central">アプリのコード</text><text class="fig-ts" x="104" y="212" text-anchor="middle" dominant-baseline="central">事実を持ち、毎回入れる</text></g>
+<line class="fig-arr" x1="186" y1="200" x2="216" y2="200" marker-end="url(#fig-ly)"/>
+</svg>
+<figcaption>図 1　ターン 44 のリクエストの中身。コンパクション（要約）で縮むのは、下の 2 つの会話の履歴だけで、用件ごとの事実の層は毎回そのまま入る。値は説明のために作ったもの。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 300" role="img" aria-labelledby="fig-keep-title">
+<title id="fig-keep-title">3 つの戦略で、ターン 1〜44 のうち何が残るか。直近 25 ターンだけを残すと、ターン 1〜19 が消え、修理の用件が丸ごとなくなる。古いターンを要約すると、ターン 1〜25 が文章の要約になり、修理の番号や状態がぼやける。別の層に事実を置くと、3 つの用件の事実が正確なまま残る</title>
+<text class="fig-ts" x="40" y="44" dominant-baseline="central">用件</text>
+<rect class="fig-box" x="160" y="30" width="131" height="28" rx="4"/><text class="fig-ts" x="225" y="44" text-anchor="middle" dominant-baseline="central">修理 1〜12</text>
+<rect class="fig-box" x="291" y="30" width="142" height="28" rx="4"/><text class="fig-ts" x="362" y="44" text-anchor="middle" dominant-baseline="central">保証 13〜25</text>
+<rect class="fig-box" x="433" y="30" width="163" height="28" rx="4"/><text class="fig-ts" x="514" y="44" text-anchor="middle" dominant-baseline="central">請求 26〜40</text>
+<rect class="fig-box" x="596" y="30" width="44" height="28" rx="4"/><text class="fig-ts" x="618" y="44" text-anchor="middle" dominant-baseline="central">44</text>
+<text class="fig-ts" x="40" y="96" dominant-baseline="central">直近 25 ターン</text>
+<rect class="fig-box" x="160" y="80" width="207" height="32" rx="4" stroke-dasharray="4 3"/><text class="fig-ts" x="263" y="96" text-anchor="middle" dominant-baseline="central">1〜19 は消える</text>
+<g class="fig-teal"><rect x="367" y="80" width="273" height="32" rx="4"/><text class="fig-ts" x="503" y="96" text-anchor="middle" dominant-baseline="central">20〜44 が残る</text></g>
+<text class="fig-ts" x="40" y="148" dominant-baseline="central">要約＋今の用件</text>
+<g class="fig-gray"><rect x="160" y="132" width="273" height="32" rx="4"/><text class="fig-ts" x="296" y="148" text-anchor="middle" dominant-baseline="central">1〜25 は要約（値がぼやける）</text></g>
+<g class="fig-teal"><rect x="433" y="132" width="207" height="32" rx="4"/><text class="fig-ts" x="536" y="148" text-anchor="middle" dominant-baseline="central">26〜44 はそのまま</text></g>
+<text class="fig-ts" x="40" y="214" dominant-baseline="central">別の層に事実</text>
+<g class="fig-teal"><rect x="160" y="184" width="480" height="28" rx="4"/><text class="fig-ts" x="400" y="198" text-anchor="middle" dominant-baseline="central">3 つの用件の番号・金額・状態・約束（要約されない）</text></g>
+<g class="fig-gray"><rect x="160" y="218" width="273" height="28" rx="4"/><text class="fig-ts" x="296" y="232" text-anchor="middle" dominant-baseline="central">1〜25 は要約</text></g>
+<g class="fig-teal"><rect x="433" y="218" width="207" height="28" rx="4"/><text class="fig-ts" x="536" y="232" text-anchor="middle" dominant-baseline="central">26〜44 はそのまま</text></g>
+</svg>
+<figcaption>図 2　3 つの戦略で、ターン 1〜44 のうち何が残るか。緑は正確に残る部分、灰色は要約で値がぼやける部分、点線は消える部分。修理の用件を正確な値のまま持ち続けられるのは、別の層に事実を置いた場合だけ。</figcaption>
+</figure>
+
+- **直近の 25 ターンだけを残す**：残るのはターン 20〜44 で、修理（1〜12）は丸ごと消えます。
+- **古いターンを要約し、今の用件だけ全文を残す**：ターン 40 までの用件のうち、修理は古い側なので要約されます。受付の番号や状態がぼやけ、ターン 44 で話が戻ったときに正確に答えられません。今の用件を守る案で、前の用件に話が戻ることを守れません。
+- **前の用件に触れたら、ツールで取り直す**：最新の状態は取れます。ですが、受付の番号が履歴から消えていれば、何を取り直せばよいか分かりません。顧客が話した事情や、エージェントが約束した対応も、ツールでは戻りません。
+- **用件ごとの事実を、別の層に保つ**：履歴がどれだけ要約されても、層の値は変わりません。
+
+#### 層に入れるもの
+
+- **番号、金額、状態**：試験ガイドが挙げる項目です。
+- **約束した対応、顧客の希望**：試験ガイドの 5.1 は、要約で丸められるものに「顧客が述べた期待」も挙げています。番号や金額と同じように、層に欄を作るのが筋です（このサイトの判断です）。
+- **状態は古くなる。** 層の「部品待ち」は、書いた時点の値です。「どうなっていますか」と聞かれたら、層の受付番号を使って、ツールで今の状態を取り直してから答えます。層は「どれの話か」を正確に持ち、ツールは「今どうなっているか」を返す、という分担です（一般的な作り方の話です）。
+
+#### Agent SDK のコンパクションとの関係
+
+公式ドキュメント（How the agent loop works の Automatic compaction）によると、次のとおりです。
+
+- 会話が上限に近づくと、SDK が自動でコンパクションします。古い履歴を要約に置き換え、最近のやり取りと主な決定を残します。
+- 会話の初めの細かい指示は、残らないことがあります。ずっと守らせる決まりは、毎回入れ直される CLAUDE.md に書きます。
+- CLAUDE.md に、要約で残すものを書いておけます。`PreCompact` のフックで、要約の前に会話の全文を保存しておくこともできます。
+
+要約で残すものを指示するのは、上の「対策は 2 つ」の 1 つ目（要約の決まり）です。用件ごとの層は 2 つ目（要約されない場所）で、両方を組み合わせられます。
+
 ### 試験での見分け方
 
 1. 「**正確な値が、あいまいな表現に置き換わっていく**」とあったら、段階的な要約のリスクの問題。
@@ -128,9 +212,12 @@ Claude Code では、要約のときに残すものを指示できます。
 3. 外す形も 2 つ。
    - 要約を遅らせる、コンテキストに生の出力を多く残す（先送りで、コンテキストの劣化も進む）
    - 細部を減らす、大まかな意図だけを残す（失われるものを、わざと増やす）
+4. 「**別々の用件**」「**前の用件に話が戻る**」とあれば、用件ごとに別の層に持つ。「直近 N ターン」「古いターンの要約」の選択肢は、問題文のターン番号で、何が消えるか、何がぼやけるかを数える。
 
 ### 紛らわしいもの
 
+- **今の用件だけ全文を残す案は、前の用件に戻ったときに守れない。** 前の用件は要約されて、値がぼやけています。
+- **ツールで取り直す案は、単独では足りない。** 番号が分からなければ取り直せず、約束や事情も戻りません。層の番号と組み合わせれば、最新の状態を答えるのに役立ちます。
 - **要約を遅らせても、解決しない。** いずれ要約は起きます。それまでのあいだも、コンテキストが長くなるほど、モデルは中の情報を正確に思い出しにくくなります（コンテキストの劣化）。
 - **スクラッチパッドは、文章で書くと効き目が落ちる。** 自由な文章のメモを、要約のたびに書き直すと、メモの中でも同じあいまい化が起きます。
 - **ツールの結果を絞ることは、別の対策。** 試験ガイドの 5.1 には、ツールが返す多くの項目から、必要なものだけを残してコンテキストに入れる方法もあります。これはコンテキストを無駄に埋めないための対策で、要約で値が丸められる問題とは別です。
@@ -646,10 +733,27 @@ FrameGraph に処理を足すならどこか。
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="旅行会社のチャットのエージェントは、1 回のセッションの中の用件ごとに、予約番号、金額、状態を別の層に持ち、毎回のリクエストに差し込んでいます。ホテルの予約の変更（ターン 1〜20）のあと、航空券の払い戻し（ターン 21〜40）を扱いました。ターン 45 で顧客が「ホテルの変更はもう確定しましたか」と尋ね、エージェントは層にある「手配中」をそのまま答えました。実際には、ターン 30 ごろに確定していました。最も適切な直し方はどれですか。"
+  :choices="['層をやめ、会話の履歴をすべて残す', '状態を聞かれたら、層の予約番号を使って、ツールで今の状態を取り直してから答える', '層の状態を、ターンごとに会話の要約から書き直す', '直近の 20 ターンだけを残し、古い状態の記述が目に入らないようにする']"
+  answer="B"
+>
+
+層は「どれの話か」を正確に持ちますが、状態は書いた時点の値です。今の状態は、番号を使ってツールで取り直します。
+
+- **A（誤り）**：履歴を全部残しても、確定したことは会話に出ていないので、答えは直りません。コンテキストの上限にも近づきます。
+- **B（正解）**：層の番号で取り違えずに照会でき、ツールが今の状態を返します。
+- **C（誤り）**：要約から書き直すと、層の中でも値がぼやけます。確定したことは会話に出ていないので、要約にもありません。
+- **D（誤り）**：ホテルの用件（ターン 1〜20）が消え、層がなければ予約番号も分からなくなります。今の状態も分かりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 人に回すのは、顧客が人を求めたとき、ポリシーの例外や定めのない場合、意味のある進展が得られないとき。人を求められたら、調べずにすぐ回す。件の一部が障害で止まったら、できる部分を済ませ、できなかったことを正直に伝え、引き継ぎか後日の処理を顧客に選んでもらう。
 - 要約を重ねると、数値、日付、条件が、あいまいな言葉に丸められていく。要約で原文のまま残させ、要約されない場所（スクラッチパッド、ケースファクト）に事実を構造化して置く。
+- 用件が複数あるセッションでは、用件ごとの番号、金額、状態（と約束）を、会話の履歴とは別の層に持ち、毎回差し込む。「今の用件だけ全文」や「直近 N ターン」は、前の用件に話が戻ると守れない。層の状態は古くなるので、今の状態は番号を使ってツールで取り直す。
 - 長い入力は、先頭と末尾が確実に処理され、中ほどが取りこぼされることがある（lost in the middle）。量を減らすのではなく、先頭に発見と出典の短い一覧を置き、詳しい結果は見出しを付けた節に分ける。指示は最後に置く。
 - 長い調査で、見つけた具体的なクラスではなく一般的な話をし始めたら、コンテキストの劣化の兆候。今の会話のまま続けず、前の段階の主な発見を要約して、次の段階のサブエージェントのプロンプトに入れ、新しい文脈で調べさせる。サブエージェントは、渡したものしか知らない。
 - 全体の精度が高くても、一部の文書の種類や項目で、成績が悪いことがある。
@@ -669,6 +773,7 @@ FrameGraph に処理を足すならどこか。
 | 5.2（2.2 と関係） | ツールの失敗で件の一部が処理できないときは、できる部分を済ませ、失敗を伝え、次の手を示す | Handle tool calls（`is_error` を受けた Claude は、もう一度呼ぶか、何が起きたかを利用者に伝える。やり直しの回数を制限する） | 5.2 の「処理の一部が止まったとき」、確認問題 9 |
 | 5.1 | 段階的な要約のリスク。数値、割合、日付、顧客が述べた期待が、あいまいな要約に凝縮される | Effective context engineering for AI agents（圧縮しすぎると、あとで重要と分かる細部を失う） | 5.1 の要点、例、確認問題 3 |
 | 5.1 | 取引上の事実（金額、日付、注文番号、ステータス）を、要約された履歴の外の「ケースファクト」ブロックにまとめ、毎回のプロンプトに含める | （公式ドキュメントでは見つけていない） | 5.1 の要約されない置き場所 |
+| 5.1 | 用件が複数あるセッションでは、用件ごとの構造化したデータ（注文 ID、金額、状態）を取り出し、別のコンテキストレイヤーに保つ | How the agent loop works（Turns、Automatic compaction）。「コンテキストレイヤー」の定義は、公式ドキュメントでは見つけていない | 5.1 の「用件が複数あるとき：用件ごとに、別の層に持つ」、図 1、2、確認問題 10 |
 | 5.1 | 「lost in the middle」効果。長い入力の先頭と末尾は確実に処理されるが、中間の発見を取りこぼすことがある | Prompting best practices（Long context prompting。長い資料を上、質問を最後に置く。資料ごとに中身と出典をタグで分ける。「lost in the middle」という言葉は出てこない） | 5.1「長い入力では、中ほどが取りこぼされやすい」 |
 | 5.1 | 位置の影響を減らすため、集約した入力の先頭に主要な発見の要約を置き、詳しい結果は明示的な見出しで整理する。下流で正確にまとめられるよう、担当に、メタデータ（日付、情報源の場所、調べ方）を含む構造化した出力を求める | Prompting best practices（Long context prompting） | 5.1 の例、確認問題 4 |
 | 5.4 | 長いセッションでのコンテキストの劣化。スクラッチパッドファイルに主要な発見事項を記録させ、後の問いで参照させる | Effective context engineering for AI agents（構造化されたメモ、コンテキストの劣化） | 5.1 の要約されない置き場所、紛らわしいもの |
@@ -692,6 +797,7 @@ FrameGraph に処理を足すならどこか。
 - [How Claude Code works（Claude Code Docs）](https://code.claude.com/docs/en/how-claude-code-works) と [Manage costs effectively（Claude Code Docs）](https://code.claude.com/docs/en/costs)（`/compact` の指示と、CLAUDE.md の Compact Instructions）
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（Long context prompting）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations)（Best-of-N verification）
+- [How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（Turns and messages：ターンはループの 1 回。Automatic compaction：古い履歴を要約し、CLAUDE.md は毎回入れ直す）
 - [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（What subagents inherit：親の会話の履歴は受け取らず、Agent ツールのプロンプトを受け取る）
 - [Commands（Claude Code Docs）](https://code.claude.com/docs/en/commands)（`/clear` は空の文脈で新しい会話を始める）
 - [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)（`is_error` を受けた Claude の動き、やり直しの回数の制限）
@@ -700,4 +806,4 @@ FrameGraph に処理を足すならどこか。
 |---|---|
 | 最終確認日 | 2026 年 12 月 21 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。精度の測定、出典の対応付け、スクラッチパッド、`/compact` の指示の例は、手では試していない |
-| 追記 | 2026 年 12 月 22 日。5.1 の「長い入力では、中ほどが取りこぼされやすい」と確認問題 4 を、試験ガイドの 5.1 と、上の「Prompting best practices」で確かめて足した。入力の並べ方の例は、このサイトで作ったもので、手では試していない。同じ日に、5.5 の「確信度の高い答えも、無作為に選んで調べ続ける」と確認問題 5 を、試験ガイドの 5.5 と、上の「Define success criteria and build evaluations」「Reduce hallucinations」で確かめて足した。毎週の確認の数字は、説明のために作ったもの。5.5 の「人の手が限られているときは、誤りの見込みが高いものに回す」と確認問題 6 を、試験ガイドの 5.5 で確かめて足した。請求書類の例の数字は、説明のために作ったもの。5.4 の「長い調査では、段階ごとに要約を渡して、新しい文脈で続ける」と確認問題 7 を、試験ガイドの 5.4 と、上の「Subagents in the SDK」「Commands」で確かめて足した。ゲームエンジンの例と要約の例は、このサイトで作ったもの。2026 年 12 月 23 日。5.2 の「人に回すときと、自分で進めるとき」と確認問題 8、9 を、試験ガイドの 5.2・2.2・1.4 と、下の Handle tool calls で確かめて足した |
+| 追記 | 2026 年 12 月 22 日。5.1 の「長い入力では、中ほどが取りこぼされやすい」と確認問題 4 を、試験ガイドの 5.1 と、上の「Prompting best practices」で確かめて足した。入力の並べ方の例は、このサイトで作ったもので、手では試していない。同じ日に、5.5 の「確信度の高い答えも、無作為に選んで調べ続ける」と確認問題 5 を、試験ガイドの 5.5 と、上の「Define success criteria and build evaluations」「Reduce hallucinations」で確かめて足した。毎週の確認の数字は、説明のために作ったもの。5.5 の「人の手が限られているときは、誤りの見込みが高いものに回す」と確認問題 6 を、試験ガイドの 5.5 で確かめて足した。請求書類の例の数字は、説明のために作ったもの。5.4 の「長い調査では、段階ごとに要約を渡して、新しい文脈で続ける」と確認問題 7 を、試験ガイドの 5.4 と、上の「Subagents in the SDK」「Commands」で確かめて足した。ゲームエンジンの例と要約の例は、このサイトで作ったもの。2026 年 12 月 23 日。5.2 の「人に回すときと、自分で進めるとき」と確認問題 8、9 を、試験ガイドの 5.2・2.2・1.4 と、下の Handle tool calls で確かめて足した。2026 年 12 月 24 日。5.1 の「用件が複数あるとき：用件ごとに、別の層に持つ」、図 1、2、用語の表の 2 行、見分け方の 1 項目、紛らわしいものの 2 項目、確認問題 10 を、試験ガイドの 5.1 と、上の How the agent loop works で確かめて足した。家電の通販と旅行会社の例、図の値は、このサイトで作ったもの。層に約束の欄を作ることと、状態をツールで取り直すことは、このサイトの判断と一般的な作り方の話 |
