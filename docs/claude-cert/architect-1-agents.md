@@ -48,6 +48,8 @@
 | `ResultMessage` / `subtype` | （結果のメッセージ / 終わり方の種類） | Agent SDK がループの最後に返すメッセージと、その終わり方。`success`、`error_max_turns`、`error_max_budget_usd` など |
 | hook | フック | ツールの実行の前や後など、決まった時点で自動的に動く処理。Claude の判断とは関係なく動く |
 | `PreToolUse` / `PostToolUse` | （実行前のフック / 実行後のフック） | `PreToolUse` はツールが動く前、`PostToolUse` は動いた後に動く |
+| allow / ask / deny rules | 権限のルール | ツールの呼び出しを、確認なしで通す（allow）、確認に回す（ask）、止める（deny）と決めておく設定。ツールの名前と引数の形で照合する |
+| `canUseTool` | （確認のコールバック） | 権限のどの段でも決まらなかったツールの呼び出しについて、許すかどうかを決める自分の関数。前の段で承認された呼び出しは届かない |
 | prerequisite gate | 前提条件のゲート | 先に済ませるべき手順が終わるまで、次のツールを通さない仕組み |
 | escalation / handoff | エスカレーション / 引き継ぎ | エージェントが自分では対応できない件を、人の担当者に回すこと / 回すときに、それまでに分かったことを渡すこと |
 | deterministic / probabilistic | 決定論的 / 確率的 | いつも必ず同じように守られるか、たいていは守られるが外れることもあるか |
@@ -1246,6 +1248,129 @@ CI ゲートは、前提がステップの外で、始まる前に決まって�
 
 - フックでコマンドの文字列を見て判定する場合、Claude が一致しない書き方で同じ操作をする余地が残ります。公式ドキュメントも、Bash の権限ルールについて同じ注意を書いています。
 - より確実にするなら、公開を専用のツールにして、ツールの中で結果を確かめ、生の公開コマンドは使えないようにします。上の「順番を守らせる 2 つの作り方」の、前提条件のゲートと同じ考え方です。
+
+### 委任の回数のように、数える決まりはフックで守る（権限の確認の順番）
+
+Agent SDK で、コーディネーターがサブエージェントに調べものを任せる調査アシスタントがあるとします（説明のための例です）。費用と時間を抑えるため、「1 回の実行で、委任は 5 回まで。6 回目以降は拒否する」という決まりがあり、例外はありません。
+
+確実に守らせるには、`matcher` を `Agent` にした `PreToolUse` フックで委任の回数を数え、6 回目以降に `permissionDecision: "deny"` を返します。試験ガイドの 1.5 は、外へ出るツールの呼び出しを横取りして決まりを当てはめるフックを挙げ、確実な遵守が要るビジネスの決まりにはフックを選ぶ、としています。委任も Agent ツールの呼び出しなので、同じように止められます。
+
+#### 1 回のツールの呼び出しが確かめられる順番
+
+ほかの選択肢を見分けるには、ツールの呼び出しが、どの順番で確かめられるかを知っておきます。公式の Configure permissions（Agent SDK）によると、次の順です。どこかの段で決まれば、そこで終わります。
+
+1. **フック**：拒否できる。フックが `allow` を返しても、② と ③ は確かめられる。
+2. **deny ルール**（`disallowed_tools` や設定ファイル）：一致すれば拒否。
+3. **ask ルール**：一致すれば、⑥ の確認に回す。
+4. **権限モード**：`default` モードなら、次の段へ進む。
+5. **allow ルール**（`allowed_tools` や設定ファイル）：一致すれば承認。ツールがもともと確認を求めない呼び出しも、ここで承認される。
+6. **`canUseTool`**（確認のコールバック。許すかどうかを決める自分の関数）：①〜⑤ のどこでも決まらなかった呼び出しだけが届く。
+
+公式ドキュメントは、前の段で承認されたツールは `canUseTool` に届かない、と注意しています。さらに、Agent ツールは、`default` モードでも実行の前に確認を求めないツールに挙げられています。
+
+<figure class="fig">
+<svg viewBox="0 0 680 590" role="img" aria-labelledby="fig-dlim-title">
+<title id="fig-dlim-title">Agent ツールの呼び出しが確かめられる順番。① フックが回数を数え、6 回目以降は拒否して理由を Claude に返す。1〜5 回目は ② deny ルール、③ ask ルール、④ 権限モードを通り、⑤ allow ルールで承認されて実行される。⑥ canUseTool には届かない</title>
+<defs><marker id="fig-dlm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-purple"><rect x="40" y="20" width="360" height="44" rx="8"/><text class="fig-th" x="220" y="42" text-anchor="middle" dominant-baseline="central">Claude が Agent ツールを呼ぶ</text></g>
+<line class="fig-arr" x1="220" y1="66" x2="220" y2="86" marker-end="url(#fig-dlm)"/>
+<g class="fig-teal"><rect x="40" y="90" width="360" height="50" rx="8"/><text class="fig-th" x="220" y="108" text-anchor="middle" dominant-baseline="central">① フック（PreToolUse）</text><text class="fig-ts" x="220" y="127" text-anchor="middle" dominant-baseline="central">回数を数える。6 回目からは deny</text></g>
+<line class="fig-arr" x1="402" y1="115" x2="436" y2="115" marker-end="url(#fig-dlm)"/>
+<rect class="fig-box" x="440" y="90" width="200" height="50" rx="8"/>
+<text class="fig-th" x="540" y="108" text-anchor="middle" dominant-baseline="central">6 回目以降：拒否</text>
+<text class="fig-ts" x="540" y="127" text-anchor="middle" dominant-baseline="central">理由が Claude に届く</text>
+<text class="fig-ts" x="232" y="152" dominant-baseline="central">1〜5 回目</text>
+<line class="fig-arr" x1="220" y1="142" x2="220" y2="162" marker-end="url(#fig-dlm)"/>
+<g class="fig-gray"><rect x="40" y="166" width="360" height="50" rx="8"/><text class="fig-th" x="220" y="184" text-anchor="middle" dominant-baseline="central">② deny ルール</text><text class="fig-ts" x="220" y="203" text-anchor="middle" dominant-baseline="central">回数は見られない。一致なし</text></g>
+<line class="fig-arr" x1="220" y1="218" x2="220" y2="238" marker-end="url(#fig-dlm)"/>
+<g class="fig-gray"><rect x="40" y="242" width="360" height="50" rx="8"/><text class="fig-th" x="220" y="260" text-anchor="middle" dominant-baseline="central">③ ask ルール</text><text class="fig-ts" x="220" y="279" text-anchor="middle" dominant-baseline="central">一致なし</text></g>
+<line class="fig-arr" x1="220" y1="294" x2="220" y2="314" marker-end="url(#fig-dlm)"/>
+<g class="fig-gray"><rect x="40" y="318" width="360" height="50" rx="8"/><text class="fig-th" x="220" y="336" text-anchor="middle" dominant-baseline="central">④ 権限モード</text><text class="fig-ts" x="220" y="355" text-anchor="middle" dominant-baseline="central">default。次の段へ</text></g>
+<line class="fig-arr" x1="220" y1="370" x2="220" y2="390" marker-end="url(#fig-dlm)"/>
+<g class="fig-teal"><rect x="40" y="394" width="360" height="50" rx="8"/><text class="fig-th" x="220" y="412" text-anchor="middle" dominant-baseline="central">⑤ allow ルール</text><text class="fig-ts" x="220" y="431" text-anchor="middle" dominant-baseline="central">承認。Agent は確認を求めないツール</text></g>
+<line class="fig-arr" x1="402" y1="419" x2="436" y2="419" marker-end="url(#fig-dlm)"/>
+<g class="fig-teal"><rect x="440" y="394" width="200" height="50" rx="8"/><text class="fig-th" x="540" y="412" text-anchor="middle" dominant-baseline="central">実行</text><text class="fig-ts" x="540" y="431" text-anchor="middle" dominant-baseline="central">サブエージェントが動く</text></g>
+<line class="fig-arr" x1="220" y1="446" x2="220" y2="490" stroke-dasharray="4 3"/>
+<text class="fig-ts" x="232" y="468" dominant-baseline="central">ここから先へは進まない</text>
+<rect class="fig-box" x="40" y="494" width="360" height="50" rx="8" stroke-dasharray="4 3"/>
+<text class="fig-th" x="220" y="512" text-anchor="middle" dominant-baseline="central">⑥ canUseTool</text>
+<text class="fig-ts" x="220" y="531" text-anchor="middle" dominant-baseline="central">Agent の呼び出しは届かない</text>
+<text class="fig-ts" x="340" y="572" text-anchor="middle" dominant-baseline="central">紫は Claude、緑は呼び出しが決まる段、点線は届かない段</text>
+</svg>
+<figcaption>図 11　Agent ツールの呼び出しが確かめられる順番。6 回目以降は ① のフックで拒否され、1〜5 回目は ⑤ で承認されて実行される。どちらの場合も、⑥ の canUseTool には届かない。</figcaption>
+</figure>
+
+#### フックで数える
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+def make_delegation_limiter(limit):
+    count = 0
+
+    async def limit_delegation(input_data, tool_use_id, context):
+        nonlocal count
+        count += 1
+        if count > limit:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": input_data["hook_event_name"],
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason":
+                        f"委任は 1 回の実行で {limit} 回までです。"
+                        "これまでの結果でまとめてください。",
+                }
+            }
+        # 決定なし。ふだんの権限の扱いに進む
+        return {}
+
+    return limit_delegation
+
+
+def make_options():
+    # 実行ごとに作り直し、回数を 0 から数える
+    limiter = HookMatcher(
+        matcher="Agent",
+        hooks=[make_delegation_limiter(5)],
+        on_failure="block",
+    )
+    return ClaudeAgentOptions(
+        allowed_tools=["Read", "Agent"],
+        agents=agents,  # サブエージェントの定義
+        hooks={"PreToolUse": [limiter]},
+    )
+```
+
+- `matcher="Agent"` なので、Agent ツールを呼ぶときだけ動きます。
+- 回数は、フックの関数の外に置いた `count` で数えます。deny ルールは、ツールの名前や引数の形を見るだけで、何回目かは見られません。数える決まりは、ルールでは書けないのでフックにします。
+- 実行ごとに `make_options()` を呼び直して、回数を 0 に戻します。同じオプションを使い回すと、前の実行の回数が残ります。
+- `deny` の理由（`permissionDecisionReason`）は、Claude に見せられます（Hooks reference）。「これまでの結果でまとめて」と書けば、Claude がまとめに移る手がかりになります。まとめに移るかどうかは Claude の判断ですが、6 回目以降を実行しないという決まりは、フックが守っています。
+- `on_failure="block"` は、フックそのものがエラーになったときに、呼び出しを止める設定です。書かなければ、フックが壊れたときに Agent はそのまま実行されます（Agent SDK の Hooks。Python の Agent SDK v0.2.177 以降）。
+- サブエージェントも、さらにサブエージェントを呼べます（既定で 3 層まで）。ツールのフックは、サブエージェントの中で動いたときに `agent_id` と `agent_type` を受け取るので、コーディネーターの委任だけを数えたいときは、これで見分けられます。
+- このサイトで作った例で、動かしてはいません。
+
+#### ほかの選択肢が外れる理由
+
+- **`canUseTool` で数える**：⑥ に届くのは、①〜⑤ のどこでも決まらなかった呼び出しだけです。Agent ツールの呼び出しは ⑤ で承認されるので、届かず、数えも止めもしません。
+- **コーディネーターの `max_turns=5`**：ターンはループの 1 周で、委任の回数ではありません。Claude は 1 回の応答で複数の Agent ツールを呼べるので、5 ターンでも 5 回を超えることがあります。また、最後の文章だけの応答も 1 ターンに数えるので、まとめる前に `error_max_turns` で止まることもあります（How the agent loop works）。
+- **各サブエージェントの `AgentDefinition` の `maxTurns=5`**：サブエージェント 1 つが何周するかの上限です。コーディネーターが何回任せるかは変わりません。
+
+#### 見抜き方
+
+1. 選択肢の仕組みが、確認の順番のどこで決まるかを見る。`allowed_tools` にあるツールや、もともと確認を求めないツール（Agent、作業フォルダーの中の読み取りなど）は、⑤ までに承認されるので、`canUseTool` の選択肢は外す。
+2. 「確実に」「必ず」なら、フックか deny ルール。
+3. 回数や金額の合計のように、状態を数える決まりは、deny ルールでは書けない。フックで数える。
+4. 上限の設定（`max_turns`、`maxTurns`）は、何を数えているかを確かめる。ターンと委任の回数は違う。
+
+#### 前の問題との関係
+
+- 分野 3 の [「CLAUDE.md に残すものと、設定へ移すもの」](./architect-3-claude-code#claude-md-に残すものと、設定へ移すもの)：例外のない決まりは、フックか deny ルールに移します。今回は数える決まりなので、そのうちのフックです。
+- 分野 3 の [「コマンドが毎回拒否されるときは、許可のルールに入れる」](./architect-3-claude-code#コマンドが毎回拒否されるときは、許可のルールに入れる)：`claude -p` では、deny、ask、権限モード、allow の順に確かめます。Agent SDK では、その前にフック、後ろに `canUseTool` が付きます。
+
+#### 実際の現場では
+
+委任の回数を絞るのは、費用と時間を抑えるためです。費用だけが目的なら、`max_budget_usd`（費用の上限）も使えます（[1.1 の「Agent SDK では、ループの上限を設定で決める」](#agent-sdk-では、ループの上限を設定で決める)）。ただし、費用の上限は見積もりで止めるので、少し超えることがあり、公式ドキュメントは余裕を持たせるよう書いています。回数のフックと費用の上限は、一緒に置くことが多い、というのがこのサイトの見方です。
+
 ### 試験での見分け方
 
 1. 問題文に「確実に」「必ず」「強制する」「保証する」「確定的に」があるか。あれば、プロンプトを直す選択肢は外す。
@@ -1562,7 +1687,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 <g class="fig-gray"><rect class="fig-box" x="300" y="160" width="350" height="72" rx="8"/><text class="fig-th" x="475" y="184" text-anchor="middle" dominant-baseline="central">fork（履歴をコピーして分岐）</text><text class="fig-ts" x="475" y="210" text-anchor="middle" dominant-baseline="central">新しい ID。中身は昨日の履歴のコピー</text></g>
 <g class="fig-teal"><rect x="300" y="290" width="350" height="92" rx="8"/><text class="fig-th" x="475" y="314" text-anchor="middle" dominant-baseline="central">新しいセッション＋構造化した要約</text><text class="fig-ts" x="475" y="340" text-anchor="middle" dominant-baseline="central">要約で選んだ判断だけを渡す</text><text class="fig-ts" x="475" y="362" text-anchor="middle" dominant-baseline="central">観測結果は、ツールを実行し直して取る</text></g>
 </svg>
-<figcaption>図 11　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
+<figcaption>図 12　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
 </figure>
 
 ### 同時に 2 つのやり方を試すなら、ファイルも分ける
@@ -1603,7 +1728,7 @@ API の設計を長く調べたセッションから、2 つの直し方を試�
 <text class="fig-ts" x="515" y="332" text-anchor="middle" dominant-baseline="central">ファイルはフォルダーごとに別</text>
 <text class="fig-ts" x="340" y="380" text-anchor="middle" dominant-baseline="central">紫は会話（fork で分かれる）。下の段はファイル（作業コピーを分けたときだけ分かれる）</text>
 </svg>
-<figcaption>図 12　会話の分岐と、ファイルの分離は別のこと。同じファイルを同時に変えるなら、作業コピーも分ける。</figcaption>
+<figcaption>図 13　会話の分岐と、ファイルの分離は別のこと。同じファイルを同時に変えるなら、作業コピーも分ける。</figcaption>
 </figure>
 
 #### 4 つの方法を比べる
@@ -1762,7 +1887,7 @@ Claude Code は、対話しながら使えますが、エージェントの 1 �
 <line x1="464" y1="198" x2="464" y2="248" class="fig-arr" marker-start="url(#fig-fm1)" marker-end="url(#fig-fm1)"/>
 <line x1="588" y1="198" x2="588" y2="248" class="fig-arr" marker-start="url(#fig-fm1)" marker-end="url(#fig-fm1)"/>
 </svg>
-<figcaption>図 13　ループとツール（緑）が、自分の環境にあるか、Anthropic のサーバーにあるか。Claude（紫）は、どの形でも Anthropic のサーバーにいる。</figcaption>
+<figcaption>図 14　ループとツール（緑）が、自分の環境にあるか、Anthropic のサーバーにあるか。Claude（紫）は、どの形でも Anthropic のサーバーにいる。</figcaption>
 </figure>
 
 ツールが動く場所が、ツールが触れるものを決めます。
@@ -1805,7 +1930,7 @@ Claude Code は、対話しながら使えますが、エージェントの 1 �
 <text class="fig-ts" x="235" y="448" text-anchor="middle" dominant-baseline="central">⑦ 応答：end_turn</text>
 <line x1="134" y1="460" x2="335" y2="460" class="fig-arr" marker-end="url(#fig-fm2)"/>
 </svg>
-<figcaption>図 14　Messages API。③〜⑤のくり返しも、⑦の end_turn で終える判断も、すべて自分のコードに書く。</figcaption>
+<figcaption>図 15　Messages API。③〜⑤のくり返しも、⑦の end_turn で終える判断も、すべて自分のコードに書く。</figcaption>
 </figure>
 
 1.1 の要点のループは、この図の真ん中の点線です。
@@ -1851,7 +1976,7 @@ Claude Code は、対話しながら使えますが、エージェントの 1 �
 <text class="fig-ts" x="185" y="648" text-anchor="middle" dominant-baseline="central">⑫ メッセージと結果</text>
 <line x1="256" y1="660" x2="115" y2="660" class="fig-arr" marker-end="url(#fig-fm3)"/>
 </svg>
-<figcaption>図 15　Agent SDK。自分のコードが書くのは、①の頼むところと⑫の受け取るところだけ。⑥と⑨で、設定しておいた権限とフックを SDK が確かめる。</figcaption>
+<figcaption>図 16　Agent SDK。自分のコードが書くのは、①の頼むところと⑫の受け取るところだけ。⑥と⑨で、設定しておいた権限とフックを SDK が確かめる。</figcaption>
 </figure>
 
 - ②③の一覧の取得は、[分野 2 の 2.4](./architect-2-mcp#_2-4-mcp-サーバーの組み込み) でホストが行っていた仕事を、SDK が受け持っています。
@@ -1899,7 +2024,7 @@ Claude Code は、対話しながら使えますが、エージェントの 1 �
 <text class="fig-ts" x="185" y="638" text-anchor="middle" dominant-baseline="central">⑫ 結果を見せる</text>
 <line x1="256" y1="650" x2="115" y2="650" class="fig-arr" marker-end="url(#fig-fm4)"/>
 </svg>
-<figcaption>図 16　Claude Code（ローカル）。Agent SDK と同じ流れの両端に、人がいる。⑤で権限の設定が ask なら、⑥⑦で人に許可を聞く。</figcaption>
+<figcaption>図 17　Claude Code（ローカル）。Agent SDK と同じ流れの両端に、人がいる。⑤で権限の設定が ask なら、⑥⑦で人に許可を聞く。</figcaption>
 </figure>
 
 - ⑤の権限の確認は、3 通りに分かれます。deny に当たれば、そこで拒否され、⑥⑦⑧は起きません。ask なら、図のように人に聞きます。allow なら、⑥⑦を飛ばします。
@@ -1947,7 +2072,7 @@ Claude Code は、対話しながら使えますが、エージェントの 1 �
 <text class="fig-ts" x="185" y="668" text-anchor="middle" dominant-baseline="central">⑫ 結果（イベント）</text>
 <line x1="256" y1="680" x2="115" y2="680" class="fig-arr" marker-end="url(#fig-fm5)"/>
 </svg>
-<figcaption>図 17　Managed Agents。⑤〜⑨のループは、Anthropic のサーバーの中で回る。自分のアプリは、イベントを送って受け取る。</figcaption>
+<figcaption>図 18　Managed Agents。⑤〜⑨のループは、Anthropic のサーバーの中で回る。自分のアプリは、イベントを送って受け取る。</figcaption>
 </figure>
 
 - ①②は、最初に 1 回だけ作ります。①でモデル、システムプロンプト、ツール、MCP サーバー、スキルを決め、②でどこで動かすかを決めます。2 回目からは、作ったものを ID で指定して、③から始めます（公式ドキュメント：Managed Agents の概要）。
@@ -2431,6 +2556,22 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="30"
+  question="ニュースを要約するエージェントを、Agent SDK で作っています。取材先のサイトへの負荷を抑えるため、1 回の実行で WebFetch は 20 回まで、と決めました。例外はなく、確実に守らせる必要があります。WebFetch は allowed_tools に入っています。最も適切な方法はどれですか。"
+  :choices="['canUseTool のコールバックで WebFetch の呼び出しを数え、21 回目から拒否する', 'max_turns を 20 にする', 'matcher を WebFetch にした PreToolUse フックで呼び出しを数え、21 回目から permissionDecision の deny と理由を返す', 'システムプロンプトに「WebFetch は 1 回の実行で 20 回まで」と書き、呼ぶたびに残りの回数を書かせる']"
+  answer="C"
+>
+
+数える決まりを、どの段で、確実に当てられるかの問題です。
+
+- **A（誤り）**：WebFetch は allowed_tools にあるので、allow ルールの段で承認されます。`canUseTool` には届かず、数えも止めもしません。
+- **B（誤り）**：ターンはループの 1 周です。1 回の応答で WebFetch を何回も呼べるので、20 回を超えることがあります。最後の要約の応答も 1 ターンに数えます。
+- **C（正解）**：フックは確認の順番の最初に動き、allow ルールより先に拒否できます。回数は、フックの外に置いた変数で数えます。
+- **D（誤り）**：プロンプトの指示は、たいてい守られても、確実ではありません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
@@ -2452,6 +2593,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - 複数のエージェントでは、危ない操作のツールを、確認を受け持つ役にだけ渡す（`tools`、`disallowedTools`）。渡されていないツールは、呼べない。フックと組み合わせると守りが 2 重になる。
 - 上限のある決まりは、決まりの単位（1 件の注文の合計など）で検査する。小さい単位の検査は、Claude が分けて呼べば通る。止めたあとの次の手（人のレビューへ回す）が決まっているなら、それもコードで行い、結果を Claude に伝える。Messages API ではループの中、Agent SDK では `PreToolUse` のフックに書く。
 - `PreToolUse` でも、拒否を返さなければ止まらない。終了コード 2 か、JSON の `permissionDecision: "deny"` で拒否し、理由を添えて Claude に伝える。終了コード 1 では、ふつう止まらない。
+- ツールの呼び出しは、フック、deny ルール、ask ルール、権限モード、allow ルール、`canUseTool` の順に確かめられ、どこかで決まればそこで終わる。`allowed_tools` にあるツールや、Agent のように確認を求めないツールは allow の段で承認され、`canUseTool` に届かない。委任の回数のように数える決まりは、ルールでは書けないので、`matcher` を `Agent` にした `PreToolUse` フックで数えて `deny` を返す。`max_turns` はループの周回、`AgentDefinition` の `maxTurns` はサブエージェント 1 つの周回で、委任の回数ではない。
 - 会話の記録を見られない人に、処理の途中で引き継ぐときは、顧客の詳細、原因、金額、勧める対応とその根拠を、決まった項目で渡す。最初のメッセージだけや、記録の置き場所だけでは足りない。
 - 作業の分け方は、次に何をするかが入力を見る前に決まっているかで選ぶ。毎回同じ観点や手順ならプロンプトチェーン（ステップの間にゲートを置ける）、調べた結果で次が変わるなら動的な分解（オーケストレーターとワーカー）、種類ごとに処理が大きく違うならルーティング。問われている機能の条件で判断し、舞台にある別の仕事に引きずられない。
 - オープンエンドな作業は、構造の把握 → 影響の大きい領域の特定 → 優先順位を付けた計画（分かるにつれて直す）の順に進める。「最初に」と聞かれたら構造の把握。構造は Glob と Grep でつかみ、全部を Read しない。ファイルの数で均等に分けるのは、動的な分解ではない。
@@ -2475,7 +2617,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.1 | Claude が次の手を推論できるように、ツールの結果を会話の履歴に足す | Handle tool calls、Parallel tool use | 1.1 の要点、図 1・2、確認問題 3 |
 | 1.1（関連） | （試験ガイドの項目そのものではない。土台による違い）ツールの定義は Claude に届き、実装は自分のプログラムか SDK の中で動く。Messages API と Agent SDK は、Claude から見たやり取りが同じで、ループを持つ人と直す道具の置き場所が違う | How the agent loop works、Agent SDK overview、Give Claude custom tools（`@tool`、`create_sdk_mcp_server`、`is_error`） | 1.1「ツールの定義と実装は、どこにあるか」、図 3・4 |
 | 1.1 | モデル主導の意思決定（Claude が文脈から次に呼ぶツールを推論する）と、事前に構成された決定木やツールの実行順との違い | （項目そのものは、公式ドキュメントでは見つけていない。ループの流れは How the agent loop works） | 1.1「次に呼ぶツールは、結果を読んだ Claude が決める」、確認問題 27 |
-| 1.1（関連） | （試験ガイドの項目そのものではない。形による違い）Messages API、Agent SDK、Claude Code、Managed Agents で、ループをだれが書き、どこで動かすか | Agent SDK overview、How Claude Code works、Data usage、Claude Code on the web、Managed Agents overview | 「エージェントを動かす 4 つの形」、図 13〜17、確認問題 28 |
+| 1.1（関連） | （試験ガイドの項目そのものではない。形による違い）Messages API、Agent SDK、Claude Code、Managed Agents で、ループをだれが書き、どこで動かすか | Agent SDK overview、How Claude Code works、Data usage、Claude Code on the web、Managed Agents overview | 「エージェントを動かす 4 つの形」、図 14〜18、確認問題 28 |
 | 1.1 | `stop_reason` の値（`"tool_use"`、`"end_turn"`）と、知っておく技術の一覧の `max_tokens`（`pause_turn` は試験ガイドにない） | Stop reasons and fallback | 1.1「`stop_reason` の値と、それぞれの対処」、確認問題 11 |
 | 1.1 | 終わりの判断に、文章の言葉の読み取り、回数の上限（主な止め方として）、文章の有無を使わない | （避ける作りそのものは、公式ドキュメントでは見つけていない）、How the agent loop works（Agent SDK の `max_turns`・`max_budget_usd` と結果の `subtype`。Handle the result：`subtype` の 5 種類、API の失敗では `success` のまま `is_error`、結果が来ない場合） | 1.1 の紛らわしいもの、「Agent SDK では、ループの上限を設定で決める」、「止まったあとも、コードで必ず閉じる」、確認問題 15、21 |
 | 1.2 | 調整役は、仕事の分割、依頼、結果の集約を受け持ち、担当どうしのやり取りも調整役を通す | How we built our multi-agent research system（分割、依頼、集約。担当の成果物を別の場所に保存し、参照だけを返す方法も紹介している） | 1.2 の要点 |
@@ -2496,11 +2638,12 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.5 | 決まりに反する操作（例：500 ドルを超える返金）を止め、別の流れ（例：人へのエスカレーション）にリダイレクトする | Agent SDK の Hooks（`tool_input`、`permissionDecision: "deny"`、MCP のツールの matcher）、Prompting best practices（テストを通すことに力を入れすぎる、安全確認を迂回しない）。検査の単位をそろえることは、公式ドキュメントでは見つけていない | 1.4・1.5「止めたあとの次の手と、検査の単位」、図 8・9、確認問題 17 |
 | 1.5 | 必ず守らせるにはフック、たいてい守られればよいならプロンプト | Memory、Hooks reference、Agent SDK の Hooks（`Stop` が動く時点、`continue: false` でターンを終える） | 1.4・1.5 の試験での見分け方、紛らわしいもの、1.1「止まったあとも、コードで必ず閉じる」 |
 | 1.5（2.3 にも関係） | 決まりに反する呼び出しを、実行前に止める。エージェントごとに、役割に必要なツールだけを渡す | Agent SDK の Subagents（`tools`、`disallowedTools`）、Configure permissions（フックは権限の評価より先に動く）、Automate workflows with hooks（`bypassPermissions` でも拒否は効く） | 1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」、確認問題 7 |
+| 1.5（1.3 にも関係） | ビジネスの決まりで確実な遵守が要るなら、プロンプトではなくフックを選ぶ。調整役がサブエージェントを呼ぶには、allowedTools に Task（今は Agent）を入れる。1 回の応答で複数の Task の呼び出しを出せる | Configure permissions（Agent SDK。How permissions are evaluated の 6 つの段、前の段で承認されたツールは `canUseTool` に届かない、Agent は確認を求めないツール）、Hooks reference（`deny` の理由は Claude に見せる）、Agent SDK の Hooks（`matcher` の `Agent`、`on_failure`、サブエージェントの中では `agent_id`）、How the agent loop works（ターンの数え方）、Agent SDK reference - Python（`max_turns`、`AgentDefinition` の `maxTurns`） | 1.4・1.5「委任の回数のように、数える決まりはフックで守る」、図 11、確認問題 30 |
 | 1.6 | 固定の逐次パイプライン（プロンプトチェーン）と、途中で分かったことに応じた動的な分解の使い分け。予測可能な多面的レビューにはプロンプトチェーン、オープンエンドな調査には動的な分解 | Building effective agents、Prompting best practices（Chain complex prompts） | 1.6 の要点、分け方のパターン、確認問題 12 |
 | 1.6 | レビューを逐次的なステップに分ける（各ファイルを分析してから、ファイル横断の統合）。注意の希薄化を避けるため、ローカルな分析と統合の分析を分ける | Building effective agents（ゲート） | 1.6「例：毎回同じ 3 つの観点で見るコードレビュー」、「レビューで、見るファイルを前もって決められないとき」（この形が使えない場合）、確認問題 22 |
 | 1.6 | 各ステップで分かったことをもとにサブタスクを作る、適応的な調査計画。オープンエンドな作業は、構造の把握、影響の大きい領域の特定、優先順位付きの計画の順に進め、依存関係に応じて直す | Building effective agents（オーケストレーターとワーカー）。「まず構造を調べる」という手順そのものは、この記事には書かれていない | 1.6「動的な分解が合う場面」、「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、確認問題 12、20 |
 | 1.7 | 名前付きのセッションを、`--resume <名前>` で再開する | Manage sessions、CLI reference | 1.7 の要点 |
-| 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions、Manage sessions（Branch a session）、Run parallel sessions with worktrees、Sandboxing、Checkpointing | 1.7 の要点、「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 12、確認問題 2・26 |
+| 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions、Manage sessions（Branch a session）、Run parallel sessions with worktrees、Sandboxing、Checkpointing | 1.7 の要点、「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 13、確認問題 2・26 |
 | 1.7 | コードが変わったあとに再開するときは、前に分析したファイルの変更を伝え、対象を絞って分析し直させる | Work with sessions（セッションが保存するのは会話で、ファイルではない）。変更を伝えて対象を絞る、という手順そのものは見つけていない | 1.7 の要点、確認問題 1 |
 | 1.7 | 文脈がおおむね有効なら再開、ツールの結果が古いなら要約を渡して新しく始める。古い結果のまま再開するより、要約で新しく始める方が信頼性が高い | Work with sessions（セッションには、ツールの結果も含めた履歴がすべて保存され、再開すると戻る。別のホストで続ける場面では、必要な結果や判断をアプリケーションの状態として取っておき、新しいセッションのプロンプトに渡す方が、多くの場合より堅牢。古くなった結果の扱いとしては書かれていない） | 1.7 の要点、試験での見分け方、紛らわしいもの、構造化した要約の例、確認問題 16 |
 
@@ -2513,7 +2656,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
-- [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`Stop` は Claude が応答を終えるときに動く）
+- [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`Stop` は Claude が応答を終えるときに動く。`matcher` に書けるツールの名前、`on_failure`、サブエージェントの中の `agent_id`）
 - [How Claude remembers your project（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions#branch-a-session)（Branch a session：fork は会話のコピー。同じセッションを同時に再開するときは `--fork-session`）
@@ -2523,12 +2666,13 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)
 - [Settings reference（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#cleanupperioddays)（`cleanupPeriodDays`）
 - [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（AgentDefinition の `description`、Automatic invocation、`subagent_type` を省いたとき）
+- [Agent SDK reference - Python（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/python)（`max_turns`、`max_budget_usd`、`AgentDefinition` の `maxTurns`、`HookMatcher` の `on_failure`）
 - [Agent SDK reference - TypeScript（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/typescript)（Agent ツールの入力 `AgentInput`、Task は別名）
 - [Use Claude Code features in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/claude-code-features)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（フォークと、ほかのサブエージェントの違い。説明は短く、システムプロンプトは動くときだけ読み込まれる。`claude plugin eval` で委任を測る）
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference#agent-tool-behavior)（Agent ツールは別の文脈で起動し、結果を親の会話に返す）
 - [Prompt caching（Claude Code Docs）](https://code.claude.com/docs/en/prompt-caching#subagents-and-the-cache)（サブエージェントは親のキャッシュを読まない。フォークは読む）
-- [Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)
+- [Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)（How permissions are evaluated：フック、deny、ask、権限モード、allow、`canUseTool` の順。Agent は確認を求めないツール）
 - [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#bash-rule-limits)（Bash のルールは、コマンドの文字列で照合する）
 - [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide#hooks-and-permission-modes)
 - [How we built our multi-agent research system（Anthropic）](https://www.anthropic.com/engineering/multi-agent-research-system)
@@ -2548,4 +2692,4 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析。同じ日に、1.4・1.5 の「止める時点を、条件が決まる時点に合わせる」、図 9、用語の表の 1 行、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 1.4・1.5 と、上の Hooks reference、Automate workflows with hooks、Configure permissions で確かめて足した。これに合わせて、それまでの図 9 を図 10 にした。パッケージの公開と社内 wiki の例は、このサイトで作ったもの。CI ゲートは CI の一般的な用語。専用のツールにする直し方は、このサイトの分析。同じ日に、1.7 の「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 11、見分け方 6、紛らわしいものの 1 項目、確認問題 26 を足し、1.7 の要点のチェックポイントの文を、1 つのセッションの編集を戻す用途に直した。試験ガイドの 1.7 と、上の Manage sessions、Run parallel sessions with worktrees、Sandboxing、Checkpointing で確かめた。git worktree とサンドボックスは試験ガイドにはない。API の設計とデータベースの例は、このサイトで作ったもの。2026 年 12 月 25 日、1.1 に「次に呼ぶツールは、結果を読んだ Claude が決める」と確認問題 27 を、試験ガイドの 1.1 で確かめて足した。「エージェントを動かす 4 つの形」（図 12〜16）と確認問題 28、用語 2 つを、上の Agent SDK overview、How Claude Code works、Data usage、Claude Code on the web、Managed Agents overview で確かめて足した。家電の修理の例は、このサイトで作ったもの。Managed Agents は、手では試していない。同じ日に、1.3 に「委任先は、名前と description だけで選ばれる」、図 7、まとめの 1 項目、確認問題 29 を、試験ガイドの 1.3・2.1 と、上の Subagents in the SDK、Agent SDK reference - TypeScript、Create custom subagents で確かめて足した。これに合わせて、それまでの図 7〜16 を図 8〜17 に番号を振り直した（この欄のそれより前の記録の図の番号は、振り直す前のもの）。家電メーカーのサポートと旅行会社の例は、このサイトで作ったもの。委任の動きは、手では試していない |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析。同じ日に、1.4・1.5 の「止める時点を、条件が決まる時点に合わせる」、図 9、用語の表の 1 行、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 1.4・1.5 と、上の Hooks reference、Automate workflows with hooks、Configure permissions で確かめて足した。これに合わせて、それまでの図 9 を図 10 にした。パッケージの公開と社内 wiki の例は、このサイトで作ったもの。CI ゲートは CI の一般的な用語。専用のツールにする直し方は、このサイトの分析。同じ日に、1.7 の「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 11、見分け方 6、紛らわしいものの 1 項目、確認問題 26 を足し、1.7 の要点のチェックポイントの文を、1 つのセッションの編集を戻す用途に直した。試験ガイドの 1.7 と、上の Manage sessions、Run parallel sessions with worktrees、Sandboxing、Checkpointing で確かめた。git worktree とサンドボックスは試験ガイドにはない。API の設計とデータベースの例は、このサイトで作ったもの。2026 年 12 月 25 日、1.1 に「次に呼ぶツールは、結果を読んだ Claude が決める」と確認問題 27 を、試験ガイドの 1.1 で確かめて足した。「エージェントを動かす 4 つの形」（図 12〜16）と確認問題 28、用語 2 つを、上の Agent SDK overview、How Claude Code works、Data usage、Claude Code on the web、Managed Agents overview で確かめて足した。家電の修理の例は、このサイトで作ったもの。Managed Agents は、手では試していない。同じ日に、1.3 に「委任先は、名前と description だけで選ばれる」、図 7、まとめの 1 項目、確認問題 29 を、試験ガイドの 1.3・2.1 と、上の Subagents in the SDK、Agent SDK reference - TypeScript、Create custom subagents で確かめて足した。これに合わせて、それまでの図 7〜16 を図 8〜17 に番号を振り直した（この欄のそれより前の記録の図の番号は、振り直す前のもの）。家電メーカーのサポートと旅行会社の例は、このサイトで作ったもの。委任の動きは、手では試していない。同じ日に、1.4・1.5 に「委任の回数のように、数える決まりはフックで守る（権限の確認の順番）」、図 11、用語の表の 2 行、まとめの 1 項目、確認問題 30 を、試験ガイドの 1.5・1.3 と、上の Configure permissions（Agent SDK）、Hooks reference、Intercept and control agent behavior with hooks、How the agent loop works、Agent SDK reference - Python で確かめて足した。これに合わせて、それまでの図 11〜17 を図 12〜18 に番号を振り直した。調査アシスタントとニュースの要約の例、フックのコードは、このサイトで作ったもので、手では試していない |
