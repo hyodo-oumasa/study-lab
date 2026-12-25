@@ -1406,7 +1406,7 @@ CI で動かすレビューを考えます（このサイトで作った例で�
   - 終わった作業の続き。エージェントが既に分析したものを、ファイルを読み直さずに使って、次の作業をさせる。
   - 上限で止まった実行の続き。ターン数（`error_max_turns`）や予算（`error_max_budget_usd`）の上限で止まった実行を、上限を上げて再開する。
   - プロセスを再起動したあと、会話を元に戻す。
-- **fork が分けるのは会話の履歴だけで、ファイルは分けない。** fork した側がファイルを書き換えると、同じフォルダで動くほかのセッションからも、その変更が見えます。ファイルの変更を分けて元に戻したいときは、ファイルのチェックポイントの機能を使います。
+- **fork が分けるのは会話の履歴だけで、ファイルは分けない。** fork した側がファイルを書き換えると、同じフォルダで動くほかのセッションからも、その変更が見えます。1 つのセッションの編集を元に戻すなら、ファイルのチェックポイントの機能を使います。2 つの試みを同時に進めてファイルを分けたいなら、作業コピーを分けます（[同時に 2 つのやり方を試すなら、ファイルも分ける](#同時に-2-つのやり方を試すなら、ファイルも分ける)）。
 - **試験ガイドが挙げる使い分け**
   - 以前の文脈がおおむね有効なら、resume する。前に分析したファイルが変わっていれば、どのファイルが変わったかを伝える。すべてを調べ直させるのではなく、変わったところだけを分析し直させるためです。
   - 以前のツールの結果が古くなっているなら、構造化した要約を渡して、新しいセッションを始める。古い結果を持ったまま再開するより、信頼性が高くなります。
@@ -1441,6 +1441,75 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 <figcaption>図 10　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
 </figure>
 
+### 同時に 2 つのやり方を試すなら、ファイルも分ける
+
+fork は、同じ分析から 2 つのやり方を比べるための機能です（試験ガイド 1.7）。ただし、分かれるのは会話だけです。2 つの試みを同時に進め、しかも同じファイルを変えるなら、ファイルも分ける必要があります。
+
+API の設計を長く調べたセッションから、2 つの直し方を試すとします（説明のための例です）。
+
+- 案 1：今の関数に、引数を 1 つ足すだけの小さな直し方
+- 案 2：関数をいくつかのモジュールに分け直す大きな直し方
+
+どちらも同じファイルを変えます。2 つのターミナルで、同時に進めます。
+
+<figure class="fig">
+<svg viewBox="0 0 680 400" role="img" aria-labelledby="fig-wt-title">
+<title id="fig-wt-title">左は fork だけ。会話 A と会話 B に分かれるが、2 つのターミナルは同じフォルダーの同じファイルに書く。右は fork と別の作業コピー。会話も分かれ、ファイルも作業コピー 1 と作業コピー 2 に分かれる</title>
+<defs><marker id="fig-wt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<text class="fig-th" x="170" y="24" text-anchor="middle" dominant-baseline="central">fork だけ</text>
+<text class="fig-th" x="510" y="24" text-anchor="middle" dominant-baseline="central">fork ＋ 別の作業コピー</text>
+<g class="fig-purple"><rect x="60" y="48" width="100" height="48" rx="8"/><text class="fig-th" x="110" y="72" text-anchor="middle" dominant-baseline="central">会話 A</text></g>
+<g class="fig-purple"><rect x="180" y="48" width="100" height="48" rx="8"/><text class="fig-th" x="230" y="72" text-anchor="middle" dominant-baseline="central">会話 B</text></g>
+<rect class="fig-box" x="60" y="116" width="100" height="44" rx="8"/><text class="fig-ts" x="110" y="138" text-anchor="middle" dominant-baseline="central">ターミナル 1</text>
+<rect class="fig-box" x="180" y="116" width="100" height="44" rx="8"/><text class="fig-ts" x="230" y="138" text-anchor="middle" dominant-baseline="central">ターミナル 2</text>
+<line class="fig-arr" x1="110" y1="162" x2="158" y2="214" marker-end="url(#fig-wt)"/>
+<line class="fig-arr" x1="230" y1="162" x2="182" y2="214" marker-end="url(#fig-wt)"/>
+<g class="fig-gray"><rect x="60" y="218" width="220" height="64" rx="8"/><text class="fig-th" x="170" y="240" text-anchor="middle" dominant-baseline="central">同じフォルダー</text><text class="fig-ts" x="170" y="262" text-anchor="middle" dominant-baseline="central">同じファイルに 2 つの試みが書く</text></g>
+<text class="fig-ts" x="170" y="312" text-anchor="middle" dominant-baseline="central">ブランチの切り替え、サンドボックス、</text>
+<text class="fig-ts" x="170" y="332" text-anchor="middle" dominant-baseline="central">チェックポイントでは、ここは分かれない</text>
+<g class="fig-purple"><rect x="400" y="48" width="100" height="48" rx="8"/><text class="fig-th" x="450" y="72" text-anchor="middle" dominant-baseline="central">会話 A</text></g>
+<g class="fig-purple"><rect x="520" y="48" width="100" height="48" rx="8"/><text class="fig-th" x="570" y="72" text-anchor="middle" dominant-baseline="central">会話 B</text></g>
+<rect class="fig-box" x="400" y="116" width="100" height="44" rx="8"/><text class="fig-ts" x="450" y="138" text-anchor="middle" dominant-baseline="central">ターミナル 1</text>
+<rect class="fig-box" x="520" y="116" width="100" height="44" rx="8"/><text class="fig-ts" x="570" y="138" text-anchor="middle" dominant-baseline="central">ターミナル 2</text>
+<line class="fig-arr" x1="450" y1="162" x2="450" y2="214" marker-end="url(#fig-wt)"/>
+<line class="fig-arr" x1="570" y1="162" x2="570" y2="214" marker-end="url(#fig-wt)"/>
+<g class="fig-teal"><rect x="390" y="218" width="120" height="64" rx="8"/><text class="fig-th" x="450" y="240" text-anchor="middle" dominant-baseline="central">作業コピー 1</text><text class="fig-ts" x="450" y="262" text-anchor="middle" dominant-baseline="central">案 1</text></g>
+<g class="fig-teal"><rect x="520" y="218" width="120" height="64" rx="8"/><text class="fig-th" x="580" y="240" text-anchor="middle" dominant-baseline="central">作業コピー 2</text><text class="fig-ts" x="580" y="262" text-anchor="middle" dominant-baseline="central">案 2</text></g>
+<text class="fig-ts" x="515" y="312" text-anchor="middle" dominant-baseline="central">リポジトリの履歴は共有し、</text>
+<text class="fig-ts" x="515" y="332" text-anchor="middle" dominant-baseline="central">ファイルはフォルダーごとに別</text>
+<text class="fig-ts" x="340" y="380" text-anchor="middle" dominant-baseline="central">紫は会話（fork で分かれる）。下の段はファイル（作業コピーを分けたときだけ分かれる）</text>
+</svg>
+<figcaption>図 11　会話の分岐と、ファイルの分離は別のこと。同じファイルを同時に変えるなら、作業コピーも分ける。</figcaption>
+</figure>
+
+#### 4 つの方法を比べる
+
+- **試みごとに、別の作業コピー（git worktree など）で動かす（○）**
+  - git worktree は、同じリポジトリの履歴を共有しながら、自分のファイルとブランチを持つ、別の作業フォルダーです。2 つの編集が混ざらず、それぞれでテストして比べられます。
+  - 会話は、保存したセッション ID を `--fork-session` 付きで再開して分けます。fork と作業コピーを組み合わせる形です。
+  - Claude Code では、`claude --worktree <名前>` で、worktree を作ってその中で始められます。
+- **fork して、セッションごとに別の git ブランチに切り替える（×）**
+  - 1 つの作業フォルダーでチェックアウトできるブランチは、一度に 1 つです。一方が切り替えると、もう一方が編集中のファイルも入れ替わります。
+- **fork して、チェックポイントで戻せるようにする（×）**
+  - チェックポイントは、そのセッションで Claude が編集したファイルの復元点です。
+  - 戻すと、ほかのセッションがそのファイルに加えた変更まで捨てることがある、と公式ドキュメントは注意しています。
+- **サンドボックスを有効にする（×）**
+  - サンドボックスが制限するのは、Bash などのシェルのコマンドです。書き込める場所を、Claude Code を起動したフォルダーなどに絞ります。
+  - Read、Edit、Write は Claude Code が自分で動かすツールなので、サンドボックスでは制限されません。
+  - 2 つのセッションが同じフォルダーで動けば、どちらもそのフォルダーに書けます。サンドボックスは「外へ書かせない」仕組みで、「2 つを分ける」仕組みではありません。
+
+#### 試験ガイドとの関係
+
+試験ガイドの 1.7 は、同じ分析から 2 つのやり方を比べるために fork を使う、としています。git worktree、サンドボックス、ファイルを分けることは、試験ガイドには書かれていません。ここで押さえておくのは、「fork で分かれるのは会話だけ」という点です。fork の問題で、「fork すればファイルも分かれる」という前提の選択肢が出たら、誤りと判断できます。
+
+公式ドキュメントで確かめたことは、次のとおりです。
+
+- fork（`/branch`、`--fork-session`）は、会話のコピーを作る。分岐が受け継ぐものとして挙がっているのは、会話の履歴、許可、動いている処理などで、ファイルは入っていない（Manage sessions の Branch a session）。
+- 同じセッションを 2 つのターミナルで同時に再開すると、両方が 1 つの記録に書き込み、あとで一方のメッセージが欠けることがある。両方の会話を残すには、それぞれに `--fork-session` を付ける（Manage sessions）。
+- worktree ごとにセッションを動かすと、ファイルの別のコピーを編集するので、変更がぶつからない（Run parallel sessions with worktrees）。
+- サンドボックスは、Read、Edit、Write を制限しない（Sandboxing）。
+- チェックポイントで戻すと、ほかのセッションが加えた変更を捨てることがある（Checkpointing）。
+
 ### 試験での見分け方
 
 前のセッションの続きをどう始めるかを問う問題は、次の順に考えます。
@@ -1455,6 +1524,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
    - 古い観測結果を、文脈に入れない手（新しいセッションと要約）
    - 新しい観測結果を、取り直す手（データを読みに行くツールやサブエージェントを、実行し直す）
 5. 同じ土台から、2 つのやり方を比べたい場面なら、fork を選ぶ。
+6. 2 つのやり方を同時に進め、同じファイルを変えるなら、問われているのが「会話」か「ファイルの状態」かを見る。ファイルの状態を分けるのは、別の作業コピー（git worktree など）。fork、ブランチの切り替え、チェックポイント、サンドボックスでは分かれない。
 
 ### 紛らわしいもの
 
@@ -1467,6 +1537,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 - **fork も、古い結果をコピーする。** fork は、元を残したまま別の方向を試すための機能で、土台の履歴がまだ正しいことが前提です。
 - **実行し直すのは、データを読みに行く側だけ。** 調査の流れが、検索・分析 → 統合 → レポート生成のとき、データが変わって直接古くなるのは、検索と分析の出力です。統合とレポート生成は、新しい観測結果がそろったあとで動かします。統合の判断のうち、有効なものは要約で引き継ぎます。
 - **ID が有効でも、中身が新しいとは限らない。** ID が有効なのは、前の会話の記録が残っていて、再開できるということです。会話の中のファイルの内容が今のものかは、別に確かめます。ID そのものが使えなくなる場合は、[セッション ID が無効になるとき](#セッション-id-が無効になるとき)にまとめました。
+- **サンドボックスは、2 つのセッションを分けない。** 制限するのはシェルのコマンドの書き込み先で、同じフォルダーで動くセッションどうしは、同じファイルに書けます。Edit や Write は、そもそもサンドボックスの対象外です。
 - **continue と resume の違いは、どのセッションを選ぶか。** continue は、今のフォルダの、いちばん新しいセッションです。セッションが複数あるときや、いちばん新しいもの以外に戻るときは、ID を指定して resume します。
 
 ### 構造化した要約の例
@@ -1911,6 +1982,22 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="26"
+  question="開発者は、Claude Code でデータベースの遅いクエリを 1 時間かけて調べ、セッション ID を控えました。この分析をもとに、インデックスを足す案と、クエリを書き直す案を、2 つのターミナルで同時に試したいと考えています。2 つの案は、同じ設定ファイルと同じクエリのファイルを変更します。2 つの案のファイルの状態を互いに独立させるには、どうしますか。"
+  :choices="['控えた ID を 2 つのターミナルで、どちらも --fork-session を付けずに再開する', '控えた ID を --fork-session 付きで 2 回再開し、両方のセッションでサンドボックスを有効にする', 'リポジトリの作業コピーを 2 つ用意し（git worktree など）、それぞれで控えた ID を --fork-session 付きで再開する', '控えた ID を --fork-session 付きで 2 回再開し、片方の試みが終わるたびに、チェックポイントで戻してから、もう片方を進める']"
+  answer="C"
+>
+
+問われているのは、会話ではなく、ファイルの状態です。fork で分かれるのは会話だけなので、ファイルは作業コピーで分けます。
+
+- **A（誤り）**：会話もファイルも分かれません。同じセッションを同時に再開すると、2 つが 1 つの記録に書き込み、あとで一方のメッセージが欠けることもあります。
+- **B（誤り）**：会話は分かれますが、サンドボックスはシェルのコマンドの書き込み先を絞るだけです。同じフォルダーで動けば、両方が同じファイルに書けます。
+- **C（正解）**：ファイルは作業コピーごとに分かれ、会話は fork で分かれます。
+- **D（誤り）**：同時に進めるという条件に合いません。戻すと、もう片方のセッションが加えた変更まで捨てることがあります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
@@ -1939,6 +2026,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - セッション ID は会話の記録を指す番号。記録が消えた、保存していない、別のマシンにある場合は再開できず、新しいセッションを要約で始める。
 - 以前のツールの結果が古いなら、構造化した要約を渡して新しいセッションを始め、データを読みに行くツールを実行し直す。
 - 同じ土台から 2 つのやり方を比べるなら fork。fork が分けるのは会話だけで、ファイルは分けない。
+- 2 つのやり方を同時に進め、同じファイルを変えるなら、試みごとに別の作業コピー（git worktree など）を使い、会話は fork で分ける。ブランチの切り替え、チェックポイント、サンドボックスでは、ファイルは分かれない。
 - 「古い結果は無視して」という指示では、古い結果は文脈から消えない。ツールの結果だけを消す方法も、再開してから呼び直す方法も、古い情報が残る。要約の状態には、いつの時点の値かを付け、作業の前に取り直す。
 
 ## 試験ガイドとの対応
@@ -1974,7 +2062,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.6 | レビューを逐次的なステップに分ける（各ファイルを分析してから、ファイル横断の統合）。注意の希薄化を避けるため、ローカルな分析と統合の分析を分ける | Building effective agents（ゲート） | 1.6「例：毎回同じ 3 つの観点で見るコードレビュー」、「レビューで、見るファイルを前もって決められないとき」（この形が使えない場合）、確認問題 22 |
 | 1.6 | 各ステップで分かったことをもとにサブタスクを作る、適応的な調査計画。オープンエンドな作業は、構造の把握、影響の大きい領域の特定、優先順位付きの計画の順に進め、依存関係に応じて直す | Building effective agents（オーケストレーターとワーカー）。「まず構造を調べる」という手順そのものは、この記事には書かれていない | 1.6「動的な分解が合う場面」、「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、確認問題 12、20 |
 | 1.7 | 名前付きのセッションを、`--resume <名前>` で再開する | Manage sessions、CLI reference | 1.7 の要点 |
-| 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions | 1.7 の要点、確認問題 2 |
+| 1.7 | 共有の分析を土台に、`fork_session` で独立した分岐を作り、別々のやり方を試す | Work with sessions、Manage sessions（Branch a session）、Run parallel sessions with worktrees、Sandboxing、Checkpointing | 1.7 の要点、「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 11、確認問題 2・26 |
 | 1.7 | コードが変わったあとに再開するときは、前に分析したファイルの変更を伝え、対象を絞って分析し直させる | Work with sessions（セッションが保存するのは会話で、ファイルではない）。変更を伝えて対象を絞る、という手順そのものは見つけていない | 1.7 の要点、確認問題 1 |
 | 1.7 | 文脈がおおむね有効なら再開、ツールの結果が古いなら要約を渡して新しく始める。古い結果のまま再開するより、要約で新しく始める方が信頼性が高い | Work with sessions（セッションには、ツールの結果も含めた履歴がすべて保存され、再開すると戻る。別のホストで続ける場面では、必要な結果や判断をアプリケーションの状態として取っておき、新しいセッションのプロンプトに渡す方が、多くの場合より堅牢。古くなった結果の扱いとしては書かれていない） | 1.7 の要点、試験での見分け方、紛らわしいもの、構造化した要約の例、確認問題 16 |
 
@@ -1990,7 +2078,10 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [Intercept and control agent behavior with hooks（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（`Stop` は Claude が応答を終えるときに動く）
 - [How Claude remembers your project（Claude Code Docs）](https://code.claude.com/docs/en/memory)
 - [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
-- [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions)
+- [Manage sessions（Claude Code Docs）](https://code.claude.com/docs/en/sessions#branch-a-session)（Branch a session：fork は会話のコピー。同じセッションを同時に再開するときは `--fork-session`）
+- [Run parallel sessions with worktrees（Claude Code Docs）](https://code.claude.com/docs/en/worktrees)
+- [Sandboxing（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing)（Read、Edit、Write はサンドボックスの対象外）
+- [Checkpointing（Claude Code Docs）](https://code.claude.com/docs/en/checkpointing#external-changes-not-tracked)（戻すと、ほかのセッションの変更を捨てることがある）
 - [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)
 - [Settings reference（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#cleanupperioddays)（`cleanupPeriodDays`）
 - [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)
@@ -2013,4 +2104,4 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析。同じ日に、1.4・1.5 の「止める時点を、条件が決まる時点に合わせる」、図 9、用語の表の 1 行、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 1.4・1.5 と、上の Hooks reference、Automate workflows with hooks、Configure permissions で確かめて足した。これに合わせて、それまでの図 9 を図 10 にした。パッケージの公開と社内 wiki の例は、このサイトで作ったもの。CI ゲートは CI の一般的な用語。専用のツールにする直し方は、このサイトの分析 |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析。同じ日に、1.4・1.5 の「止める時点を、条件が決まる時点に合わせる」、図 9、用語の表の 1 行、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 1.4・1.5 と、上の Hooks reference、Automate workflows with hooks、Configure permissions で確かめて足した。これに合わせて、それまでの図 9 を図 10 にした。パッケージの公開と社内 wiki の例は、このサイトで作ったもの。CI ゲートは CI の一般的な用語。専用のツールにする直し方は、このサイトの分析。同じ日に、1.7 の「同時に 2 つのやり方を試すなら、ファイルも分ける」、図 11、見分け方 6、紛らわしいものの 1 項目、確認問題 26 を足し、1.7 の要点のチェックポイントの文を、1 つのセッションの編集を戻す用途に直した。試験ガイドの 1.7 と、上の Manage sessions、Run parallel sessions with worktrees、Sandboxing、Checkpointing で確かめた。git worktree とサンドボックスは試験ガイドにはない。API の設計とデータベースの例は、このサイトで作ったもの |
