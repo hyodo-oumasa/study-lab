@@ -1204,6 +1204,77 @@ CLAUDE.md も Claude が読む指示なので、誤検知がなくなる保証�
 
 GitHub Actions の中で Claude を動かす方法は、「Claude Code」のテーマの 13（Claude Code を CI で動かす）で扱う予定です。
 
+### テストの作成で、既存のテストと同じシナリオが提案されるとき
+
+上の「CI での見直しと、テストの作成のコツ」の表の、「テストを作らせるときは、今あるテストを渡す」を詳しく見ます。
+
+CI で、変更に合わせて Claude にテストのシナリオ（確かめる場面）を提案させているとします。リポジトリの CLAUDE.md にテストの基準とフィクスチャが書いてあり、提案されるテストも、それに沿っています。それでも、すでにテストのある場面が、何度も提案されます。
+
+原因は、**どのシナリオがテスト済みかは、テストのファイルの中にしか書かれていない**ことです。差分だけを渡された Claude には、それが見えません。試験ガイドの 3.6 も、既存のテストファイルをコンテキストに含め、テストスイートですでにカバーされているシナリオを重ねて提案しないようにする、としています。
+
+直し方は、**差分に関係する既存のテストファイルを、毎回のプロンプトに含め、まだ確かめられていないシナリオだけを提案させる**ことです。
+
+#### 例：支払いのコードを変えたとき
+
+`src/payments/refund.py` のテストは、`tests/payments/test_refund.py` にある、という並べ方のリポジトリです（説明のための例です）。テストの場所が前もって分かるので、変更したファイルから、対応するテストのファイルを確実に集められます。
+
+```bash
+# 変更したソースのファイル
+changed=$(git diff --name-only origin/main...HEAD -- 'src/*.py')
+
+{
+  echo "<diff>"
+  git diff origin/main...HEAD -- src/
+  echo "</diff>"
+  for f in $changed; do
+    name=$(basename "$f" .py)
+    # 例：src/payments/refund.py → tests/payments/test_refund.py
+    for t in $(find tests -name "test_${name}.py"); do
+      echo "<existing_test path=\"$t\">"
+      cat "$t"
+      echo "</existing_test>"
+    done
+  done
+} | claude -p "差分の変更について、テストのシナリオを提案してください。
+<existing_test> のテストがすでに確かめているシナリオは除き、
+まだ確かめられていないシナリオだけを提案してください。"
+```
+
+- `claude -p` には、パイプ（`|`）で中身を渡せます（Run Claude Code programmatically、CLI reference）。
+- 差分と既存のテストは、タグで区切って、どこからどこまでが何かを分かるようにします。
+- 指示は、してほしいこと（まだ確かめられていないシナリオだけ）を書きます（Prompting best practices）。
+- このサイトで作った例で、動かしてはいません。
+
+#### ほかの直し方が外れる理由
+
+- **CLAUDE.md に「既存のテストと同じシナリオは提案しない」と書く**：決まりは伝わりますが、どれがテスト済みかは伝わりません。公式の Best practices も、CLAUDE.md には、リポジトリを読んでも分からないことだけを書く、としています。テスト済みのシナリオは、テストのファイルを読めば分かることで、変更のたびに変わります。
+- **差分の代わりに、変更したソースの全体を渡す**：ソースを見ても、どの動きがテスト済みかは分かりません。
+- **`--add-dir` で `tests/` を加える**：`--add-dir` は、作業フォルダーの外のフォルダーを、読み書きできるようにする設定です。リポジトリのルートで動いていれば、`tests/` はもともと読めます。読めることと、実際に読むことは違います。
+
+#### 「差分を渡すと、かえって悪くなる」場面との違い
+
+この節の直し方は、差分と一緒に既存のテストを渡します。一方で、差分を渡すことが外れになる場面もあります。
+
+- **差分の行だけを渡す**（上の「チームが意図して使うパターンを、毎回指摘されるとき」）：周りのコードが見えなくなり、誤検知が増えます。
+- **差分と変更したファイルだけを渡す**（分野 1 の [「レビューで、見るファイルを前もって決められないとき」](./architect-1-agents#レビューで、見るファイルを前もって決められないとき)）：文字列の名前で呼び出す側のように、差分に現れないファイルが見えません。
+
+違いは、**渡すものを減らしたか、差分に足りない情報を足したか**です。選択肢を見るときは、次の 2 つを確かめます。
+
+1. 渡すものを減らしているか、増やしているか。
+2. 足すものに、困りごとの原因になっている情報が入っているか。
+
+#### 何が足りないかで、渡し方が決まる
+
+ここからは、このサイトの整理です。
+
+- **決まりや基準**（価値のあるテストとは何か）→ リポジトリの CLAUDE.md（上の「フィクスチャと、CLAUDE.md への書き方」）
+- **チームの決めごとと、その理由**（意図して使うパターン）→ リポジトリの CLAUDE.md（上の「チームが意図して使うパターンを、毎回指摘されるとき」）
+- **前回の結果**（前回の指摘）→ 毎回の依頼に含める（上の「くり返す見直しで、同じ指摘を重ねない」）
+- **今あるものの中身**（既存のテスト）→ 関係するファイルを、毎回の依頼に含める（この節）
+- **どこを見ればよいかが、前もって分からない**（文字列で呼ぶ側）→ ツールで探させる（分野 1 の 1.6）
+
+CLAUDE.md に書くのは、変わりにくい決まりです。変更のたびに変わる中身は、その回の依頼に含めます。
+
 ## 実際にやってみる
 
 これまでのページで説明だけしていた 3 つのことを、このサイトのリポジトリで試しました。どれも、ターミナル版の `claude -p`（対話なしの実行）を使い、1 回ごとに新しい会話で確かめています。試し用のルールとスキルは、確かめたあとに消しました。
@@ -1741,6 +1812,22 @@ Claude は、sample_user があることを知りません。知らせる場所�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="31"
+  question="ウェブの画面を作るチームが、CI で claude -p を動かし、変更した画面の部品について、テストのシナリオを提案させています。部品 Cart.tsx のテストは、__tests__/Cart.test.tsx にあります。リポジトリの CLAUDE.md には、テストの基準と、使える補助の関数が書いてあり、提案もそれに沿っています。ところが、提案の多くが、Cart.test.tsx ですでに確かめているシナリオです。CI は、差分だけを Claude に渡しています。最も効果的な直し方はどれですか。"
+  :choices="['CLAUDE.md に「既存のテストと同じシナリオは提案しない」と書き足す', '差分の代わりに、変更した Cart.tsx の全体を渡す', '変更した部品に対応する既存のテストのファイルを、差分と一緒にプロンプトに含め、まだ確かめられていないシナリオだけを提案させる', '提案されたテストを実行し、カバレッジが増えないものを取り除く']"
+  answer="C"
+>
+
+基準もフィクスチャも守れていて、足りないのは「どれがテスト済みか」の情報です。それは、テストのファイルの中にしかありません。
+
+- **A（誤り）**：決まりは伝わりますが、どのシナリオがテスト済みかは、Claude には見えないままです。
+- **B（誤り）**：部品のコードを見ても、どの動きがテスト済みかは分かりません。
+- **C（正解）**：足りない情報そのものを、毎回の依頼に含めます。テストの場所が前もって分かるので、確実に集められます。
+- **D（誤り）**：作ったあとで捨てるだけで、重なった提案が出る原因は残ります。同じ行を通る、別の振る舞いのテストまで消えることがあります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
@@ -1764,6 +1851,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - CI では `claude -p` を使う。`--output-format json` で実行の記録を、`--json-schema` を足して決まった形の答えを受け取る。答えは `structured_output` に入るが、入らないこともあるので、ないときは失敗として扱う。CI の Claude にも、決まりは CLAUDE.md で伝える（`--bare` を付けると CLAUDE.md は読み込まれない）。見直しは、コードを書いた会話とは別の会話に任せる。
 - 見直しをくり返すときは、前回の指摘を渡し、今のコードで直ったかを確かめさせて、新しい問題と、まだ直っていない問題だけを報告させる。場所（ファイル名と行番号）が同じというだけで省かない。
 - テストを作らせるときは、価値のあるテストの基準（良い例と悪い例）と、使えるフィクスチャと用途を、リポジトリの CLAUDE.md に書く。フィクスチャは、テストの前に用意する、決まった材料と状態。
+- テストの作成で、既存のテストと同じシナリオが提案されるなら、差分に関係する既存のテストのファイルを毎回の依頼に含め、まだ確かめられていないシナリオだけを提案させる。どれがテスト済みかはテストのファイルの中にしかないので、CLAUDE.md に決まりを書いても、ソースの全体を渡しても、`--add-dir` で読めるようにしても伝わらない。差分の行だけを渡すのは減らす直し方で、既存のテストを足すのとは逆。
 - ルールのフロントマターで読まれるのは `paths` だけ。ほかのキーや壊れた YAML は黙って無視され、起動時に毎回読み込まれるルールになる。
 - 決まりは性質で置き場所を分ける。例外のない禁止は deny ルール（`Edit(/パス/**)` は編集する組み込みのツールすべてに効く）、毎回の処理は `PostToolUse` フック（matcher は `Edit|Write`）、例外のある指針は CLAUDE.md。言葉を強める、ルールへ移す、は Claude が読む指示のまま。
 - CI のレビューが、チームが意図して使うパターンを毎回指摘するなら、パターンと理由と範囲をリポジトリの CLAUDE.md に書く。キーワードで消す、差分だけ渡す、抑止コメントの行を外す、は原因に触れず、本当の問題まで消す。
@@ -1810,7 +1898,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 3.6（4.1 にも関係） | CI のレビューの誤検知を減らすには、意図して使うパターンと理由を CLAUDE.md に書く。報告する問題と飛ばす問題（ローカルなパターン）を具体的に決める | Claude Code GitHub Actions（ルートの CLAUDE.md にレビューの基準、プロジェクト固有のルール、好ましいパターン） | 3.6「チームが意図して使うパターンを、毎回指摘されるとき」、確認問題 28 |
 | 3.6 | 書いた会話とは別の会話で見直すほうがよい | Best practices | 3.6 CI での見直しと、テストの作成のコツ |
 | 3.6 | 2 回目の見直しでは前回の指摘を渡し、重複を防ぐ | Code Review（直った指摘を解決済みにする動き。前回の指摘を渡す方法そのものは見つけていない） | 3.6 くり返す見直しで、同じ指摘を重ねない、確認問題 9 |
-| 3.6 | テストを作らせるときは、今あるテストを渡す | （公式ドキュメントでは見つけていない） | 3.6 CI での見直しと、テストの作成のコツ |
+| 3.6 | 既存のテストファイルをコンテキストに含め、テストスイートですでにカバーされているシナリオを重ねて提案しないようにする | Best practices（CLAUDE.md には、リポジトリを読んでも分からないことだけを書く）、Run Claude Code programmatically と CLI reference（パイプで `claude -p` に渡す。`--add-dir` は作業フォルダーの外を読み書きできるようにする）、Prompting best practices（してほしいことを書く）。既存のテストを渡す方法そのものは、公式ドキュメントでは見つけていない | 3.6 CI での見直しと、テストの作成のコツ、「テストの作成で、既存のテストと同じシナリオが提案されるとき」、確認問題 31 |
 | 3.6 | テストの決まり、価値のあるテストの基準、使えるフィクスチャを CLAUDE.md に書き、価値の低いテストを減らす | GitHub Actions（CLAUDE.md で決まりを伝える）。フィクスチャの意味と書き方は pytest の About fixtures、How to use fixtures、How to use temporary directories and files in tests | 3.6「フィクスチャと、CLAUDE.md への書き方」、確認問題 14 |
 
 「見つけていない」と書いた部分は、試験ガイドに書かれている内容をもとに説明しています。
@@ -1853,7 +1941,8 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - [Manage costs effectively（Claude Code Docs）](https://code.claude.com/docs/en/costs#move-instructions-from-claude-md-to-skills)（CLAUDE.md からスキルへ移す）
 - [Settings（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
 - [Deploy managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)、[Configure server-managed settings（Claude Code Docs）](https://code.claude.com/docs/en/server-managed-settings)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions)
-- [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)
+- [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)（CLAUDE.md には、リポジトリを読んでも分からないことだけを書く）
+- [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（Control the format of responses：してほしいことを書く）
 - [Desktop application（Claude Code Docs）](https://code.claude.com/docs/en/desktop)（Choose a permission mode：権限モードの表と、複雑なタスクは Plan で始める勧め）
 - [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（Prettier を `Edit|Write` の後に動かす例）
 - [Common workflows（Claude Code Docs）](https://code.claude.com/docs/en/common-workflows#reference-files-and-directories)（`@` でファイルとフォルダーを参照する）
@@ -1873,4 +1962,4 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、管理の設定の配布（ファイル、MDM、管理画面）、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない。2026 年 12 月 23 日。3.6 の「終わらない実行を止める」（図 2）、`-p` の表の 2 行、確認問題 19、20 を、上の CLI reference、Hooks reference、How the agent loop works、Run Claude Code programmatically で確かめて足した。`--max-turns` と `Stop` フックは、実際には試していない。同じ日、3.5 の「まとめるか、1 つずつかは、テストの有無とは別の判断」、見分け方の表の 2 行、紛らわしいもの 3 項目、確認問題 21、22 を、試験ガイドの 3.5 と、上の Best practices で確かめて足した。3.5 の冒頭の表で、まとめるか分けるかの使い分けが試験ガイドの記述であることを明記した。同じ日、3.5 の紛らわしいものに「依存の順に並べれば手戻りがない、とは考えない」を足した。同じ日、3.4 の「選択肢に出る、ほかの権限モード」、見分け方の 1 項目、確認問題 23 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。表の「大きな移行の最初の一歩として」の列は、このサイトの判断。キャッシュの例は、このサイトで作ったもの。2026 年 12 月 24 日。3.5 の「持っているものは、説明せずに渡す」、見分け方の表の 3 行、紛らわしいものの 2 項目、確認問題 24 を、上の Best practices と Common workflows で確かめて足した。予約システムの例とプロンプトは、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.6 に「コマンドが毎回拒否されるときは、許可のルールに入れる」（図 3、よく出る 4 つの変更、設定ファイルとコマンド引数の書き方の違い、一覧が合わさること、見分け方）、用語の表の権限モード、確認問題 25 を、Configure permissions、Run Claude Code programmatically、Settings、CLI reference、Agent SDK の Configure permissions で確かめて足した。依存関係の点検の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.3 に「ルールが、関係のないセッションでも読み込まれるとき」、用語 2 つ、確認問題 26 を、試験ガイドの 3.3 と、Claude Code のメモリとフックのページで確かめて足した。API と移行ファイルの例は、このサイトで作ったもの。2026 年 12 月 25 日、3.1 に「CLAUDE.md に残すものと、設定へ移すもの」（図 1。それまでの図 1・2 を図 2・3 に繰り下げた）と確認問題 27 を、試験ガイドの 1.4・1.5 と、Best practices、Configure permissions、Automate workflows with hooks で確かめて足した。3.6 に「チームが意図して使うパターンを、毎回指摘されるとき」と確認問題 28 を、試験ガイドの 3.6・4.1 と Claude Code GitHub Actions で確かめて足した。用語 2 つも足した。例は、このサイトで作ったもの。deny ルールとフックの動きは、手では試していない。同じ日に、3.4 に「直接実行が正解になる場面」「慎重そうな選択肢の見抜き方」と確認問題 29 を、試験ガイドの 3.4 と、Desktop、Best practices（Change the model and effort）で確かめて足した。図書館と在庫管理の例は、このサイトで作ったもの。4 つの根拠の並べ方は、このサイトの整理。同じ日に、3.2 に「チームに届くかは、置き場所とコミットで決まる」、まとめの 1 項目、確認問題 30 を、試験ガイドの 3.2 と、上の Extend Claude with skills、Settings で確かめて足した。ウェブ制作とデータ分析のチームの例は、このサイトで作ったもの |
+| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない。2026 年 12 月 23 日。3.6 の「終わらない実行を止める」（図 2）、`-p` の表の 2 行、確認問題 19、20 を、上の CLI reference、Hooks reference、How the agent loop works、Run Claude Code programmatically で確かめて足した。`--max-turns` と `Stop` フックは、実際には試していない。同じ日、3.5 の「まとめるか、1 つずつかは、テストの有無とは別の判断」、見分け方の表の 2 行、紛らわしいもの 3 項目、確認問題 21、22 を、試験ガイドの 3.5 と、上の Best practices で確かめて足した。3.5 の冒頭の表で、まとめるか分けるかの使い分けが試験ガイドの記述であることを明記した。同じ日、3.5 の紛らわしいものに「依存の順に並べれば手戻りがない、とは考えない」を足した。同じ日、3.4 の「選択肢に出る、ほかの権限モード」、見分け方の 1 項目、確認問題 23 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。表の「大きな移行の最初の一歩として」の列は、このサイトの判断。キャッシュの例は、このサイトで作ったもの。2026 年 12 月 24 日。3.5 の「持っているものは、説明せずに渡す」、見分け方の表の 3 行、紛らわしいものの 2 項目、確認問題 24 を、上の Best practices と Common workflows で確かめて足した。予約システムの例とプロンプトは、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.6 に「コマンドが毎回拒否されるときは、許可のルールに入れる」（図 3、よく出る 4 つの変更、設定ファイルとコマンド引数の書き方の違い、一覧が合わさること、見分け方）、用語の表の権限モード、確認問題 25 を、Configure permissions、Run Claude Code programmatically、Settings、CLI reference、Agent SDK の Configure permissions で確かめて足した。依存関係の点検の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.3 に「ルールが、関係のないセッションでも読み込まれるとき」、用語 2 つ、確認問題 26 を、試験ガイドの 3.3 と、Claude Code のメモリとフックのページで確かめて足した。API と移行ファイルの例は、このサイトで作ったもの。2026 年 12 月 25 日、3.1 に「CLAUDE.md に残すものと、設定へ移すもの」（図 1。それまでの図 1・2 を図 2・3 に繰り下げた）と確認問題 27 を、試験ガイドの 1.4・1.5 と、Best practices、Configure permissions、Automate workflows with hooks で確かめて足した。3.6 に「チームが意図して使うパターンを、毎回指摘されるとき」と確認問題 28 を、試験ガイドの 3.6・4.1 と Claude Code GitHub Actions で確かめて足した。用語 2 つも足した。例は、このサイトで作ったもの。deny ルールとフックの動きは、手では試していない。同じ日に、3.4 に「直接実行が正解になる場面」「慎重そうな選択肢の見抜き方」と確認問題 29 を、試験ガイドの 3.4 と、Desktop、Best practices（Change the model and effort）で確かめて足した。図書館と在庫管理の例は、このサイトで作ったもの。4 つの根拠の並べ方は、このサイトの整理。同じ日に、3.2 に「チームに届くかは、置き場所とコミットで決まる」、まとめの 1 項目、確認問題 30 を、試験ガイドの 3.2 と、上の Extend Claude with skills、Settings で確かめて足した。ウェブ制作とデータ分析のチームの例は、このサイトで作ったもの。同じ日に、3.6 に「テストの作成で、既存のテストと同じシナリオが提案されるとき」、まとめの 1 項目、確認問題 31 を、試験ガイドの 3.6 と、上の Best practices、Run Claude Code programmatically、CLI reference、Prompting best practices で確かめて足した。支払いのコードと画面の部品の例、スクリプトは、このサイトで作ったもので、手では試していない。何が足りないかで渡し方を分ける一覧は、このサイトの整理 |
