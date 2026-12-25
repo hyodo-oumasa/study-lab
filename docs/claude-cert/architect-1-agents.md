@@ -2,7 +2,7 @@
 
 [Claude Certified Architect – Foundations](./architect) の出題分野 1「エージェントの設計と協調（Agentic Architecture & Orchestration）」の解説です。比重は 27%（60 問のうち約 16 問）で、5 つの出題分野の中でいちばん大きい分野です。
 
-このページは、課題 1.1 の一部（ツールの結果の返し方、`stop_reason` の値ごとの対処）、課題 1.2 の一部（足りないところを調べ直す流れ、毎回全部の担当を通さないこと）、課題 1.3 の一部（任せるための前提、サブエージェントが受け取る情報と渡し方、並列の起動と前提のそろえ方、手順ではなく目的と基準を渡すこと）、課題 1.4 と 1.5 の一部（手順を仕組みで守る、人への引き継ぎで渡すもの）、課題 1.6（作業の分け方の選び方）、課題 1.7（セッションの状態、再開、分岐）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
+このページは、課題 1.1 の一部（ツールの結果の返し方、`stop_reason` の値ごとの対処）、課題 1.2 の一部（足りないところを調べ直す流れ、毎回全部の担当を通さないこと）、課題 1.3 の一部（任せるための前提、サブエージェントが受け取る情報と渡し方、並列の起動と前提のそろえ方、手順ではなく目的と基準を渡すこと）、課題 1.4 と 1.5 の一部（手順を仕組みで守る、止める時点を条件が決まる時点に合わせる、人への引き継ぎで渡すもの）、課題 1.6（作業の分け方の選び方）、課題 1.7（セッションの状態、再開、分岐）を書いています。ほかの課題は、問題演習で出てきたものから順に足します。
 
 ## この出題分野の課題
 
@@ -62,6 +62,7 @@
 | routing | ルーティング | 入力を種類に分け、種類ごとに用意した処理やプロンプトに振り分ける方法 |
 | parallelization | 並列化 | 互いに関係しないサブタスクを、同時に動かす方法 |
 | gate | ゲート | ステップの間に置く、途中の出力をプログラムで確かめる関門 |
+| CI gate | CI ゲート | CI のステップとして置く、確認だけのスクリプト。条件を満たさなければ失敗で終わり、後ろのステップを動かさない |
 | open-ended | オープンエンド | 範囲、手順、終わりが、始める前に決まっていないこと。目標は言えるが、どこまでやれば終わりか、どこから手を付けるかは、調べながら決まる |
 | codebase | コードベース | 1 つのソフトウェアを作っているソースコード一式。ふつうは、テスト、設定ファイル、ビルドの設定も含める。リポジトリはコードをしまう入れ物（Git で管理する単位）で、コードベースはその中のコードの集まりそのもの |
 | legacy code | レガシーコード | 長年使われてきたコード。作った人がもういない、テストや資料が少ない、どこを変えると何が壊れるか分かりにくい、といった特徴がある |
@@ -1043,6 +1044,84 @@ Agent SDK では、サブエージェントの定義の `tools`（使えるツ�
 
 フックは、サブエージェントの中のツールの呼び出しにも働きます。`PreToolUse` のフックは、権限のモードを確かめるより先に動くので、拒否は `bypassPermissions`（確認なしですべて許すモード）でも効きます。
 
+
+### 止める時点を、条件が決まる時点に合わせる
+
+試験ガイドの 1.5 は、出ていくツールの呼び出しを横取りして、決まりを当てるフックを挙げています。ただ、確実に止められるかどうかは、フックかどうかでは決まりません。**いつ動くか**と、**その時点で何が見えるか**で決まります。
+
+CI の中で Claude Code を動かし、依存パッケージを更新して、パッケージを公開させているとします（説明のための例です）。
+
+- 公開は、セキュリティスキャンの結果が「すでにあり、合格している」ときだけ許す。例外はない。
+- スキャンは、並行して動く別のジョブが行う。結果は Claude Code の作業の途中で付き、スキャンをやり直すと差し替わる。
+- まれに、結果が付く前に公開してしまう。
+
+#### 3 つの層で、置き場所を見分ける
+
+止める仕組みの置き場所は、外側から次の 3 つの層に分かれます。
+
+1. **CI**（GitHub Actions など）：ステップを順に動かすコード。**CI ゲート**はここにあります。CI ゲートは、ステップの 1 つとして置く確認だけのスクリプトで、条件を満たさなければ失敗で終わり、後ろのステップを動かさないようにします（CI の一般的な用語です）。
+2. **Claude Code**：CI の 1 つのステップとして動くプログラム。ループを回し、ツールを実行します。`PreToolUse` フックと `permissions.deny`（権限の拒否ルール）は、ここにあります。
+3. **Claude（モデル）**：Claude Code の中で、判断してコマンドを出します。
+
+Claude（モデル）以外は、すべてコードです。そのため、どの仕組みも Claude の判断に左右されません。違うのは、**見える範囲と、動く時点**です。CI ゲートはステップの外にいるので、見えるのはステップの「始まる前」と「終わったあと」だけです。`PreToolUse` フックは Claude Code の中にいるので、ツールの呼び出しの 1 つずつの直前に動きます。
+
+#### 3 つの物差しで比べる
+
+1. **いつ動くか**：止めたい操作の瞬間に動くか。
+2. **その時点の状態を見られるか**：条件（結果の有無と合否）を調べられるか。
+3. **前に止めるか、あとで直すか**：「〜の場合にだけ実行」なら、前に止める必要がある。
+
+<figure class="fig">
+<svg viewBox="0 0 680 380" role="img" aria-labelledby="fig-tm-title">
+<title id="fig-tm-title">作業の開始、スキャンの結果が付く、差し替わる、公開のコマンドの実行、公開済み、の順に時間が進む。前の CI ゲートは開始の前、PreToolUse はコマンドの直前、後の CI ゲートは公開のあとに確かめる。権限ルールは時点ではなく、コマンドの形だけを見る</title>
+<defs><marker id="fig-tm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<line class="fig-arr" x1="40" y1="60" x2="636" y2="60" marker-end="url(#fig-tm)"/>
+<text class="fig-ts" x="636" y="42" text-anchor="end" dominant-baseline="central">時間</text>
+<g class="fig-gray"><rect x="40" y="80" width="105" height="56" rx="8"/><text class="fig-th" x="92" y="99" text-anchor="middle" dominant-baseline="central">作業</text><text class="fig-ts" x="92" y="119" text-anchor="middle" dominant-baseline="central">開始</text></g>
+<g class="fig-gray"><rect x="158" y="80" width="105" height="56" rx="8"/><text class="fig-th" x="210" y="99" text-anchor="middle" dominant-baseline="central">結果が付く</text><text class="fig-ts" x="210" y="119" text-anchor="middle" dominant-baseline="central">途中で</text></g>
+<g class="fig-gray"><rect x="276" y="80" width="105" height="56" rx="8"/><text class="fig-th" x="328" y="99" text-anchor="middle" dominant-baseline="central">差し替わる</text><text class="fig-ts" x="328" y="119" text-anchor="middle" dominant-baseline="central">やり直しで</text></g>
+<g class="fig-purple"><rect x="394" y="80" width="120" height="56" rx="8"/><text class="fig-th" x="454" y="99" text-anchor="middle" dominant-baseline="central">公開の</text><text class="fig-ts" x="454" y="119" text-anchor="middle" dominant-baseline="central">コマンド実行</text></g>
+<g class="fig-gray"><rect x="527" y="80" width="113" height="56" rx="8"/><text class="fig-th" x="583" y="99" text-anchor="middle" dominant-baseline="central">公開済み</text><text class="fig-ts" x="583" y="119" text-anchor="middle" dominant-baseline="central">取り消し困難</text></g>
+<line class="fig-arr" x1="60" y1="176" x2="60" y2="140" marker-end="url(#fig-tm)"/>
+<rect class="fig-box" x="40" y="180" width="190" height="56" rx="8"/>
+<text class="fig-th" x="135" y="199" text-anchor="middle" dominant-baseline="central">前の CI ゲート</text>
+<text class="fig-ts" x="135" y="219" text-anchor="middle" dominant-baseline="central">早すぎる（まだない）</text>
+<line class="fig-arr" x1="454" y1="176" x2="454" y2="140" marker-end="url(#fig-tm)"/>
+<g class="fig-teal"><rect x="350" y="180" width="208" height="56" rx="8"/><text class="fig-th" x="454" y="199" text-anchor="middle" dominant-baseline="central">PreToolUse フック</text><text class="fig-ts" x="454" y="219" text-anchor="middle" dominant-baseline="central">直前に、その時の状態</text></g>
+<line class="fig-arr" x1="620" y1="266" x2="620" y2="140" marker-end="url(#fig-tm)"/>
+<rect class="fig-box" x="450" y="270" width="190" height="56" rx="8"/>
+<text class="fig-th" x="545" y="289" text-anchor="middle" dominant-baseline="central">後の CI ゲート</text>
+<text class="fig-ts" x="545" y="309" text-anchor="middle" dominant-baseline="central">遅すぎる（もう出た）</text>
+<rect class="fig-box" x="40" y="270" width="300" height="56" rx="8" stroke-dasharray="4 3"/>
+<text class="fig-th" x="190" y="289" text-anchor="middle" dominant-baseline="central">permissions.deny</text>
+<text class="fig-ts" x="190" y="309" text-anchor="middle" dominant-baseline="central">形だけ見る。合格のときも止める</text>
+<text class="fig-ts" x="340" y="358" text-anchor="middle" dominant-baseline="central">紫は Claude が出す操作、緑は止める時点が合う仕組み</text>
+</svg>
+<figcaption>図 9　4 つの仕組みが確かめる時点。公開の直前に、その時点の状態を確かめられるのは、PreToolUse フックだけ。</figcaption>
+</figure>
+
+- **前の CI ゲート**：早すぎます。ステップの前には、結果がまだありません。運よく付いていても、作業の途中で不合格の結果に差し替わることがあります。
+- **後の CI ゲート**：遅すぎます。条件を満たさない公開が、いったん実行されてしまいます。
+- **`permissions.deny`**：権限ルールが見るのは、ツールとコマンドの形だけです。結果があるかは調べられません。公開のコマンドを拒否にすると、合格しているときの公開まで止まります。
+- **`PreToolUse` フック**：公開のコマンドを実行する直前に動き、フックのスクリプトがその時点の結果を調べ、条件を満たさなければ拒否します。
+
+公式ドキュメントで確かめたことは、次のとおりです。
+
+- `PreToolUse` は、ツールの呼び出しを処理する前に動く。`permissionDecision` を `"deny"` にすると、呼び出しは実行されない。理由（`permissionDecisionReason`）は Claude に届く（Hooks reference）。
+- フックの `"deny"` は、どの権限モードでも効く。`bypassPermissions` でも止まる（Automate workflows with hooks）。
+- Bash の権限ルールは、コマンドの文字列で照合する（Configure permissions）。
+- 決まったコマンドやパスなら権限ルールを使い、その時点で何が正しいかで決めるならコードで判定する、という分け方が、Claude Code の mods の文書にある。
+
+#### CI ゲートが合う場面
+
+CI ゲートは、前提がステップの外で、始まる前に決まっているときの手です。「lint やビルドに通っていなければ、Claude のレビューを始めない」は、前の CI ゲートで確実に守れます。問題文に「途中で付く」「差し替わる」のように、ステップの最中に状態が変わることが書かれていたら、CI ゲートでは足りないと読みます。
+
+#### 現場で、より確実にするなら
+
+ここからは、このサイトの分析です。
+
+- フックでコマンドの文字列を見て判定する場合、Claude が一致しない書き方で同じ操作をする余地が残ります。公式ドキュメントも、Bash の権限ルールについて同じ注意を書いています。
+- より確実にするなら、公開を専用のツールにして、ツールの中で結果を確かめ、生の公開コマンドは使えないようにします。上の「順番を守らせる 2 つの作り方」の、前提条件のゲートと同じ考え方です。
 ### 試験での見分け方
 
 1. 問題文に「確実に」「必ず」「強制する」「保証する」「確定的に」があるか。あれば、プロンプトを直す選択肢は外す。
@@ -1053,6 +1132,7 @@ Agent SDK では、サブエージェントの定義の `tools`（使えるツ�
 6. 止めたあとの次の手が決まりで決まっているなら、それもコードで行っているかを見る。理由の文で Claude に促すだけの選択肢は、次の手が Claude の判断になる。
 7. 問題文にログがあれば、各選択肢でログを 1 つずつ再生し、すべてのログが直るかを確かめる。ログは、Claude が何をどう読んで次に何をしたかを見せている。
 8. 最初の「〜で構築しています」で、土台を読む。Messages API なら検査はループの中、Agent SDK ならフックになる。
+9. 条件が、作業の途中で決まったり変わったりするなら、**操作の直前に、その時点の状態を確かめる仕組み**を選ぶ。CI ゲートは、ステップの前では早すぎ、後では遅すぎる。権限ルールは、コマンドの形しか見られない。
 
 ### 紛らわしいもの
 
@@ -1064,6 +1144,8 @@ Agent SDK では、サブエージェントの定義の `tools`（使えるツ�
 - **「確定的に」は、Claude の判断を通らない仕組みのこと。** ツールを渡すかどうかと、フックがこれに当たります。Agent SDK のターン数や費用の上限（`max_turns`、`max_budget_usd`）も同じです。プロンプトの指示は、どれだけ詳しくても、Claude への依頼です。
 - **「確実なら、フック」は、フックとプロンプトを比べたときの話。** 試験ガイドの 1.5 は、決定論的に守らせるフックと、確率的に守られるプロンプトの指示を比べています。比べる相手が、SDK に既製の設定（ターン数や費用の上限）や、ツールの権限なら、そちらのほうが確実なことがあります。
 - **フックは、動く時点が決まっている。** `PreToolUse` はツールが動く前、`PostToolUse` はツールが動いた後、`Stop` は Claude が応答を終えるときです。ツールの呼び出しが何百回も続いている間、`Stop` のフックは一度も動きません。そのため、費用の上限を守らせる用途には使えません（[1.1 の「Agent SDK では、ループの上限を設定で決める」](#agent-sdk-では、ループの上限を設定で決める)）。
+
+- **CI ゲートも、Claude の判断を通らない。** CI ゲートは、CI のステップとして動くコードです。フックと同じく確実ですが、見えるのはステップの前と後だけです。違いは確実さではなく、動く時点です。
 
 ## 1.4 人に引き継ぐときに渡すもの
 
@@ -1356,7 +1438,7 @@ Claude Code では、`claude -n <名前>` で始めるときに、または `/re
 <g class="fig-gray"><rect class="fig-box" x="300" y="160" width="350" height="72" rx="8"/><text class="fig-th" x="475" y="184" text-anchor="middle" dominant-baseline="central">fork（履歴をコピーして分岐）</text><text class="fig-ts" x="475" y="210" text-anchor="middle" dominant-baseline="central">新しい ID。中身は昨日の履歴のコピー</text></g>
 <g class="fig-teal"><rect x="300" y="290" width="350" height="92" rx="8"/><text class="fig-th" x="475" y="314" text-anchor="middle" dominant-baseline="central">新しいセッション＋構造化した要約</text><text class="fig-ts" x="475" y="340" text-anchor="middle" dominant-baseline="central">要約で選んだ判断だけを渡す</text><text class="fig-ts" x="475" y="362" text-anchor="middle" dominant-baseline="central">観測結果は、ツールを実行し直して取る</text></g>
 </svg>
-<figcaption>図 9　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
+<figcaption>図 10　昨日のセッションから続ける 3 つの方法。resume と fork は、古くなった観測結果も持ち込む。データが変わったあとは、緑の方法で、有効な判断だけを渡し、観測結果は取り直す。</figcaption>
 </figure>
 
 ### 試験での見分け方
@@ -1813,6 +1895,22 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="25"
+  question="社内 wiki の記事を書いて公開するエージェントを、Agent SDK で作っています。記事の公開は publish_article ツールで行います。公開してよいのは、その記事に法務の承認記録があるときだけで、例外はありません。承認記録は、エージェントの作業中に法務の担当者が付けたり、取り消したりします。まれに、承認記録のない記事が公開されていました。最も適切な変更はどれですか。"
+  :choices="['エージェントを起動する前に承認記録を確かめ、なければ起動しない', 'disallowedTools に publish_article を加え、承認記録がない間は使えないようにする', 'publish_article の呼び出しの直前に承認記録を確かめ、なければ拒否する PreToolUse のフックを加える', '公開のあと 5 分ごとに承認記録を確かめ、なければ記事を非公開に戻すジョブを動かす']"
+  answer="C"
+>
+
+承認記録は、作業の途中で付いたり、取り消されたりします。確かめるのは、公開する瞬間でなければなりません。
+
+- **A（誤り）**：早すぎます。起動したあとに承認が取り消されても、公開できてしまいます。起動の時点では、まだ承認がないこともあります。
+- **B（誤り）**：ツールの一覧は、承認記録の有無を見ません。外すと、承認があるときも公開できなくなります。
+- **C（正解）**：公開の直前に、その時点の承認記録を確かめて止めます。Claude の判断を通りません。
+- **D（誤り）**：遅すぎます。承認のない記事が、いったん公開されます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - エージェントループは、`stop_reason` が `"tool_use"` なら続け、`"end_turn"` なら終える。
@@ -1828,6 +1926,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - 互いに独立した仕事は、調整役が 1 つの応答で複数の Agent の呼び出しを出して、並列に任せる。システムプロンプトで「独立した操作は同時に呼ぶ」と伝える。モデルを速くしても、外に層を作っても、この代わりにはならない。並列の担当は互いの結果を見ないので、依頼の前提（年、範囲、指標）は、調整役が全員のプロンプトに書いて渡す。
 - 任せるときは、手順を 1 つずつ指示せず、目的と満たす基準（と返す形、担当の範囲）を渡す。探し方は担当が選ぶ。目標だけでは足りない。どの調べものでも使う心得は、担当の定義に書く。
 - 必ず守らせたい順番は、プロンプトではなく仕組みで守る。`PreToolUse` のフックで止めるか、専用のツールで先の手順の結果を必須にする。`PostToolUse` は実行の後なので、止められない。
+- 止められるかどうかは、フックかどうかではなく、動く時点と、その時点で見えるもので決まる。条件が作業の途中で決まったり変わったりするなら、操作の直前に動く `PreToolUse` フックで、その時点の状態を確かめる。CI ゲートはステップの前か後でしか動かず、権限ルールはコマンドの形しか見ない。
 - 複数のエージェントでは、危ない操作のツールを、確認を受け持つ役にだけ渡す（`tools`、`disallowedTools`）。渡されていないツールは、呼べない。フックと組み合わせると守りが 2 重になる。
 - 上限のある決まりは、決まりの単位（1 件の注文の合計など）で検査する。小さい単位の検査は、Claude が分けて呼べば通る。止めたあとの次の手（人のレビューへ回す）が決まっているなら、それもコードで行い、結果を Claude に伝える。Messages API ではループの中、Agent SDK では `PreToolUse` のフックに書く。
 - `PreToolUse` でも、拒否を返さなければ止まらない。終了コード 2 か、JSON の `permissionDecision: "deny"` で拒否し、理由を添えて Claude に伝える。終了コード 1 では、ふつう止まらない。
@@ -1867,7 +1966,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 | 1.4 | 処理の途中で人に引き継ぐための、構造化された引き継ぎの手順（顧客の詳細、根本原因の分析、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の要点、確認問題 9 |
 | 1.4 | 会話の記録を見られない人に引き継ぐときの、構造化した要約（顧客 ID、根本原因、返金額、推奨されるアクション） | （公式ドキュメントでは見つけていない） | 1.4「人に引き継ぐときに渡すもの」の例、試験での見分け方 |
 | 1.4 | 複数の懸案を含む要求を個別の項目に分け、共有のコンテキストを使って並行して調べ、1 つの解決策にまとめる | （公式ドキュメントでは見つけていない。Building effective agents は、並列の形（sectioning）の定義だけ） | 1.3「並列に任せるときは、依頼の前提を全員に渡す」、確認問題 19 |
-| 1.5 | ツールの呼び出しを実行前に横取りして、決まりに反するものを止める | Hooks reference | 1.4・1.5 の要点、「フックで止めて、理由を Claude に返す」、確認問題 6 |
+| 1.5 | ツールの呼び出しを実行前に横取りして、決まりに反するものを止める | Hooks reference（`PreToolUse` の `deny`）、Automate workflows with hooks（`deny` はどの権限モードでも効く）、Configure permissions（Bash のルールはコマンドの文字列で照合する） | 1.4・1.5 の要点、「フックで止めて、理由を Claude に返す」、確認問題 6、「止める時点を、条件が決まる時点に合わせる」、図 9、確認問題 25 |
 | 1.5 | 決まりに反する操作（例：500 ドルを超える返金）を止め、別の流れ（例：人へのエスカレーション）にリダイレクトする | Agent SDK の Hooks（`tool_input`、`permissionDecision: "deny"`、MCP のツールの matcher）、Prompting best practices（テストを通すことに力を入れすぎる、安全確認を迂回しない）。検査の単位をそろえることは、公式ドキュメントでは見つけていない | 1.4・1.5「止めたあとの次の手と、検査の単位」、図 7・8、確認問題 17 |
 | 1.5 | 必ず守らせるにはフック、たいてい守られればよいならプロンプト | Memory、Hooks reference、Agent SDK の Hooks（`Stop` が動く時点、`continue: false` でターンを終える） | 1.4・1.5 の試験での見分け方、紛らわしいもの、1.1「止まったあとも、コードで必ず閉じる」 |
 | 1.5（2.3 にも関係） | 決まりに反する呼び出しを、実行前に止める。エージェントごとに、役割に必要なツールだけを渡す | Agent SDK の Subagents（`tools`、`disallowedTools`）、Configure permissions（フックは権限の評価より先に動く）、Automate workflows with hooks（`bypassPermissions` でも拒否は効く） | 1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」、確認問題 7 |
@@ -1900,6 +1999,7 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference#agent-tool-behavior)（Agent ツールは別の文脈で起動し、結果を親の会話に返す）
 - [Prompt caching（Claude Code Docs）](https://code.claude.com/docs/en/prompt-caching#subagents-and-the-cache)（サブエージェントは親のキャッシュを読まない。フォークは読む）
 - [Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)
+- [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#bash-rule-limits)（Bash のルールは、コマンドの文字列で照合する）
 - [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide#hooks-and-permission-modes)
 - [How we built our multi-agent research system（Anthropic）](https://www.anthropic.com/engineering/multi-agent-research-system)
 - [Agent SDK overview（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/overview)（Agent SDK、Client SDK、CLI、Managed Agents の違い）
@@ -1913,4 +2013,4 @@ ID は記録を指す番号で、記録は、作ったマシンにしかあり�
 |---|---|
 | 最終確認日 | 2026 年 12 月 17 日 |
 | 検証の状況 | 試験ガイドと公式ドキュメントの内容をもとに書いている。セッションの再開と分岐は、手では試していない |
-| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析 |
+| 追記 | 2026 年 12 月 19 日。1.1 の節（ツールの結果の返し方、図 1・2、確認問題 3）を、試験ガイドの 1.1 と、上の「Handle tool calls」「Parallel tool use」で確かめて足した。並列のツール呼び出しは、手では試していない。2026 年 12 月 20 日。1.4・1.5 の節と確認問題 4 を、試験ガイドの 1.4 と 1.5、上の「Hooks reference」「How Claude remembers your project」で確かめて足した。フックは、手では試していない。同じ日に、1.2 の節と確認問題 5 を、試験ガイドの 1.2 と 2.3、上の「How we built our multi-agent research system」で確かめて足した。複数のエージェントのしくみは、手では試していない。また、1.4・1.5 の「フックで止めて、理由を Claude に返す」と確認問題 6 を、試験ガイドの 1.5 と、上の「Hooks reference」で確かめて足した。終了コードや `permissionDecision` は、試験ガイドには書かれていない。手では試していない。2026 年 12 月 21 日。1.4・1.5 の「複数のエージェントでは、ツールを渡す相手も絞る」と確認問題 7 を、試験ガイドの 1.5 と 2.3、上の「Subagents in the SDK」「Configure permissions」「Automate workflows with hooks」で確かめて足した。手では試していない。同じ日に、1.3 の節と確認問題 8 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「Use Claude Code features in the SDK」「Create custom subagents」で確かめて足した。例のコードは、手では動かしていない。同じ日に、1.4 の「人に引き継ぐときに渡すもの」と確認問題 9 を、試験ガイドの 1.4 で確かめて足した。上の「Customer support agent」も見たが、人への引き継ぎは、うまく回せているかを測る観点として書かれているだけで、渡す中身は見つけていない。引き継ぎの項目の例は、このサイトで作ったもの。同じ日に、1.3 の「独立した仕事は、1 つの応答でまとめて任せる」と確認問題 10 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」「How the agent loop works」「Prompting best practices」で確かめて足した。並列の起動は、手では試していない。同じ日に、1.1 の「`stop_reason` の値と、それぞれの対処」と確認問題 11 を、試験ガイドの 1.1 と、上の「Stop reasons and fallback」で確かめて足した。手では試していない。同じ日に、1.6 の節と確認問題 12 を、試験ガイドの 1.6 と、上の「Building effective agents」「Prompting best practices」で確かめて足した。コードレビューの流れとプロンプトは、このサイトで作った例で、手では動かしていない。2026 年 12 月 22 日。1.3 の「サブエージェントが受け取るもの、受け取らないもの」と確認問題 13 を、試験ガイドの 1.3 と、上の「Subagents in the SDK」で確かめて足した。手では試していない。同じ日に、1.7 の要点（セッションが保存するのは会話で、ファイルではない）、「セッション ID が無効になるとき」、紛らわしいもの、用語の表（セッション ID、セッションストア）、確認問題 14 を、試験ガイドの 1.7 と、上の「Work with sessions」「Manage sessions」「Settings reference」で確かめて足した。手では試していない。2026 年 12 月 22 日。1.1 の「Agent SDK では、ループの上限を設定で決める」、1.4・1.5 の試験での見分け方と紛らわしいもの（フックが動く時点）、用語の表（ターン、上限、`ResultMessage`）、確認問題 15 を、試験ガイドの 1.1・1.5 と、上の「How the agent loop works」「Intercept and control agent behavior with hooks」で確かめて足した。コードの例は、このサイトで作ったもので、手では試していない。2026 年 12 月 23 日。1.4・1.5 の「止めたあとの次の手と、検査の単位」（図 6・7）、試験での見分け方（5〜8）、紛らわしいもの（2.2 との違い、`tool_choice` の強制）、確認問題 17 を、試験ガイドの 1.4・1.5・2.2 と、上の「Intercept and control agent behavior with hooks」「Prompting best practices」で確かめて足した。1.7 の図の番号を 3 から 5 に直した。コードの例は、このサイトで作ったもので、手では試していない。同じ日に、1.7 の試験での見分け方（用件の中心の値が古くなったとき）、紛らわしいもの（ツールの結果だけを消す、再開してから呼び直す）、構造化した要約の例（状態に時点を付ける）、試験ガイドとの対応の 1.7 の行、確認問題 16 を、試験ガイドの 1.7 と、上の「Work with sessions」「Handle tool calls」で確かめて足した。要約の状態に時点を付ける点は、一般的な実務の話。手では試していない。2026 年 12 月 23 日。1.1 の「試験での見分け方」に、`Stop` フックが引っ掛けの選択肢になりやすいことと、分野 3 の「終わらない実行を止める」へのリンクを足した。同じ日、1.4 の「人に引き継ぐときに渡すもの」から、分野 5 の 5.2 の節へのリンクを足した。同じ日に、1.3 の「どこで落ちたかをたどる」、試験での見分け方の 1 項目、確認問題 18 を、試験ガイドの 1.3・5.6 と、上の「Subagents in the SDK」（fork でないサブエージェントには、ファイルパスなど必要なものを Agent ツールのプロンプトに書く）で確かめて足した。落ちた場所ごとの直し方の表は、このサイトで整理したもの。2026 年 12 月 23 日。1.1 の「ツールの定義と実装は、どこにあるか」（図 3・4、同じところと違うところ）を、上の Handle tool calls、How the agent loop works、Agent SDK overview、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 3〜5 を図 5〜7 に番号を振り直した。経費の明細の例は、このサイトで作ったもので、手では動かしていない。2026 年 12 月 24 日。1.3 の「並列に任せるときは、依頼の前提を全員に渡す」、見分け方の 1 項目、確認問題 19 を、試験ガイドの 1.3・1.4 と、上の Subagents in the SDK、Building effective agents で確かめて足した。担当に使った前提を返させる案は、一般的な作り方の話。中古マンションと家族旅行の例は、このサイトで作ったもの。同じ日に、1.6 の「オープンエンドな依頼だと気づく手がかり」「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」、見分け方と紛らわしいものの 1 項目ずつ、用語の表（オープンエンド、コードベース、レガシーコード、結合）、確認問題 20 を、試験ガイドの 1.6・2.5 と、上の Building effective agents で確かめて足した。「まず構造を調べる」という手順は、Building effective agents には書かれていない。テストのない古いコードへのテストの足し方は、一般的な作り方の話。同じ日に、1.1 の「止まったあとも、コードで必ず閉じる」、見分け方の 1 項目、確認問題 21 を、試験ガイドの 1.1・1.4・1.5 と、上の How the agent loop works（Handle the result）、Agent SDK の Hooks で確かめて足した。閉じたかどうかを実際の状態で判断すること、二重の引き継ぎを避けることは、一般的な作り方の話。コードの例は、このサイトで作ったもので、手では動かしていない。同じ日に、1.6 の「「最初に」と聞かれたら、1 段目の「構造の把握」を選ぶ」に、分野 2 の 2.5 との探す単位の違いと、そこへのリンクを足した。同じ日に、1.6 の「レビューで、見るファイルを前もって決められないとき」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 1.6・2.5・3.6・4.6 と、Claude Code Docs の Run Claude Code programmatically（`-p`、`--allowedTools`）、CLI reference（`--max-turns`）、Tools reference（Grep と Glob の既定）で確かめて足した。結合テストで守る点は、一般的な作り方の話。配送料と通知の例は、このサイトで作ったもの。2026 年 12 月 24 日、1.3 の「手順ではなく、目的と基準を渡す」、図 5、紛らわしいものの 1 項目、確認問題 23 を、試験ガイドの 1.3 と How we built our multi-agent research system で確かめて足した。これに合わせて、それまでの図 5〜7 を図 6〜8 にした。包装材と文献検索の例は、このサイトで作ったもの。心得を担当の定義に、目的と基準を依頼文に置く分け方は、このサイトの整理。2026 年 12 月 25 日、1.2 の「毎回、全部の担当を通さない」、図 5、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 24 を、試験ガイドの 1.2・1.3 と、上の Tools reference、Subagents in the SDK、Prompt caching、Create custom subagents で確かめて足した。これに合わせて、それまでの図 5〜8 を図 6〜9 にした。旅行の計画と採用の例は、このサイトで作ったもの。自分で答えるか任せるかの見分け方は、一般的な作り方とこのサイトの分析。同じ日に、1.4・1.5 の「止める時点を、条件が決まる時点に合わせる」、図 9、用語の表の 1 行、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 1.4・1.5 と、上の Hooks reference、Automate workflows with hooks、Configure permissions で確かめて足した。これに合わせて、それまでの図 9 を図 10 にした。パッケージの公開と社内 wiki の例は、このサイトで作ったもの。CI ゲートは CI の一般的な用語。専用のツールにする直し方は、このサイトの分析 |
