@@ -22,6 +22,7 @@ MCP（Model Context Protocol）は、Claude などの AI のアプリに、外�
 | tool description | ツールの説明 | ツールが何をするか、いつ使うかを書いた文章。Claude はこれを読んでツールを選ぶ |
 | input schema | 入力のスキーマ | ツールが受け取る引数の名前、種類、必須かどうかを、JSON スキーマで表したもの |
 | resource | リソース | サーバーが公開する、読むためのデータ（文書の一覧、ファイルの中身など） |
+| capability | 機能の宣言 | サーバーが、対応する機能（`tools`、`resources`、`prompts` など）をクライアントに伝えること。宣言した機能だけが使われる |
 | resource template | リソースのテンプレート | `docs://documents/{doc_id}` のように、一部を変数にしたリソースの住所 |
 | prompt | プロンプト | サーバーが用意する、決まった頼み方のひな形。利用者が選んで使う |
 | `isError` | （エラーの印） | ツールの結果に付ける印。`true` なら、ツールの実行が失敗したことを表す |
@@ -977,6 +978,7 @@ claude mcp add --scope project サーバーの名前 -- 起動のコマンド
 - 「既定のコマンドで追加した」「ほかの人には見えない」とあれば、原因はローカルの範囲。直すのはプロジェクトの範囲で、利用者の範囲ではない。
 - 「チームで共有したい」なら `.mcp.json`、「自分だけで試したい」なら `~/.claude.json` を選ぶ。
 - 「秘密の値をコミットしたくない」なら、環境変数の展開を選ぶ。値をそのまま書く選択肢や、各自が手で設定ファイルを直す選択肢は誤り。
+- 「一覧を見せる」「選んだものだけ添付する」「Claude に探させない」とあれば、要望を主語に直す。ホストが見せて利用者が選ぶならリソース、Claude が判断して呼ぶならツール、利用者がコマンドで起動するならプロンプト。
 
 ### 複数の MCP サーバーを、同時につなぐ
 
@@ -1189,6 +1191,83 @@ disallowedTools:
   - 試験で問題になるのは運用の費用ではありません。困りごとを直接解いているか、余計な作り替えをしていないか、ほかの設計の原則を壊していないかです。
   - 見せるツールを 1 つにまとめると、Claude が使い分けにくくなり、ツールを渡された担当は全員が全部のサービスに届きます。
 - **サーバーを 1 つにまとめても、ツールを分けて見せるなら、話は別。** Claude Code では、`disallowedTools` に `mcp__サーバー名__ツール名` と書いて、ツールを 1 つずつ外すこともできます。
+- **プロンプトの中身に、資料を入れることはできる。** MCP のプロンプトが返す指示文には、リソースの中身を埋め込めます。それでも、起動するのは利用者のコマンドで、役割は定型の依頼です。資料の一覧を見せて選ばせる役は、リソースです。
+
+### 探らせずに、選ばせる：資料の一覧をリソースで見せる
+
+試験ガイドの 2.4 は、課題の要約、文書の階層、データベースのスキーマのような情報をリソースとして見せると、探るためのツールの呼び出しが要らなくなる、としています。ここでは、要望から 3 つの基本要素のどれを選ぶかを、順に見ます。
+
+データ分析のチームが、自前のチャットのアプリ（ホスト）に、MCP サーバーで社内の資料をつなぐとします（説明のための例です）。資料は、指標の定義書、テーブルの定義、集計の手順書です。要望は次の 3 つです。
+
+- アプリの画面に、資料の一覧を出して、見て回れるようにしたい。
+- 必要なときだけ、選んだ資料を会話に添付したい。
+- 何があるかを調べるためだけに、Claude がツールの呼び出しにターンを使うのは避けたい。
+
+#### 要望を、主語に直す
+
+3 つの基本要素は、「だれが使うと決めるか」で分かれています（[MCP の 3 つの基本要素](#mcp-の-3-つの基本要素)）。そこで、要望を主語のある文に直します。
+
+1. 一覧を見せる → **ホスト**が見せる。
+2. 選んで添付する → **利用者**が選び、**ホスト**が添付する。
+3. 探すためにターンを使わない → **Claude（モデル）に**は決めさせない。
+
+ホストが決める基本要素は、リソースだけです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 330" role="img" aria-labelledby="fig-rs-title">
+<title id="fig-rs-title">上の段はリソース。ホストが resources/list で一覧を受け取って画面に出し、利用者が選び、ホストが resources/read で読んで添付し、Claude は添付を読んで答える。下の段は一覧のツール。Claude が一覧のツールを呼び、次に文書のツールを呼び、そのあとで答える。探すために 2 回のターンを使う</title>
+<defs><marker id="fig-rs" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<text class="fig-th" x="10" y="30" dominant-baseline="central">リソース：ホストが一覧を見せ、利用者が選ぶ</text>
+<g class="fig-teal"><rect x="10" y="50" width="116" height="64" rx="8"/><text class="fig-th" x="68" y="72" text-anchor="middle" dominant-baseline="central">ホスト</text><text class="fig-ts" x="68" y="94" text-anchor="middle" dominant-baseline="central">resources/list</text></g>
+<g class="fig-teal"><rect x="146" y="50" width="116" height="64" rx="8"/><text class="fig-th" x="204" y="72" text-anchor="middle" dominant-baseline="central">ホスト</text><text class="fig-ts" x="204" y="94" text-anchor="middle" dominant-baseline="central">画面に一覧</text></g>
+<g class="fig-gray"><rect x="282" y="50" width="116" height="64" rx="8"/><text class="fig-th" x="340" y="72" text-anchor="middle" dominant-baseline="central">利用者</text><text class="fig-ts" x="340" y="94" text-anchor="middle" dominant-baseline="central">資料を選ぶ</text></g>
+<g class="fig-teal"><rect x="418" y="50" width="116" height="64" rx="8"/><text class="fig-th" x="476" y="72" text-anchor="middle" dominant-baseline="central">ホスト</text><text class="fig-ts" x="476" y="94" text-anchor="middle" dominant-baseline="central">resources/read</text></g>
+<g class="fig-purple"><rect x="554" y="50" width="116" height="64" rx="8"/><text class="fig-th" x="612" y="72" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="612" y="94" text-anchor="middle" dominant-baseline="central">添付を読み答える</text></g>
+<line class="fig-arr" x1="128" y1="82" x2="144" y2="82" marker-end="url(#fig-rs)"/>
+<line class="fig-arr" x1="264" y1="82" x2="280" y2="82" marker-end="url(#fig-rs)"/>
+<line class="fig-arr" x1="400" y1="82" x2="416" y2="82" marker-end="url(#fig-rs)"/>
+<line class="fig-arr" x1="536" y1="82" x2="552" y2="82" marker-end="url(#fig-rs)"/>
+<text class="fig-ts" x="10" y="140" dominant-baseline="central">Claude のツールの呼び出し：0 回</text>
+<text class="fig-th" x="10" y="190" dominant-baseline="central">一覧のツール：Claude が探す</text>
+<g class="fig-purple"><rect x="10" y="210" width="188" height="64" rx="8"/><text class="fig-th" x="104" y="232" text-anchor="middle" dominant-baseline="central">Claude（ターン 1）</text><text class="fig-ts" x="104" y="254" text-anchor="middle" dominant-baseline="central">一覧のツールを呼ぶ</text></g>
+<g class="fig-purple"><rect x="246" y="210" width="188" height="64" rx="8"/><text class="fig-th" x="340" y="232" text-anchor="middle" dominant-baseline="central">Claude（ターン 2）</text><text class="fig-ts" x="340" y="254" text-anchor="middle" dominant-baseline="central">文書のツールを呼ぶ</text></g>
+<g class="fig-purple"><rect x="482" y="210" width="188" height="64" rx="8"/><text class="fig-th" x="576" y="232" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="576" y="254" text-anchor="middle" dominant-baseline="central">ようやく答える</text></g>
+<line class="fig-arr" x1="200" y1="242" x2="244" y2="242" marker-end="url(#fig-rs)"/>
+<line class="fig-arr" x1="436" y1="242" x2="480" y2="242" marker-end="url(#fig-rs)"/>
+<text class="fig-ts" x="10" y="300" dominant-baseline="central">利用者の画面には、一覧が出ない。探すターンが、作りに組み込まれる</text>
+</svg>
+<figcaption>図 10　資料の一覧を見せる 2 つの作り方。リソースなら、Claude は探すための呼び出しをしない。緑はホスト、紫は Claude。</figcaption>
+</figure>
+
+#### 4 つの作り方を比べる
+
+- **資料の一覧を返すツールを足し、最初に呼ばせる（×）**
+  - ツールは、Claude が呼ぶと判断して動くものです。一覧を取るのも文書を取るのも、Claude の呼び出しになります。探すためのターンが、そのまま作りになります（図 10 の下の段）。
+  - 一覧は Claude に届くだけで、利用者が見て回れる画面にはなりません。
+  - Claude 自身に資料を探させたい場面なら、正しい作り方です。
+- **資料ごとにプロンプトを作り、スラッシュコマンドで本文を入れる（×）**
+  - プロンプトは、利用者が起動する定型の依頼のテンプレートです。資料を並べて見せる仕組みではありません。
+  - 資料が 100 件なら、コマンドも 100 個になります。資料が増えるたびに、サーバーにコマンドを足すことになります。
+  - 利用者が起動するので、Claude は探しません。その点では要望に合って見えますが、「資料の一覧」はデータの一覧で、プロンプトの一覧（コマンドの一覧）とは役割が違います。
+- **資料の目録を `CLAUDE.md` に写し、Claude に資料の名前を尋ねさせる（×）**
+  - `CLAUDE.md` はセッションのたびに読み込まれます。資料を使わない会話にも、目録が毎回入ります。
+  - 資料が変わるたびに、手で写し直すことになります。
+  - 尋ねるのは Claude です。ホストの一覧から利用者が選ぶ、という要望とは主語が違い、尋ねて答えるぶんのやり取りも増えます。
+- **サーバーが `resources` を宣言し、`resources/list` で一覧、`resources/read` で読む（○）**
+  - ホストが一覧を受け取って画面に出し、利用者が選んだものだけを読んで添付します。Claude は、探すための呼び出しをしません（図 10 の上の段）。
+
+#### 公式ドキュメントで確かめたこと
+
+- MCP の仕様（2026-07-28 版）の Server Features の概要は、プロンプトを利用者が、リソースをアプリが、ツールをモデルが制御するもの、と並べている。
+- Resources のページは、リソースはアプリ主導で、ホストのアプリがどう取り込むかを決める、としている。ホストの作り方の例として、木の形や一覧の画面で明示的に選ばせる方法、検索や絞り込み、経験則やモデルの選択による自動の取り込みを挙げ、決まった操作の形は定めていない。
+- Prompts のページは、利用者が制御するとは、中身を書く人ではなく、いつ使うかを決める人のことだ、としている。
+- Claude Code では、プロンプトに `@` を打つと、つないだサーバーのリソースがファイルと並んで候補に出て、選ぶと添付される。MCP のプロンプトは、`/mcp__サーバー名__プロンプト名` のコマンドになる（Connect Claude Code to tools via MCP）。
+
+#### 現場では
+
+- 公式ドキュメントで確かめたこと：Claude Code は、サーバーがリソースに対応していれば、リソースの一覧を見るツールと読むツールも Claude に渡す。利用者が `@` で選ぶ道に加えて、Claude が自分で読む道もある。
+- ここからは、このサイトの分析です。どの道を開けるかは、ホストを作る側が決められます。「利用者が選ぶ」が要望なら、リソースで一覧を見せて選ばせます。
+- 資料が多いなら、`docs://metrics/{name}` のようなリソースのテンプレートを使うと、資料ごとに登録しなくて済みます。
 
 ## 2.5 組み込みのツールの使い分け
 
@@ -2026,10 +2105,27 @@ Edit は、`old_string` の文字列をそのまま探します。
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="25"
+  question="法務チームが、自前のチャットのアプリに、契約書のひな形と条項の文例を扱う MCP サーバーをつなごうとしています。要望は、アプリの画面でひな形の一覧を見られること、選んだひな形だけを会話に添付できること、何があるかを調べるために Claude がツールを呼ぶ回数を増やさないこと、です。最も適切な設計はどれですか。"
+  :choices="['ひな形の一覧を返すツールと、1 件を返すツールを作り、システムプロンプトで最初に一覧のツールを呼ぶよう指示する', 'サーバーで resources を宣言し、アプリが resources/list で一覧を出し、選ばれたものを resources/read で読んで添付する', 'ひな形ごとに MCP のプロンプトを作り、利用者がコマンドを実行すると本文が入るようにする', 'ひな形の名前の一覧をシステムプロンプトに書き、Claude が利用者にどれを使うか尋ねるようにする']"
+  answer="B"
+>
+
+要望を主語に直すと、一覧を見せるのはアプリ（ホスト）、選ぶのは利用者、Claude には探させない、です。
+
+- **A（誤り）**：ツールは Claude が呼ぶものです。一覧を調べるための呼び出しが、作りに組み込まれます。一覧は、利用者の画面にも出ません。
+- **B（正解）**：ホストが一覧を見せ、利用者が選んだものだけを添付します。Claude は探すための呼び出しをしません。
+- **C（誤り）**：プロンプトは定型の依頼のテンプレートです。ひな形が増えるたびにコマンドが増え、ひな形の一覧を見て回る画面にもなりません。
+- **D（誤り）**：一覧が毎回の会話に入り、ひな形が変わるたびに書き直しが要ります。尋ねるのは Claude で、画面の一覧から選ぶ作りではありません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 大きなリポジトリで識別子が大量に出るときは、パスで絞る（Glob）→ 中身で探す（Grep）→ 必要なものだけ読む（Read）の順に狭める。最初の道具は、手がかりが名前と中身のどちらにはっきり出ているかで選ぶ。
 - MCP の基本要素は、ツール（モデルが決める）、リソース（アプリが決める）、プロンプト（利用者が決める）の 3 つ。
+- 「ホストが一覧を見せ、利用者が選んだものだけ添付し、Claude に探させない」なら、サーバーで `resources` を宣言し、`resources/list` で一覧、`resources/read` で読む。一覧のツールは Claude の探すターンを生み、プロンプトは利用者が起動する定型の依頼、`CLAUDE.md` は毎回読み込まれる。
 - ツールの説明は、`tools/list` でクライアントに届き、Claude への依頼に付けて送られる。Claude が見られるのは、名前、説明、入力のスキーマだけ。
 - Claude がツールを選ぶ主な手がかりは説明。何をするか、いつ使うか、ほかのツールとの違いまで書く。役割の重なるツールは、名前と説明を直すか、目的ごとに分ける。似たツールの取り違えは、原因（説明の不足、説明の重なり、依頼のあいまいさ、数の多さ）で対処を選ぶ。公式ドキュメントの「関連する操作を少数のツールにまとめる」は試験ガイドになく、判断がパラメータに移るだけではないか、という疑問が残る。
 - 一覧を返すツールと、その中の 1 件を処理するツールを組み合わせるときは、一覧の中の位置ではなく、意味があって変わらない識別子（申請番号など）で受け渡す。位置の意味は、どの一覧か、並び順、一覧の中身で変わる。並び順だけ、どの一覧かだけを止める直し方では、ほかの原因が残る。
@@ -2073,7 +2169,7 @@ Edit は、`old_string` の文字列をそのまま探します。
 | 2.3 | （知識 3・スキル 1・スキル 4・5 の組み合わせ）役割の違う処理をステップに分けて必要なツールだけを渡し、決まった形で返すステップでは `tool_choice` でツールを指定する | Define tools（説明は最も大事な要素。`tool_choice` の 4 つの値。`any` と `tool` が使えないモデルと、その代わり。`auto` で頼んでも呼ばずに答えることがある）、Strict tool use（入力の形）、Structured outputs（応答の形） | 2.3 の「困りごとが 2 つあるとき」、確認問題 18 |
 | 2.4 | `.mcp.json`（プロジェクト）と `~/.claude.json`（利用者）の使い分け | Claude Code の MCP、MCP quickstart（範囲ごとの保存先。ローカルが既定） | 2.4（「ほかの人には見えない」ときの見分け方）、確認問題 8 |
 | 2.4 | `.mcp.json` での環境変数の展開 | Claude Code の MCP | 2.4 |
-| 2.4 | 使えるデータの一覧を、リソースとして公開する | MCP の仕様（Resources） | MCP の 3 つの基本要素、2.4 |
+| 2.4 | 使えるデータの一覧を、リソースとして公開する | MCP の仕様（Resources、Server Features の概要。2026-07-28 版）、Claude Code の MCP（`@` でリソースを添付、プロンプトはコマンド） | MCP の 3 つの基本要素、2.4、2.4「探らせずに、選ばせる：資料の一覧をリソースで見せる」、図 10、確認問題 25 |
 | 2.4 | 設定したすべての MCP サーバーのツールが、接続したときに見つかり、同時に使える | MCP の Architecture（サーバーごとにクライアント、unified tool registry、呼び出しを適切なサーバーへ振り分ける、stdio と Streamable HTTP）、Create custom subagents と Subagents in the SDK（`mcpServers`、`disallowedTools`）、Agent SDK の Connect to external tools with MCP（開始時に接続、`pending`、ツールの名前）、Agent SDK の Tool search（既定で有効、最大 5 個） | 2.4「複数の MCP サーバーを、同時につなぐ」「いつ、誰が、ツールの一覧を取るか」、図 9、確認問題 12、23 |
 | 2.4 | 既にある MCP サーバーを先に使い、自作はチーム固有のものに限る | （公式ドキュメントでは見つけていない） | 2.4、2.4「複数の MCP サーバーを、同時につなぐ」の見分け方 |
 | 2.5 | Grep は中身、Glob は名前の形で探す | Tools reference | 2.5 |
@@ -2107,6 +2203,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 - [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)
 - [Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Model Context Protocol の仕様（2026-07-28 版）：Server Features の概要](https://modelcontextprotocol.io/specification/2026-07-28/server/index)、[Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)、[Prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts)（だれが制御するか、ホストの作り方の例）
 - [Architecture overview（Model Context Protocol、2026-07-28 版）](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（`mcpServers` の名前の参照とインライン）と [Subagents in the SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`AgentDefinition` の `mcpServers`、`disallowedTools`）
 - [Connect to external tools with MCP（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/mcp)（Connection timing：開始時に接続、`pending`。ツールの名前）
@@ -2117,7 +2214,7 @@ Claude Academy の「[Model Context Protocol入門](https://academy.claude.com/j
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 5 日 |
-| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 3〜6）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 7、図 8）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した。2.2 の「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、用語の表（バックオフ）、確認問題 15 を、試験ガイドの 2.2 と Claude API errors で確かめて足した。find_booking の例は、このサイトで作ったもの。同じ日に、2.1 の「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」と確認問題 16 を、試験ガイドの 2.1・2.3・4.2 と Define tools で確かめて足した。「残る疑問」は資料で確かめられなかった点で、結論は出していない。宿泊予約とヘルプデスクの例は、このサイトで作ったもの。同じ日に、2.4 の見分け方の「ツールを 1 つにまとめる選択肢は、疑う」を、別々のサービスや役割のツールの話に限る書き方に直した。2026 年 12 月 23 日。2.5 の「大きなリポジトリでは、パスで絞ってから中身を探す」、見分け方の 1 項目、確認問題 17 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。2026 年 12 月 23 日。2.3 の「困りごとが 2 つあるとき：ステップを分け、それぞれを仕組みで決める」（何をどこまで保証するか、「残す」という制約の読み方）、見分け方の 1 項目、確認問題 18 を、試験ガイドの 2.3 と、上の Define tools、Strict tool use、Structured outputs で確かめて足した。同じ日に、2.2 の「失敗したときのふるまいがばらばらなら、エラーの返し方を疑う」（「存在しない」は、エラーか 0 件か、実際の現場では）、見分け方の 1 項目、確認問題 19 を、試験ガイドの 2.2 と、上の Handle tool calls、MCP の仕様（Tools）で確かめて足した。番号を指定するツールで「存在しない」をどちらで返すべきかは、資料で確かめられなかった。部品の在庫と図書館の例は、このサイトで作ったもの。同じ日に、2.2 の「スキーマに合うのに、検証で拒否されたとき」（図 2、`tool_result` の例、ほかの返し方が外れる理由、やり直させるかの見分け方、やり直しの上限）、見分け方の 1 項目、確認問題 20 を、試験ガイドの 2.2・4.4 と、上の Handle tool calls、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 1〜6 を図 2〜7 に番号を振り直した。上限まで直らなかったときの終え方は、一般的な作り方の話。経費と発注の例は、このサイトで作ったもの。同じ日に、2.1 の「前のツールの出力を、次のツールの入力に使うとき：変わらない識別子で受け渡す」（図 1、番号の意味を変える 3 つのこと、直し方の比べ方、公式ドキュメントの勧め、ツールの相手の読み分け、実際の現場では）、見分け方の 1 項目、確認問題 21 を、試験ガイドの 2.1 と、上の Define tools で確かめて足した。これに合わせて、それまでの図 1〜7 を図 2〜8 に番号を振り直した。実際の現場の話は、一般的な作り方の話。休暇の申請と修理の受付の例は、このサイトで作ったもの。2026 年 12 月 24 日。2.5 の「別の名前で公開された関数の呼び出し元を、漏れなく探す」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。名前を 1 回の検索にまとめる書き方は、Grep が ripgrep の正規表現を使うことからの推測で、手では試していない。正解の方法の限界は、一般的な話。税の計算と配送料の例は、このサイトで作ったもの。import の 2 つの書き方は、Python の書き方の一般的な説明。2026 年 12 月 24 日。2.4 の「いつ、誰が、ツールの一覧を取るか」、図 9、見分け方の 1 項目、確認問題 23 を、試験ガイドの 2.4 と、上の Agent SDK の「Connect to external tools with MCP」「Tool search」で確かめて足した。開発チームの例と経費精算の例、図のツールの名前は、このサイトで作ったもの。2026 年 12 月 24 日。2.2 の「材料が届いているのに、ふるまいがばらばらなとき」、見分け方の 1 項目、確認問題 24 を、試験ガイドの 1.4・2.2・5.3 と、上の Handle tool calls で確かめて足した。論文と特許の例は、このサイトで作ったもの。選択肢にほかの手が出たときの選び方は、このサイトの判断 |
+| 追記 | 2026 年 12 月 17 日。2.3 の「図で見る」（図 3〜6）、用語の表（`tool_use`、`tool_result`、クライアントツール、サーバーツール）、2.3 の「紛らわしいもの」（`tool_choice` とツールを実行する人、バッチ処理とツール）、確認問題 5 を、試験ガイドの 4.5 と、上の「Tool use with Claude」「Batch processing」で確かめて足した。2026 年 12 月 20 日。2.2 の「サブエージェントの失敗を、調整役にどう伝えるか」と確認問題 6 を、試験ガイドの 2.2 と 5.3 をもとに足した。担当が別のコンテキストで動くことと、やり直しの仕組みを組み合わせることは、上の「How we built our multi-agent research system」で確かめた。同じ日に、2.2 の「入力のエラーは、直し方まで書いて返す」と確認問題 7 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Writing effective tools for agents」、[MCP の仕様（2026-07-28 版）の Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) をもとに足した。この節の JSON の例は、手では試していない。2026 年 12 月 21 日。2.4 の「「ほかの人には見えない」ときの見分け方」と確認問題 8 と、プレースホルダー、`.mcp.json` の説明を、試験ガイドの 2.4 と、Claude Code の [MCP](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)、[MCP quickstart](https://code.claude.com/docs/en/mcp-quickstart#find-your-configuration-on-disk)、[Debug your configuration](https://code.claude.com/docs/en/debug-your-config#check-common-causes)（`.claude/` の中に置くと読み込まれない）で確かめて足した。同じ日に、2.1 の「ツールの説明とは、どこに書かれ、どう Claude に届くか」「例：組み込みのツールに、MCP のツールが負けるとき」と確認問題 9 を、試験ガイドの 2.1・2.4 と、Define tools、MCP の仕様（Tools）で確かめて足した。説明の書き直しの例は、手では試していない。同じ日に、2.3 の紛らわしいものに、強制が拒否されるモデルでの代わりの方法と、`tool_choice` は仕事をするエージェントを変えないことを、Thinking with tool use（Claude API Docs）と分野 1 の 1.3 の確認をもとに足した。同じ日に、2.3 の見分け方（入力ごとにツールが要るかどうかが変わるなら `auto`）、紛らわしいもの（ツールを呼ばせない 3 つの方法、`auto` の判断の材料）、確認問題 10 を、試験ガイドの 2.3 と Define tools で確かめて足した。同じ日に、2.3 の「ツールが多すぎて、絞れないとき（ツール検索ツール）」、用語の表（ツール検索ツール、`defer_loading`）、紛らわしいもの（プロンプトキャッシュ）、確認問題 11 を、上の Tool search tool で確かめて足した。ツール検索ツールは試験ガイドにはない。手では試していない。2026 年 12 月 22 日。2.4 の「複数の MCP サーバーを、同時につなぐ」（図 7、図 8）、用語の表（MCP ホスト、MCP クライアント、トランスポート、統一されたツールの登録簿、振り分け、必要最小限の権限）、確認問題 12 を、試験ガイドの 2.4 と、上の「Architecture overview」「Create custom subagents」「Subagents in the SDK」で確かめて足した。図の物件調査の例と、サブエージェントの設定の例は、このサイトで作ったもので、手では試していない。同じ日に、2.2 の「すべての例外を 1 つのメッセージにまとめると、種類が消える」、用語の表（すべての例外の受け止め、エージェントループ、フック）、見分け方、確認問題 13 を、試験ガイドの 2.2 と、上の「Handle tool calls」「Intercept and control agent behavior with hooks」で確かめて足した。Python の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 22 日。2.5 の「Edit は、文字列をそのまま照らし合わせる」と試験での見分け方、確認問題 14 を、試験ガイドの 2.5 と Tools reference で確かめて足した。2.2 の「一時的な失敗は、ツールの中でバックオフ付きでやり直す」、用語の表（バックオフ）、確認問題 15 を、試験ガイドの 2.2 と Claude API errors で確かめて足した。find_booking の例は、このサイトで作ったもの。同じ日に、2.1 の「似たツールを取り違えるとき：試験ガイドの対処と、残る疑問」と確認問題 16 を、試験ガイドの 2.1・2.3・4.2 と Define tools で確かめて足した。「残る疑問」は資料で確かめられなかった点で、結論は出していない。宿泊予約とヘルプデスクの例は、このサイトで作ったもの。同じ日に、2.4 の見分け方の「ツールを 1 つにまとめる選択肢は、疑う」を、別々のサービスや役割のツールの話に限る書き方に直した。2026 年 12 月 23 日。2.5 の「大きなリポジトリでは、パスで絞ってから中身を探す」、見分け方の 1 項目、確認問題 17 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。2026 年 12 月 23 日。2.3 の「困りごとが 2 つあるとき：ステップを分け、それぞれを仕組みで決める」（何をどこまで保証するか、「残す」という制約の読み方）、見分け方の 1 項目、確認問題 18 を、試験ガイドの 2.3 と、上の Define tools、Strict tool use、Structured outputs で確かめて足した。同じ日に、2.2 の「失敗したときのふるまいがばらばらなら、エラーの返し方を疑う」（「存在しない」は、エラーか 0 件か、実際の現場では）、見分け方の 1 項目、確認問題 19 を、試験ガイドの 2.2 と、上の Handle tool calls、MCP の仕様（Tools）で確かめて足した。番号を指定するツールで「存在しない」をどちらで返すべきかは、資料で確かめられなかった。部品の在庫と図書館の例は、このサイトで作ったもの。同じ日に、2.2 の「スキーマに合うのに、検証で拒否されたとき」（図 2、`tool_result` の例、ほかの返し方が外れる理由、やり直させるかの見分け方、やり直しの上限）、見分け方の 1 項目、確認問題 20 を、試験ガイドの 2.2・4.4 と、上の Handle tool calls、Give Claude custom tools で確かめて足した。これに合わせて、それまでの図 1〜6 を図 2〜7 に番号を振り直した。上限まで直らなかったときの終え方は、一般的な作り方の話。経費と発注の例は、このサイトで作ったもの。同じ日に、2.1 の「前のツールの出力を、次のツールの入力に使うとき：変わらない識別子で受け渡す」（図 1、番号の意味を変える 3 つのこと、直し方の比べ方、公式ドキュメントの勧め、ツールの相手の読み分け、実際の現場では）、見分け方の 1 項目、確認問題 21 を、試験ガイドの 2.1 と、上の Define tools で確かめて足した。これに合わせて、それまでの図 1〜7 を図 2〜8 に番号を振り直した。実際の現場の話は、一般的な作り方の話。休暇の申請と修理の受付の例は、このサイトで作ったもの。2026 年 12 月 24 日。2.5 の「別の名前で公開された関数の呼び出し元を、漏れなく探す」、見分け方の 1 項目、確認問題 22 を、試験ガイドの 2.5 と、上の Tools reference で確かめて足した。名前を 1 回の検索にまとめる書き方は、Grep が ripgrep の正規表現を使うことからの推測で、手では試していない。正解の方法の限界は、一般的な話。税の計算と配送料の例は、このサイトで作ったもの。import の 2 つの書き方は、Python の書き方の一般的な説明。2026 年 12 月 24 日。2.4 の「いつ、誰が、ツールの一覧を取るか」、図 9、見分け方の 1 項目、確認問題 23 を、試験ガイドの 2.4 と、上の Agent SDK の「Connect to external tools with MCP」「Tool search」で確かめて足した。開発チームの例と経費精算の例、図のツールの名前は、このサイトで作ったもの。2026 年 12 月 24 日。2.2 の「材料が届いているのに、ふるまいがばらばらなとき」、見分け方の 1 項目、確認問題 24 を、試験ガイドの 1.4・2.2・5.3 と、上の Handle tool calls で確かめて足した。論文と特許の例は、このサイトで作ったもの。選択肢にほかの手が出たときの選び方は、このサイトの判断。12 月 25 日に、2.4 の「探らせずに、選ばせる：資料の一覧をリソースで見せる」、図 10、用語の表の 1 行（capability）、見分け方の 1 項目、紛らわしいものの 1 項目、確認問題 25 を、試験ガイドの 2.4 と、上の MCP の仕様（2026-07-28 版）、Connect Claude Code to tools via MCP で確かめて足した。データ分析と法務の例は、このサイトで作ったもの。どの道を開けるかをホストの側が決められる、という見方は、このサイトの分析 |
 | 使った道具 | MCP の Python SDK 1.30.0、MCP Inspector 2.13.0、Claude Haiku 4.5、Claude Code（macOS） |
 | 検証の状況 | 「実際にやってみる」は、この Mac で確かめた結果。それ以外の節は、試験ガイドと公式ドキュメントの内容をもとに書いている |
 | 補足 | `mcp dev` が uv を使うことは、SDK 1.30.0 のソースコードで確かめた |
