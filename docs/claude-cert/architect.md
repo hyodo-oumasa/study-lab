@@ -4,7 +4,7 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 
 ## 試験の概要
 
-公式の試験ガイド（Version 1.1、2026 年 11 月）による内容です。Version 1.0（2026 年 7 月）からの変更は、登録、本人確認、サポートの記述だけです（ガイドの改訂履歴による）。出題分野、比重、場面は、1.0 と同じです。
+[公式の試験ガイド（Version 1.1、2026 年 11 月。日本語版の PDF）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946295/Claude_Certified_Architect_-_Foundations_Exam_Guide_Japanese.pdf)による内容です。Version 1.0（2026 年 7 月）からの変更は、登録、本人確認、サポートの記述だけです（ガイドの改訂履歴による）。出題分野、比重、場面は、1.0 と同じです。
 
 | 項目 | 内容 |
 |---|---|
@@ -214,6 +214,10 @@ Claude Certified Architect – Foundations（CCAR-F）の試験の概要と、�
 
 ## 教材
 
+### 公式の試験ガイド（日本語版、PDF）
+
+[Claude Certified Architect – Foundations 試験ガイド（日本語版、PDF）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946295/Claude_Certified_Architect_-_Foundations_Exam_Guide_Japanese.pdf)は、出題範囲の基準です。各出題分野の課題の原文は、この PDF で確かめてください。Anthropic Partner Academy で公開されているファイルで、ログインしなくても開けます（2026 年 12 月 26 日に確認）。
+
 ### 公式の準備コース（Anthropic Partner Academy）
 
 Partner Academy の「Claude Certified Architect – Foundations Prep Courses」のページは、無料のコースとして、次の 7 つを挙げています（2026 年 11 月 22 日に確認）。
@@ -253,7 +257,7 @@ Udemy の日本語の講座は、出題分野ごとに次のものを使いま�
 
 ## 確認の記録
 
-- Claude Certified Architect – Foundations Exam Guide（Version 1.1、2026 年 11 月。Anthropic Partner Academy で公開）
+- [Claude Certified Architect – Foundations Exam Guide（Version 1.1、2026 年 11 月。日本語版の PDF。Anthropic Partner Academy で公開）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946295/Claude_Certified_Architect_-_Foundations_Exam_Guide_Japanese.pdf)
 - [Claude Certified Architect – Foundations（Anthropic Partner Academy）](https://anthropic-partners.skilljar.com/claude-certified-architect-foundations-certification)
 - [Claude Certified Architect – Foundations Prep Courses（Anthropic Partner Academy）](https://anthropic-partners.skilljar.com/page/claude-certified-architect-foundations-prep-courses)
 - [Claude Academy のコースの一覧](https://academy.claude.com/ja/courses)
@@ -261,3 +265,5 @@ Udemy の日本語の講座は、出題分野ごとに次のものを使いま�
 最終確認日：2026 年 11 月 22 日（試験ガイドの版、出題分野の比重、場面、課題の名前、準備コースの一覧）。教材の対応表は、2026 年 10 月 28 日のままです。
 
 追記：2026 年 12 月 18 日。「出題される場面」に、決まっていることと問題ごとに違うこと、6 つの場面の要素、見比べると分かることを、試験ガイド（日本語版）の「5. 試験のシナリオ」とサンプル問題で確かめて足した。
+
+追記：2026 年 12 月 26 日。試験ガイドの日本語版の PDF へのリンクを、「試験の概要」「教材」「確認の記録」に足した。リンク先がログインしなくても開けること（PDF、最終更新 2026 年 11 月 17 日）を、2026 年 12 月 26 日に確かめた。

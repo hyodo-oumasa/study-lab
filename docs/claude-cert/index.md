@@ -75,7 +75,7 @@ Claude の機能名（project、knowledge、skill、connector、memory、artifac
 
 | 教材 | 使い方 |
 |---|---|
-| 公式の試験ガイド | 出題範囲の基準。Anthropic Partner Academy の資格のページで、4 つとも公開されている |
+| 公式の試験ガイド | 出題範囲の基準。Anthropic Partner Academy の資格のページで、4 つとも公開されている。[Architect – Foundations の日本語版（PDF）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946295/Claude_Certified_Architect_-_Foundations_Exam_Guide_Japanese.pdf) |
 | [Claude Academy](https://academy.claude.com/ja) | Anthropic の公式の学習サイト。日本語で読める。無料で、コースごとに修了のバッジがもらえる |
 | 公式ドキュメント（Claude Code Docs、Claude API のドキュメント、claude.ai のヘルプ） | 解説のページの内容を確かめる |
 | Udemy の講座 | Claude Academy で足りないところを補う。日本語の講座を使う |
@@ -91,3 +91,5 @@ Claude の機能名（project、knowledge、skill、connector、memory、artifac
 - 各試験の Exam Guide（Version 1.0、2026 年 7 月）
 
 最終確認日：2026 年 10 月 28 日
+
+追記：2026 年 12 月 26 日。「教材」の「公式の試験ガイド」に、Architect – Foundations の日本語版の PDF へのリンクを足した。ログインしなくても開けることを、同じ日に確かめた。
