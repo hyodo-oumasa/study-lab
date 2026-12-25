@@ -49,6 +49,8 @@
 | server-managed settings | サーバー管理の設定 | claude.ai の管理画面から配る管理の設定。Team と Enterprise のプランで使える |
 | permission rule (allow / ask / deny) | 権限のルール（許可、確認、拒否） | ツールの使用を、確認なしで許す、毎回確かめる、禁止する、のどれにするかを決めるルール |
 | permission mode | 権限モード | Claude が確認なしで何をしてよいかを、セッション全体について決めるもの。`default`、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions` など |
+| deterministic / non-deterministic | 決定論的 / 非決定論的 | Claude Code が毎回必ず適用するもの（フック、deny ルール、管理の設定） / Claude が読んで判断するもの（CLAUDE.md、ルール、スキル） |
+| false positive | 誤検知 | 問題ではないものを、問題として指摘すること |
 
 ## 設定ファイルの置き場の一覧
 
@@ -216,6 +218,90 @@ CLAUDE.md の中に `@パス` と書くと、そのファイルが一緒に読�
 - 相対パスは、作業フォルダーではなく、**書いたファイルの場所から**たどる。
 - 取り込んだファイルから、さらに取り込める。ただし、**4 段まで**。
 - バッククォートで囲むと、取り込まずに文字のまま残る。
+
+### CLAUDE.md に残すものと、設定へ移すもの
+
+CLAUDE.md に書いた決まりが、大きな作業の途中で破られることがあります。CLAUDE.md は Claude が読んで判断に使う指示なので、守られる保証はないからです。公式ドキュメント（Best practices）は、Claude Code の仕組みを 2 種類に分けています。
+
+- **Claude が判断するもの**：プロンプト、CLAUDE.md、ルール、Claude が自分で使うスキル。たいてい守られるが、保証はない。強い言葉で書いても、従うかどうかは Claude の判断のまま。
+- **Claude Code が必ず適用するもの**：フック、権限の deny ルール、管理の設定。Claude がどう判断したかに関係なく、毎回適用される。
+
+ただし、すべてを後者に移すのではありません。たいていの指針には例外があり、目の前のコードを見た Claude のほうが、当てはまるかをうまく判断できるからです。決まりの性質で、置き場所を分けます。
+
+TypeScript のプロジェクトの、3 つの決まりで見ます（説明のための例です）。
+
+- **例外のない禁止**（`db/migrations/` の下は、どんな場合も編集しない）→ 権限の deny ルール。プロジェクトの設定（`.claude/settings.json`）の `permissions.deny` に `Edit(/db/migrations/**)` を書くと、Claude Code が編集を拒否する。
+- **毎回必ず行う処理**（編集した TypeScript のファイルを、毎回 Prettier で整える）→ `PostToolUse` フック。ツールでファイルを編集したあとに、Claude Code がコマンドを動かす。
+- **例外のある指針**（ログは `console.log` より社内のモジュールを優先する）→ CLAUDE.md に残す。場面ごとの判断は Claude に任せる。
+
+<figure class="fig">
+<svg viewBox="0 0 680 590" role="img" aria-labelledby="fig-alloc-title">
+<title id="fig-alloc-title">3 つの決まりの置き場所。Claude はホストの Claude Code とだけやり取りする。例外のある指針は CLAUDE.md に書かれ、Claude に送られて判断に使われる。例外のない禁止の deny ルールと、毎回の処理の PostToolUse フックは settings.json に書かれ、Claude Code が自分で適用する</title>
+<defs><marker id="fig-al1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-head" d="M2 1L8 5L2 9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="fig-purple"><rect x="200" y="30" width="280" height="56" rx="8"/><text class="fig-th" x="340" y="49" text-anchor="middle" dominant-baseline="central">Claude（モデル）</text><text class="fig-ts" x="340" y="69" text-anchor="middle" dominant-baseline="central">Anthropic の API の先で、考えて書く</text></g>
+<line x1="340" y1="90" x2="340" y2="182" class="fig-arr" marker-start="url(#fig-al1)" marker-end="url(#fig-al1)"/>
+<text class="fig-ts" x="352" y="108" dominant-baseline="central">↓ 依頼・CLAUDE.md の中身・ツール一覧</text>
+<text class="fig-ts" x="352" y="126" dominant-baseline="central">↑ tool_use（Edit や Write）</text>
+<rect class="fig-box" x="40" y="146" width="600" height="254" rx="20" stroke-dasharray="4 4"/>
+<text class="fig-th" x="60" y="168" dominant-baseline="central">ホスト</text>
+<text class="fig-ts" x="108" y="168" dominant-baseline="central">Claude Code（開発者のパソコン）</text>
+<rect class="fig-box" x="435" y="156" width="197" height="210" rx="12" stroke-dasharray="3 3"/>
+<text class="fig-ts" x="451" y="172" dominant-baseline="central">.claude/settings.json</text>
+<g class="fig-purple"><rect x="60" y="186" width="170" height="56" rx="8"/><text class="fig-th" x="145" y="205" text-anchor="middle" dominant-baseline="central">CLAUDE.md</text><text class="fig-ts" x="145" y="225" text-anchor="middle" dominant-baseline="central">例外のある指針</text></g>
+<g class="fig-teal"><rect x="250" y="186" width="180" height="56" rx="8"/><text class="fig-th" x="340" y="205" text-anchor="middle" dominant-baseline="central">Claude Code の本体</text><text class="fig-ts" x="340" y="225" text-anchor="middle" dominant-baseline="central">ループを回す</text></g>
+<g class="fig-teal"><rect x="445" y="186" width="180" height="56" rx="8"/><text class="fig-th" x="535" y="205" text-anchor="middle" dominant-baseline="central">permissions.deny</text><text class="fig-ts" x="535" y="225" text-anchor="middle" dominant-baseline="central">例外のない禁止</text></g>
+<line x1="232" y1="214" x2="247" y2="214" class="fig-arr" marker-end="url(#fig-al1)"/>
+<line x1="433" y1="214" x2="442" y2="214" class="fig-arr" marker-start="url(#fig-al1)" marker-end="url(#fig-al1)"/>
+<line x1="340" y1="245" x2="340" y2="292" class="fig-arr" marker-end="url(#fig-al1)"/>
+<g class="fig-teal"><rect x="250" y="296" width="180" height="56" rx="8"/><text class="fig-th" x="340" y="315" text-anchor="middle" dominant-baseline="central">組み込みツール</text><text class="fig-ts" x="340" y="335" text-anchor="middle" dominant-baseline="central">Edit・Write</text></g>
+<g class="fig-teal"><rect x="445" y="296" width="180" height="56" rx="8"/><text class="fig-th" x="535" y="315" text-anchor="middle" dominant-baseline="central">PostToolUse フック</text><text class="fig-ts" x="535" y="335" text-anchor="middle" dominant-baseline="central">毎回の処理（Prettier）</text></g>
+<line x1="433" y1="324" x2="442" y2="324" class="fig-arr" marker-end="url(#fig-al1)"/>
+<line x1="340" y1="355" x2="340" y2="436" class="fig-arr" marker-end="url(#fig-al1)"/>
+<line x1="535" y1="355" x2="535" y2="436" class="fig-arr" marker-end="url(#fig-al1)"/>
+<g class="fig-gray"><rect x="250" y="440" width="375" height="56" rx="8"/><text class="fig-th" x="437" y="459" text-anchor="middle" dominant-baseline="central">プロジェクトのファイル</text><text class="fig-ts" x="437" y="479" text-anchor="middle" dominant-baseline="central">db/migrations/、src の .ts</text></g>
+<text class="fig-ts" x="340" y="530" text-anchor="middle" dominant-baseline="central">禁止と毎回の処理は Claude を通らない。Claude Code が自分で止め、自分で動かす</text>
+</svg>
+<figcaption>図 1　紫は Claude が読んで判断するもの、緑は Claude Code が必ず実行するもの。CLAUDE.md の中身だけが Claude に届く。</figcaption>
+</figure>
+
+設定は、次のように書きます。
+
+```json
+{
+  "permissions": {
+    "deny": ["Edit(/db/migrations/**)"]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path') && npx prettier --write --ignore-unknown \"$f\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+公式ドキュメント（Configure permissions、Automate workflows with hooks）で確かめた注意点です。
+
+- **`Edit` の deny ルールは、ファイルを編集する組み込みのツールすべてに効く。** Write での上書きも止まります。`PreToolUse` フックで止める場合は、matcher に Edit と Write の両方を入れないと、Write をすり抜けます。
+- **パスの書き方で、起点が変わる。** `/db/migrations/**` は設定ファイルのある場所（プロジェクトの設定なら、プロジェクトのフォルダー）が起点です。`./db/migrations/**` や `db/migrations/**` は、Claude Code を起動したフォルダーが起点なので、サブフォルダーで起動すると当たらなくなります。
+- **整形のフックも、matcher を `Edit|Write` にする。** Edit だけだと、Write で新しく作ったファイルが整形されません。
+- **deny ルールでも止まらない編集がある。** 効くのは、組み込みのファイルツールと、Claude Code が中身を読み取れるシェルのコマンド（`sed`、`tee`、リダイレクトなど）です。ファイルを自分で開いて書き換える Python や Node のスクリプトは止まりません。そこまで防ぐには、サンドボックスを使います。
+- **確実に守らせるフックは、`command`、`http`、`mcp_tool` の種類にする。** `prompt` や `agent` の種類は、別のモデルに判断させるので、決定論的ではありません。
+
+公式ドキュメント（Best practices）は、マイグレーションの保護に `PreToolUse` フックを使う例も挙げ、一部のシェルのコマンドによる編集も止めたいなら deny ルールを足す、としています。フックで止めること自体は誤りではありません。誤りになるのは、例外のある指針までフックや deny ルールにすることです。
+
+#### 試験での見分け方
+
+1. 問題文の決まりを、言葉で 3 つに分ける。「どのような場合も〜してはならない」は例外のない禁止、「〜を優先すべき」は例外のある指針、「〜のたびに〜しなければならない」は毎回の処理。
+2. 1 種類の仕組みに全部をまとめる選択肢は外す（全部をフック、全部をルール、全部を CLAUDE.md）。
+3. CLAUDE.md の言葉を強める、few-shot の例を足す、`.claude/rules/` へ移す、は、どれも Claude が読む指示のまま。破られた決まりを確実にする選択肢ではない。
 
 ## 3.2 スラッシュコマンドとスキル
 
@@ -761,7 +847,7 @@ CI で使うときの注意点は、次のとおりです。
 <line class="fig-arr" x1="616" y1="122" x2="616" y2="196" marker-end="url(#fig-s1)"/>
 <g class="fig-teal"><rect x="562" y="200" width="108" height="56" rx="8" style="stroke-width:1.5"/><text class="fig-th" x="616" y="218" text-anchor="middle" dominant-baseline="central">Stop</text><text class="fig-ts" x="616" y="238" text-anchor="middle" dominant-baseline="central">ここで動く</text></g>
 </svg>
-<figcaption>図 1　くり返しと、フックやフラグが働く時点。紫が Claude、灰色が Claude Code、緑が自分で設定するもの。PreToolUse、PostToolUse、--max-turns はくり返しの中で働く。Stop は、Claude がくり返しを出て応答を終えたときに、初めて動く。</figcaption>
+<figcaption>図 2　くり返しと、フックやフラグが働く時点。紫が Claude、灰色が Claude Code、緑が自分で設定するもの。PreToolUse、PostToolUse、--max-turns はくり返しの中で働く。Stop は、Claude がくり返しを出て応答を終えたときに、初めて動く。</figcaption>
 </figure>
 
 - 修正と再実行をくり返している間、Claude はツールを呼び続けていて、応答を終えていません。そのため `Stop` フックは一度も動かず、くり返しを途中で止められません。
@@ -815,7 +901,7 @@ CI で使うときの注意点は、次のとおりです。
 <text class="fig-ts" x="340" y="500" text-anchor="middle" dominant-baseline="central">ルールは deny → ask → allow の順。最初に一致したものが結果になる</text>
 <text class="fig-ts" x="340" y="522" text-anchor="middle" dominant-baseline="central">Agent SDK では、この前にフック、最後に canUseTool（自分で書く判断の関数）がある</text>
 </svg>
-<figcaption>図 2　1 回の呼び出しが確かめられる順番と、よく出る 4 つの変更が効く場所。紫が Claude、灰色と緑が Claude Code。-p で通したいコマンドは、④の allow のルールに入れる。</figcaption>
+<figcaption>図 3　1 回の呼び出しが確かめられる順番と、よく出る 4 つの変更が効く場所。紫が Claude、灰色と緑が Claude Code。-p で通したいコマンドは、④の allow のルールに入れる。</figcaption>
 </figure>
 
 - 何も設定しないとき（Manual モード）、作業フォルダーの中の読み取りは確認なしで通ります。Bash のコマンドは、決まった読み取り専用のコマンドを除いて、確認が要ります。ファイルの編集も確認が要ります。
@@ -1006,6 +1092,33 @@ def test_full_refund(sample_order):  # 引数の名前で受け取る
 - 作られるテストの質が低いときは、作る前に、基準と例とフィクスチャを、**リポジトリの** CLAUDE.md で伝える選択肢を選ぶ。
 - 各開発者の `~/.claude/CLAUDE.md` は、CI の実行環境にはないので、読み込まれない。
 - 作ったあとで捨てる選択肢（カバレッジが増えないテストを取り除く、など）は、価値の低いテストが作られる原因を直さない。同じ行を通っても、別の振る舞いを確かめる価値のあるテストまで消えることがある。
+
+### チームが意図して使うパターンを、毎回指摘されるとき
+
+CI の自動レビューが、チームが意図して選んだ書き方を、毎回のように問題として指摘することがあります。たとえば、テストのコードでの強制アンラップ（値が空かもしれないのに、確かめずに中身を取り出す書き方）や、決めた設計に沿った大きなクラスです。開発者が指摘を却下し続けると、正しい指摘まで読まれなくなります。
+
+原因は、モデルがチームの決めごとを知らないことです。直し方は、判断の前に前提を渡すか、判断の後で指摘を消すかに分かれます。原因に手を入れるのは、前者だけです。
+
+- **○ 意図して使うパターンと、その理由をリポジトリの CLAUDE.md に書く。** 試験ガイドの 3.6 は、CI から呼び出される Claude Code にプロジェクトのコンテキスト（テストの基準、フィクスチャの決まり、レビューの基準）を渡す仕組みとして、CLAUDE.md を挙げています。公式ドキュメント（Claude Code GitHub Actions）も、ルートの CLAUDE.md にコードスタイル、レビューの基準、プロジェクト固有のルール、好ましいパターンを書くよう案内しています。
+- **× 特定の語を含む指摘を、キーワードで取り除く。** 本番のコードでの危ない書き方の指摘まで消えます。言い回しが変わると、漏れます。
+- **× 差分の行だけを渡す。** 決めた設計に沿っているかは、周りのコードを見ないと分かりません。誤検知は、むしろ増えやすくなります。
+- **× 抑止のコメントを付けた行を、レビューから外す。** その行にあとで入った本当の不具合も見逃します。
+
+書くときは、範囲と理由まで書きます。試験ガイドの 4.1 は、「確信度の高い指摘だけ報告する」のような一般的な指示では精度が上がらず、報告すべき問題と飛ばすべき問題（ローカルなパターンなど）を定めた具体的な基準が要る、としています（[分野 4 の 4.1](./architect-4-prompt-output#_4-1-重大度の付け方がそろわないときは、レベルごとのコードの例を示す)）。
+
+```markdown
+## レビューで指摘しないもの
+
+- テストのコード（*Tests.swift）での強制アンラップ
+  - 理由：値がなければ、テストが失敗して知らせるのが望ましい
+  - 本番のコードでは指摘する
+```
+
+CLAUDE.md も Claude が読む指示なので、誤検知がなくなる保証はありません。それでも、ここで CLAUDE.md が答えになるのは、誤検知が Claude の判断の質の問題だからです。deny ルールやフックでは、判断を正しくできません。判断を良くするには、判断の材料を渡します。
+
+- テストのコードだけの決まりなら、`paths` で絞ったルール（[3.3](#_3-3-ファイルの場所ごとのルール)）にする手もあります。
+- 書いても判断がぶれるなら、指摘する例と指摘しない例を few-shot で添えます。
+- 誤検知の多い種類は、一時的に止めて信頼を取り戻し、その間にプロンプトを直します（試験ガイド 4.1）。
 
 GitHub Actions の中で Claude を動かす方法は、「Claude Code」のテーマの 13（Claude Code を CI で動かす）で扱う予定です。
 
@@ -1482,6 +1595,38 @@ Claude は、sample_user があることを知りません。知らせる場所�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="27"
+  question="Python のプロジェクトで、Claude Code に守らせたい決まりが 3 つあり、すべて CLAUDE.md に書かれています。(1) secrets フォルダーの中は、どんな場合も読まない。(2) 関数には、なるべく型ヒントを付ける。(3) 編集した .py ファイルは、毎回 ruff format で整える。ある日、Claude が secrets フォルダーのファイルを読んでいたことが分かりました。決まりの置き場所の見直しとして、最も適切なものはどれですか。"
+  :choices="['3 つとも、PreToolUse と PostToolUse のフックで実装する', '3 つとも、.claude/rules の下の、paths を付けたルールに移す', '(1) は権限の deny ルールに Read の規則を書き、(2) は CLAUDE.md に残し、(3) は matcher が Edit|Write の PostToolUse フックで ruff format を動かす', 'CLAUDE.md の 3 つの決まりを強い言葉に書き直し、守る例を few-shot で足す']"
+  answer="C"
+>
+
+例外のない禁止、例外のある指針、毎回の処理を、それぞれに合った仕組みに分けます。
+
+- **A（誤り）**：(1) と (3) はフックでもよいのですが、(2) は例外のある指針です。毎回の編集で指針を差し込むフックは、大げさで、場面ごとの判断もできません。
+- **B（誤り）**：ルールは読み込まれる時が変わるだけで、中身は Claude が読む指示のままです。
+- **C（正解）**：(1) は Claude Code が拒否し、(3) は Claude Code が毎回動かし、(2) は Claude が判断します。
+- **D（誤り）**：強い言葉でも few-shot でも、従うかどうかは Claude の判断のままです。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="28"
+  question="Go のサービスで、CI の Claude Code がプルリクエストを自動でレビューしています。設定の読み込みに失敗したときだけ起動時に panic する書き方や、ログの書き込みの失敗だけを意図して無視する書き方など、チームが決めて使っているパターンが毎回指摘され、開発者は指摘の約 25% を却下しています。この誤検知を最も効果的に減らす方法はどれですか。"
+  :choices="['panic や無視という語を含む指摘を、プルリクエストに投稿する前に取り除く', '意図して使っているパターンと、その理由と範囲を、リポジトリの CLAUDE.md に書く', 'レビューのプロンプトに、確信度の高い指摘だけを報告するよう書き足す', '差分の行だけを渡し、周りのファイルは渡さずにレビューさせる']"
+  answer="B"
+>
+
+誤検知の原因は、モデルがチームの決めごとを知らないことです。判断の前に、足りない前提を渡します。
+
+- **A（誤り）**：本番の危ない panic の指摘まで消え、言い回しが変わると漏れます。
+- **B（正解）**：CI の Claude Code は、リポジトリの CLAUDE.md を読み込みます。理由と範囲が分かれば、そのパターンを前提に判断します。
+- **C（誤り）**：試験ガイドの 4.1 は、このような一般的な指示では精度が上がらないとしています。
+- **D（誤り）**：決めた書き方かどうかは、周りのコードを見ないと分かりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - CLAUDE.md は、組織、利用者、プロジェクト、自分だけ、の 4 か所に置ける。上書きではなく、つなげて読み込まれ、作業フォルダーに近いものほど後に読まれる。インポートは、書いたファイルの場所からたどり、4 段まで。
@@ -1504,6 +1649,8 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - 見直しをくり返すときは、前回の指摘を渡し、今のコードで直ったかを確かめさせて、新しい問題と、まだ直っていない問題だけを報告させる。場所（ファイル名と行番号）が同じというだけで省かない。
 - テストを作らせるときは、価値のあるテストの基準（良い例と悪い例）と、使えるフィクスチャと用途を、リポジトリの CLAUDE.md に書く。フィクスチャは、テストの前に用意する、決まった材料と状態。
 - ルールのフロントマターで読まれるのは `paths` だけ。ほかのキーや壊れた YAML は黙って無視され、起動時に毎回読み込まれるルールになる。
+- 決まりは性質で置き場所を分ける。例外のない禁止は deny ルール（`Edit(/パス/**)` は編集する組み込みのツールすべてに効く）、毎回の処理は `PostToolUse` フック（matcher は `Edit|Write`）、例外のある指針は CLAUDE.md。言葉を強める、ルールへ移す、は Claude が読む指示のまま。
+- CI のレビューが、チームが意図して使うパターンを毎回指摘するなら、パターンと理由と範囲をリポジトリの CLAUDE.md に書く。キーワードで消す、差分だけ渡す、抑止コメントの行を外す、は原因に触れず、本当の問題まで消す。
 
 ## 試験ガイドとの対応
 
@@ -1517,6 +1664,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 3.1 | 大きな CLAUDE.md を、`.claude/rules/` の話題ごとのファイルに分ける | Memory | 3.3 |
 | 3.1 | `/memory` で、読み込まれているファイルを確かめ、原因を探る | Memory | 3.1 どの CLAUDE.md が読み込まれているかを確かめる |
 | 3.1（関連） | 組織の全員に強制し、開発者に緩めさせない設定（試験ガイドに直接の項目はない） | Settings（設定の優先順位）、Deploy managed settings（配る手段と置き場所）、Server-managed settings（プランと、セキュリティの境界ではないこと）、Permissions（`Read` の deny、deny → ask → allow の順） | 設定ファイルの置き場の一覧「組織が全員に強制する：管理の設定」、確認問題 17 |
+| 3.1（関連） | （試験ガイドの 3.1 の項目そのものではない。根拠は 1.4・1.5 の、決定論的な保証にはフック、確率的な遵守にはプロンプト）例外のない禁止は deny ルール、毎回の処理はフック、例外のある指針は CLAUDE.md | Best practices（決定論的と非決定論的、3 つの決まりの例）、Configure permissions（Edit ルールの範囲、パスの起点、Bash で止まらない編集）、Automate workflows with hooks（Prettier の例、`Edit\|Write`） | 3.1「CLAUDE.md に残すものと、設定へ移すもの」、図 1、確認問題 27 |
 | 3.2 | プロジェクトのコマンド（共有）と、利用者のコマンド（自分だけ） | Skills | 3.2 コマンドとスキルは、同じ仕組みになった |
 | 3.2 | スキルのフロントマター（`context: fork`、`allowed-tools`、`argument-hint`） | Skills（置き場所、補助のファイル、フロントマターの一覧） | 3.2 スキルのフォルダーの構成、試験で押さえるフロントマター、確認問題 18 |
 | 3.2 | `allowed-tools` で、スキル実行中のツールアクセスを制限する | Skills（`allowed-tools` は事前の承認で、書いていないツールも呼べる。止めるのは `disallowed-tools`）、Configure permissions（読む操作と Grep は、作業フォルダーの中ではもともと確認なし）。試験ガイドの「制限する」とは食い違う | 3.2「`allowed-tools` は、許可を足す項目」 |
@@ -1538,9 +1686,10 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | 3.5（関連） | 手本が手元にあるときは、説明せずに `@` でファイルを渡す。1 回限りの決まりは CLAUDE.md に足さない（試験ガイドに直接の項目はない） | Best practices（Write a specific prompt、CLAUDE.md に書くもの）、Common workflows（Reference files and directories） | 3.5「持っているものは、説明せずに渡す」、確認問題 24 |
 | 3.6 | `-p` で、対話なしで動かす | Headless | 3.6 |
 | 3.6 | （試験ガイドに書かれていない）終わらない実行に上限を設ける。`Stop` フックでは、くり返しの最中は止められない | CLI reference（`--max-turns`、`--max-budget-usd`）、Hooks reference（`Stop` の時点、`decision: block`、`continue: false`）、Agent SDK の How the agent loop works（ターンの定義）、Headless（終了コード） | 3.6 の「終わらない実行を止める」、確認問題 19、20 |
-| 3.6 | （試験ガイドに書かれていない。試験ガイドにあるのは `-p` と、付録の allowedTools）`-p` で確認に回った呼び出しは拒否される。通したいコマンドを allow のルールに入れる。設定ファイルと引数のルールは合わさり、deny → ask → allow の順に確かめられる | Configure permissions、Run Claude Code programmatically、Settings、Agent SDK の Configure permissions | 3.6 の「コマンドが毎回拒否されるときは、許可のルールに入れる」、図 2、確認問題 25 |
+| 3.6 | （試験ガイドに書かれていない。試験ガイドにあるのは `-p` と、付録の allowedTools）`-p` で確認に回った呼び出しは拒否される。通したいコマンドを allow のルールに入れる。設定ファイルと引数のルールは合わさり、deny → ask → allow の順に確かめられる | Configure permissions、Run Claude Code programmatically、Settings、Agent SDK の Configure permissions | 3.6 の「コマンドが毎回拒否されるときは、許可のルールに入れる」、図 3、確認問題 25 |
 | 3.6 | `--output-format json` と `--json-schema` で、決まった形の結果を得る | Headless、Structured outputs | 3.6（「結果の受け取り方の選び方」）、実際にやってみる 3 |
 | 3.6 | CI の Claude にも、決まりは CLAUDE.md で伝える | GitHub Actions、Best practices | 3.6 |
+| 3.6（4.1 にも関係） | CI のレビューの誤検知を減らすには、意図して使うパターンと理由を CLAUDE.md に書く。報告する問題と飛ばす問題（ローカルなパターン）を具体的に決める | Claude Code GitHub Actions（ルートの CLAUDE.md にレビューの基準、プロジェクト固有のルール、好ましいパターン） | 3.6「チームが意図して使うパターンを、毎回指摘されるとき」、確認問題 28 |
 | 3.6 | 書いた会話とは別の会話で見直すほうがよい | Best practices | 3.6 CI での見直しと、テストの作成のコツ |
 | 3.6 | 2 回目の見直しでは前回の指摘を渡し、重複を防ぐ | Code Review（直った指摘を解決済みにする動き。前回の指摘を渡す方法そのものは見つけていない） | 3.6 くり返す見直しで、同じ指摘を重ねない、確認問題 9 |
 | 3.6 | テストを作らせるときは、今あるテストを渡す | （公式ドキュメントでは見つけていない） | 3.6 CI での見直しと、テストの作成のコツ |
@@ -1587,6 +1736,7 @@ Claude は、sample_user があることを知りません。知らせる場所�
 - [Settings（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)
 - [Deploy managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)、[Configure server-managed settings（Claude Code Docs）](https://code.claude.com/docs/en/server-managed-settings)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions)
 - [Best practices（Claude Code Docs）](https://code.claude.com/docs/en/best-practices)
+- [Automate workflows with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（Prettier を `Edit|Write` の後に動かす例）
 - [Common workflows（Claude Code Docs）](https://code.claude.com/docs/en/common-workflows#reference-files-and-directories)（`@` でファイルとフォルダーを参照する）
 - [Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions)（ルールを確かめる順番、Bash のルールの書き方）、[Configure permissions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)
 - [Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
@@ -1604,4 +1754,4 @@ Claude は、sample_user があることを知りません。知らせる場所�
 | Claude Code のバージョン | 2.1.302（macOS のターミナル版） |
 | 検証の状況 | 「実際にやってみる」は、この Mac のターミナル版と、このサイトのリポジトリで確かめた結果。それ以外の節は、公式ドキュメントの内容をもとに書いている |
 | 確かめていない内容 | `/memory`、`/context`、Explore、`/code-review`、同じ名前のスキルの優先順位、組織（管理）の CLAUDE.md、管理の設定の配布（ファイル、MDM、管理画面）、インポートの 4 段の上限、`agent` と `background` の設定、`--bare`、`stream-json`、GitHub Actions の中での実行 |
-| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない。2026 年 12 月 23 日。3.6 の「終わらない実行を止める」（図 1）、`-p` の表の 2 行、確認問題 19、20 を、上の CLI reference、Hooks reference、How the agent loop works、Run Claude Code programmatically で確かめて足した。`--max-turns` と `Stop` フックは、実際には試していない。同じ日、3.5 の「まとめるか、1 つずつかは、テストの有無とは別の判断」、見分け方の表の 2 行、紛らわしいもの 3 項目、確認問題 21、22 を、試験ガイドの 3.5 と、上の Best practices で確かめて足した。3.5 の冒頭の表で、まとめるか分けるかの使い分けが試験ガイドの記述であることを明記した。同じ日、3.5 の紛らわしいものに「依存の順に並べれば手戻りがない、とは考えない」を足した。同じ日、3.4 の「選択肢に出る、ほかの権限モード」、見分け方の 1 項目、確認問題 23 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。表の「大きな移行の最初の一歩として」の列は、このサイトの判断。キャッシュの例は、このサイトで作ったもの。2026 年 12 月 24 日。3.5 の「持っているものは、説明せずに渡す」、見分け方の表の 3 行、紛らわしいものの 2 項目、確認問題 24 を、上の Best practices と Common workflows で確かめて足した。予約システムの例とプロンプトは、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.6 に「コマンドが毎回拒否されるときは、許可のルールに入れる」（図 2、よく出る 4 つの変更、設定ファイルとコマンド引数の書き方の違い、一覧が合わさること、見分け方）、用語の表の権限モード、確認問題 25 を、Configure permissions、Run Claude Code programmatically、Settings、CLI reference、Agent SDK の Configure permissions で確かめて足した。依存関係の点検の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.3 に「ルールが、関係のないセッションでも読み込まれるとき」、用語 2 つ、確認問題 26 を、試験ガイドの 3.3 と、Claude Code のメモリとフックのページで確かめて足した。API と移行ファイルの例は、このサイトで作ったもの |
+| 追記 | 2026 年 12 月 21 日。「組織が全員に強制する：管理の設定」と、用語の表（管理の設定、MDM、サーバー管理の設定、権限のルール）、確認問題 17 を、上の Settings、Deploy managed settings、Configure server-managed settings、Configure permissions で確かめて足した（実際には配っていない）。同じ日、3.4 の「使い分けの基準：頼む前に、3 つの問いに答える」と確認問題 16 を、試験ガイドの 3.4 と Permission modes で確かめて足した。同じ日、3.2 の「いつも読み込むものと、必要なときだけ読み込むもの」と確認問題 13 を、試験ガイドの 3.2 と、上の Skills、Memory、Extend Claude Code、Manage costs effectively で確かめて足した（実際には試していない）。2026 年 12 月 20 日。「設定ファイルの置き場の一覧」と確認問題 12 を、上の Memory、Skills、Create custom subagents、Settings、MCP、Hooks reference で確かめて足した（優先順位は、実際には試していない）。2026 年 12 月 19 日。3.5 の「テストを先に書いて、少しずつ直す」「試験での見分け方」「紛らわしいもの」と、確認問題 7 を、試験ガイド（日本語版、Version 1.1）の 3.5 と、上の「Best practices」で確かめて足した。3.6 の「結果の受け取り方の選び方」と確認問題 8 を、試験ガイドの 3.6 と、上の「Run Claude Code programmatically」「Get structured output from agents」で確かめて足した。12 月 20 日に、3.6 の「くり返す見直しで、同じ指摘を重ねない」と確認問題 9 を、試験ガイドの 3.6 と、上の Code Review のページで確かめて足した（実際には動かしていない）。同じ日に、3.4 の「調査の任せ方は、「渡すもの」と「返すもの」で選ぶ」と確認問題 10 を、試験ガイドの 3.4・5.4 と、上の「Create custom subagents」で確かめて足した（実際には動かしていない）。また、3.5 の「直すたびに別のところが壊れるとき」と確認問題 11 を、試験ガイドの 3.4・3.5 と、上の「Choose a permission mode」で確かめて足した（実際には動かしていない）。「Best practices」が書き直されていたので、3.4 の説明を直した。同じ日に、3.6 の「フィクスチャと、CLAUDE.md への書き方」、用語の表（フィクスチャ、カバレッジ）、確認問題 14 を、試験ガイドの 3.6 と、上の pytest のドキュメントで確かめて足した。pytest の例と CLAUDE.md の例は、このサイトで作ったもので、手では動かしていない。同じ日に、3.4 の「Plan モードの入り方と、計画の承認」「例：ライブラリの移行を、Plan モードで進める」と確認問題 15 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。承認の画面の操作は、手では試していない。2026 年 12 月 23 日。3.2 の「スキルのフォルダーの構成」「`allowed-tools` は、許可を足す項目」、フロントマターの表（`disallowed-tools`）、確認問題 18 を、試験ガイド（日本語版、Version 1.1）の 3.2 と、上の Skills、Configure permissions、Create custom subagents（Explore のツール）で確かめて足した。`allowed-tools` は、試験ガイドと公式ドキュメントで説明が食い違うので、結論は出していない。手では試していない。2026 年 12 月 23 日。3.6 の「終わらない実行を止める」（図 2）、`-p` の表の 2 行、確認問題 19、20 を、上の CLI reference、Hooks reference、How the agent loop works、Run Claude Code programmatically で確かめて足した。`--max-turns` と `Stop` フックは、実際には試していない。同じ日、3.5 の「まとめるか、1 つずつかは、テストの有無とは別の判断」、見分け方の表の 2 行、紛らわしいもの 3 項目、確認問題 21、22 を、試験ガイドの 3.5 と、上の Best practices で確かめて足した。3.5 の冒頭の表で、まとめるか分けるかの使い分けが試験ガイドの記述であることを明記した。同じ日、3.5 の紛らわしいものに「依存の順に並べれば手戻りがない、とは考えない」を足した。同じ日、3.4 の「選択肢に出る、ほかの権限モード」、見分け方の 1 項目、確認問題 23 を、試験ガイドの 3.4 と、上の Choose a permission mode で確かめて足した。表の「大きな移行の最初の一歩として」の列は、このサイトの判断。キャッシュの例は、このサイトで作ったもの。2026 年 12 月 24 日。3.5 の「持っているものは、説明せずに渡す」、見分け方の表の 3 行、紛らわしいものの 2 項目、確認問題 24 を、上の Best practices と Common workflows で確かめて足した。予約システムの例とプロンプトは、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.6 に「コマンドが毎回拒否されるときは、許可のルールに入れる」（図 3、よく出る 4 つの変更、設定ファイルとコマンド引数の書き方の違い、一覧が合わさること、見分け方）、用語の表の権限モード、確認問題 25 を、Configure permissions、Run Claude Code programmatically、Settings、CLI reference、Agent SDK の Configure permissions で確かめて足した。依存関係の点検の例は、このサイトで作ったもので、手では試していない。2026 年 12 月 25 日、3.3 に「ルールが、関係のないセッションでも読み込まれるとき」、用語 2 つ、確認問題 26 を、試験ガイドの 3.3 と、Claude Code のメモリとフックのページで確かめて足した。API と移行ファイルの例は、このサイトで作ったもの。2026 年 12 月 25 日、3.1 に「CLAUDE.md に残すものと、設定へ移すもの」（図 1。それまでの図 1・2 を図 2・3 に繰り下げた）と確認問題 27 を、試験ガイドの 1.4・1.5 と、Best practices、Configure permissions、Automate workflows with hooks で確かめて足した。3.6 に「チームが意図して使うパターンを、毎回指摘されるとき」と確認問題 28 を、試験ガイドの 3.6・4.1 と Claude Code GitHub Actions で確かめて足した。用語 2 つも足した。例は、このサイトで作ったもの。deny ルールとフックの動きは、手では試していない |
