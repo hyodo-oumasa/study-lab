@@ -109,6 +109,7 @@ export default defineConfig({
               },
               { text: '分野 4：プロンプトと構造化した出力', link: '/claude-cert/architect-4-prompt-output' },
               { text: '分野 5：コンテキストの管理と信頼性', link: '/claude-cert/architect-5-context-reliability' },
+              { text: '合格までの振り返り', link: '/claude-cert/architect-retrospective' },
             ],
           },
         ],

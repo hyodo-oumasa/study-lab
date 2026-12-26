@@ -10,6 +10,7 @@ title: study-lab
 
 | 日付 | テーマ | 記事 |
 |---|---|---|
+| 2026-12-26 | Claude 認定資格 | [Architect – Foundations：合格までの振り返り](./claude-cert/architect-retrospective) |
 | 2026-12-20 | Claude 認定資格 | [Architect：問題文の読み方](./claude-cert/architect-question-reading) |
 | 2026-12-20 | Claude 認定資格 | [Architect 分野 5：コンテキストの管理と信頼性](./claude-cert/architect-5-context-reliability) |
 | 2026-12-20 | Claude 認定資格 | [Architect 分野 4：プロンプトと構造化した出力](./claude-cert/architect-4-prompt-output) |
