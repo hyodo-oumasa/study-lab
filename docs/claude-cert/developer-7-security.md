@@ -213,6 +213,143 @@ Developer API キーには、さらに種類があります。
 - ワークスペースごとに、**1 か月の利用額と、レートの上限**を決められます。開発の暴走で、本番の枠を使い切ることを防げます。
 - 使用量も分けて見られるので、おかしな増え方に気づけます。
 
+### キーを分けることと、ワークスペースを分けること {#keys-or-workspaces}
+
+複数のプログラムから Claude の API を使うとき、分け方は 2 つあります。**キーだけを分ける**方法と、**ワークスペースも分ける**方法です。守れるものが違います。用語の意味は、[用語集](./developer-glossary#workspace-key)にあります。ここでは、Claude API を直接使う場合を説明します。クラウドの提供元を通して使う場合は、キーとワークスペースの権限のしくみが違います。
+
+#### ファイルを使えるかは、ワークスペースで決まる
+
+Files API で保存したファイルは、ワークスペースに属します。ファイルを使えるかどうかは、**保存したときと同じキーか**ではなく、**同じワークスペースで処理されるか**で決まります。
+
+プログラムそのものは、ワークスペースに所属しません。どのワークスペースで処理されるかは、リクエストごとに、使うキーの範囲か、`anthropic-workspace-id` ヘッダーの指定で決まります。
+
+<figure class="fig">
+<svg viewBox="0 0 680 400" role="img" aria-labelledby="fig-keysep-title">
+<title id="fig-keysep-title">上は、キーだけを分けた場合。1 つのワークスペースの中に、保存するプログラムのキー A と、質問するプログラムのキー B があり、どちらのキーでも同じファイルを使える。下は、ワークスペースも分けた場合。開発用のキー C は開発用のファイルだけ、本番用のキー D は本番用のファイルだけを使え、開発用のキー C で本番用のファイルを指定すると 404 になる</title>
+<text class="fig-th" x="20" y="20" dominant-baseline="central">キーだけを分ける</text>
+<g class="fig-teal"><rect x="20" y="38" width="640" height="130" rx="8"/><text class="fig-th" x="40" y="58" dominant-baseline="central">1 つのワークスペース</text></g>
+<g class="fig-purple"><rect x="40" y="78" width="220" height="32" rx="6"/><text class="fig-ts" x="150" y="94" text-anchor="middle" dominant-baseline="central">キー A（保存するプログラム）</text></g>
+<g class="fig-purple"><rect x="40" y="122" width="220" height="32" rx="6"/><text class="fig-ts" x="150" y="138" text-anchor="middle" dominant-baseline="central">キー B（質問するプログラム）</text></g>
+<g class="fig-gray"><rect x="440" y="92" width="200" height="48" rx="6"/><text class="fig-ts" x="540" y="116" text-anchor="middle" dominant-baseline="central">ファイル</text></g>
+<line class="fig-arr" x1="260" y1="94" x2="430" y2="108"/><path class="fig-head" d="M424 102 L433 108 L423 113"/>
+<line class="fig-arr" x1="260" y1="138" x2="430" y2="124"/><path class="fig-head" d="M423 119 L433 124 L424 130"/>
+<text class="fig-ts" x="345" y="116" text-anchor="middle" dominant-baseline="central">どちらも使える</text>
+<text class="fig-th" x="20" y="200" dominant-baseline="central">ワークスペースも分ける</text>
+<g class="fig-teal"><rect x="20" y="218" width="640" height="68" rx="8"/><text class="fig-th" x="40" y="236" dominant-baseline="central">開発用のワークスペース</text></g>
+<g class="fig-purple"><rect x="40" y="248" width="220" height="30" rx="6"/><text class="fig-ts" x="150" y="263" text-anchor="middle" dominant-baseline="central">キー C（開発用）</text></g>
+<g class="fig-gray"><rect x="440" y="248" width="200" height="30" rx="6"/><text class="fig-ts" x="540" y="263" text-anchor="middle" dominant-baseline="central">開発用のファイル</text></g>
+<line class="fig-arr" x1="260" y1="263" x2="430" y2="263"/><path class="fig-head" d="M424 258 L433 263 L424 268"/><text class="fig-ts" x="345" y="252" text-anchor="middle" dominant-baseline="central">使える</text>
+<g class="fig-teal"><rect x="20" y="320" width="640" height="68" rx="8"/><text class="fig-th" x="40" y="338" dominant-baseline="central">本番用のワークスペース</text></g>
+<g class="fig-purple"><rect x="40" y="350" width="220" height="30" rx="6"/><text class="fig-ts" x="150" y="365" text-anchor="middle" dominant-baseline="central">キー D（本番用）</text></g>
+<g class="fig-gray"><rect x="440" y="350" width="200" height="30" rx="6"/><text class="fig-ts" x="540" y="365" text-anchor="middle" dominant-baseline="central">本番用のファイル</text></g>
+<line class="fig-arr" x1="260" y1="365" x2="430" y2="365"/><path class="fig-head" d="M424 360 L433 365 L424 370"/><text class="fig-ts" x="345" y="354" text-anchor="middle" dominant-baseline="central">使える</text>
+<text class="fig-ts" x="340" y="303" text-anchor="middle" dominant-baseline="central">キー C で本番用のファイルを指定すると、404（見つからない）</text>
+</svg>
+<figcaption>図 1　キーだけを分けると、どのキーでも同じファイルを使える。ワークスペースも分けると、別のワークスペースのファイルは使えない。</figcaption>
+</figure>
+
+#### キーだけを分ける
+
+1 つのワークスペースに限定したキーを、プログラムごとに発行します。
+
+- **1 つずつ止められます。** キー A が漏れたら、キー A だけを無効にします。キー B を使うプログラムは、動き続けます。
+- **期限と交換を、別々に管理できます。**
+- **同じファイルを使えます。** 1 つのプログラムがファイルを保存し、別のプログラムがそのファイルについて質問する、という使い方に向きます。
+
+ただし、**プログラムどうしのデータは分かれません。** どのキーでも、そのワークスペースのすべてのファイルに届きます。
+
+「ファイルの保存だけができるキー」のように、キーごとに操作の種類を絞る方法は、確かめた範囲の公式ドキュメントには見当たりません。保存だけに使うつもりのキーでも、漏れると、同じワークスペースのファイルの一覧や削除、Claude の呼び出しに使われるおそれがあります。
+
+#### ワークスペースも分ける
+
+**データを共有してはいけない間**で分けます。
+
+- 開発用と本番用
+- 顧客ごと（公式ドキュメントは、複数の顧客のファイルを扱うアプリでは、顧客ごとにワークスペースを分けるように勧めています）
+
+1 つのプログラムが、分けたワークスペースを使い分ける方法は、2 つあります。
+
+| 方法 | どのワークスペースかを決めるもの | キーが漏れたときに影響する範囲 |
+|---|---|---|
+| 組織を範囲とするキーを 1 つ使う | リクエストごとの `anthropic-workspace-id` ヘッダー | 持ち主が API を使える、すべてのワークスペース |
+| ワークスペースごとに限定したキーを使う | どのキーで送るか | 漏れたキーのワークスペースだけ |
+
+次は、組織を範囲とするキーで、保存と質問を同じワークスペースにそろえる例です。
+
+```python
+import os
+from anthropic import Anthropic
+
+client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+
+
+def save_file(path, workspace_id):
+    uploaded = client.files.upload(
+        file=(os.path.basename(path), open(path, "rb"), "application/pdf"),
+        extra_headers={"anthropic-workspace-id": workspace_id},
+    )
+    # file_id だけでなく、保存したワークスペースも記録する
+    return {"file_id": uploaded.id, "workspace_id": workspace_id}
+
+
+def ask(record, question):
+    return client.messages.create(
+        model="claude-opus-5-6",
+        max_tokens=1024,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "document",
+                        "source": {"type": "file", "file_id": record["file_id"]},
+                    },
+                    {"type": "text", "text": question},
+                ],
+            }
+        ],
+        # 保存したときと同じワークスペースを指定する
+        extra_headers={"anthropic-workspace-id": record["workspace_id"]},
+    )
+```
+
+- `extra_headers`：そのリクエストにだけ付けるヘッダーです。
+- `save_file` が返す `workspace_id`：あとで同じワークスペースを指定するための記録です。`file_id` だけでは、どのワークスペースのファイルかが分かりません。
+
+ワークスペースごとのキーを使い分けるときも、`file_id` と一緒にワークスペースを記録し、そのワークスペースのキーで送ります。
+
+どちらの方法でも、**リクエスト全体が、1 つのワークスペースで処理されます。** 別々のワークスペースのファイルを、1 つのリクエストで同時には使えません。いっしょに読ませるファイルは、同じワークスペースに保存しておきます。
+
+#### 組織を範囲とするキーの影響を、小さくする
+
+キーの持ち主を[サービスアカウント](./developer-glossary#service-account)にし、**必要なワークスペースにだけ追加します。** キーで使えるのは、サービスアカウントが API を使えるワークスペースまでです。
+
+デフォルトワークスペースは、サービスアカウントを追加しなくても使えます。分けておきたいデータは、デフォルトワークスペースに置かないようにします。
+
+#### 選び方
+
+次の表は、公式ドキュメントの内容をもとに、このサイトで整理した設計の判断です。
+
+| 場面 | 選ぶもの |
+|---|---|
+| 同じファイルを使う、信頼できるプログラムどうし | 同じワークスペースで、プログラムごとにキーを分ける |
+| 開発用と本番用、別々の顧客のデータ | ワークスペースを分け、それぞれに限定したキーを使う |
+| 1 つのプログラムが、多くのワークスペースを使い分ける | 組織を範囲とするキー。持ち主は、必要なワークスペースにだけ追加したサービスアカウント |
+
+ワークスペースを分けても、**利用者がどの顧客かを確かめるのは、自分のプログラムの仕事**です。指定するワークスペースを間違えると、別の顧客のファイルを使ってしまいます。
+
+#### 「ファイルはあるのに 404」の原因を調べる
+
+Files API の 404 は、ファイルが存在しない場合と、そのリクエストからは使えない場合の、両方で返ります。ファイルを消していないのに 404 になり、その前に**キーかワークスペースを変えていた**なら、次の順に調べます。
+
+1. ファイルを保存したリクエストが、どのワークスペースで処理されたかを調べる。レスポンスの `anthropic-workspace-id` ヘッダーに、ワークスペースの ID が入る。
+2. 404 になったリクエストが、どのワークスペースで処理されたかを調べる。使ったキーの範囲と、送った `anthropic-workspace-id` を見る。
+3. 違っていたら、保存したときのワークスペースで送る。
+
+**送り直しても直りません。** 同じワークスペースで処理される限り、結果は同じです。
+
+使いたいワークスペースとは別の場所に保存していたときは、**使いたいワークスペースに保存し直し、記録してある `file_id` も新しいものに替えます**。保存し直すと、別の `file_id` が付くからです。ファイルをワークスペースの間で移す方法は、確かめた範囲の公式ドキュメントには見当たりません。
+
 ### キーを持たない方法
 
 CI やクラウドのサーバーでは、**Workload Identity Federation（WIF）** が使えます。GitHub Actions や AWS などが出す身分の証明を、短い時間だけ使える Claude のトークンに交換するしくみです。保管するキーがないので、漏れるものも、替える手間もなくなります。
@@ -356,10 +493,10 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（終了コード、`onFailure`）
 - [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
 - [Workload Identity Federation（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
-- [Workspaces（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workspaces)（環境の分離、上限）
+- [Workspaces（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workspaces)（環境の分離、上限）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの範囲、顧客ごとの分け方、404 の意味）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 26 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない |
-| 確かめていない内容 | 試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
+| 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
