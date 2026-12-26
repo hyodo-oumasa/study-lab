@@ -23,7 +23,7 @@ Claude Certified Developer – Foundations（CCDV-F）の試験の概要と、�
 |---|---|---|---|
 | 1. [エージェントとワークフロー](./developer-1-agents) | 17% | 約 10 問 | ワークフローとエージェントの選び方、Agent SDK とフック、エージェントの不調の診断 |
 | 2. [アプリケーションと統合](./developer-2-integration) | 20% | 約 12 問 | Messages API の仕組み、動かす場所による違い、設定と CI、エラーへの備え |
-| 3. Claude Code | 8% | 約 5 問 | 操作、設定、拡張手段の選び方と配布 |
+| 3. [Claude Code](./developer-3-claude-code) | 8% | 約 5 問 | 操作、設定、拡張手段の選び方と配布 |
 | 4. [評価、テスト、デバッグ](./developer-4-evals) | 10% | 約 6 問 | 評価の作り方、不調の原因の切り分け |
 | 5. [モデルの選択と最適化](./developer-5-models-optimization) | 12% | 約 7 問 | 生成の仕組み、モデルの選び方、費用の診断とプロンプトキャッシュ |
 | 6. [プロンプトとコンテキストのエンジニアリング](./developer-6-prompt-context) | 15% | 約 9 問 | 長いセッションの管理、プロンプトの直し方、構造化出力、出典の引用 |
@@ -46,8 +46,8 @@ Claude Certified Developer – Foundations（CCDV-F）の試験の概要と、�
 | 2.2 | アプリケーション境界とサーフェスごとの動作 | 指示が場所ごとにどう読まれ、何が境界を越えるかを判断する | [分野 2](./developer-2-integration) |
 | 2.3 | 設定と SDLC への統合 | 設定の変更が、開発から CI、本番までの環境にどう影響するかを評価する | [分野 2](./developer-2-integration) |
 | 2.4 | 統合のレジリエンス | 壊れた統合コードの欠陥を見つけ、エラーの意味に合う直し方を選ぶ | [分野 2](./developer-2-integration) |
-| 3.1 | Claude Code の操作 | CLI、デスクトップ、IDE、ウェブ、モバイルで正しく操作する | 準備中（3） |
-| 3.2 | Claude Code のカスタマイズと拡張 | 繰り返す仕事に合う拡張手段を選び、作り、配布する | 準備中（3） |
+| 3.1 | Claude Code の操作 | CLI、デスクトップ、IDE、ウェブ、モバイルで正しく操作する | [分野 3](./developer-3-claude-code) |
+| 3.2 | Claude Code のカスタマイズと拡張 | 繰り返す仕事に合う拡張手段を選び、作り、配布する | [分野 3](./developer-3-claude-code) |
 | 4.1 | 評価の設計 | 品質の目標を測る評価を作り、妥当な指標を選ぶ | [分野 4](./developer-4-evals) |
 | 4.2 | 障害モードの診断 | 失敗の種類を見分け、統合の側かモデルの側かを切り分ける | [分野 4](./developer-4-evals) |
 | 5.1 | 生成の仕組みとモデルのオプション | トークン、揺らぎ、思考、エフォートから動作を予測し、制御する | [分野 5](./developer-5-models-optimization) |
