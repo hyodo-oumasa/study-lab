@@ -116,6 +116,7 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: '概要と出題分野', link: '/claude-cert/developer' },
+              { text: '用語集', link: '/claude-cert/developer-glossary' },
               { text: '分野 1：エージェントとワークフロー', link: '/claude-cert/developer-1-agents' },
               { text: '分野 2：アプリケーションと統合', link: '/claude-cert/developer-2-integration' },
               { text: '分野 3：Claude Code', link: '/claude-cert/developer-3-claude-code' },

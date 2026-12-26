@@ -2,6 +2,8 @@
 
 Claude Certified Developer – Foundations（CCDV-F）の試験の概要と、このテーマでのページの構成です。4 つの資格に共通することは、[Claude 認定資格](./)のページにまとめています。
 
+**最初に読むページ**：[用語集](./developer-glossary)。組織、ワークスペース、API キー、コンテンツブロックなどの用語を、順に説明しています。
+
 ## 試験の概要
 
 [公式の試験ガイド（Version 1.1、2026 年 12 月 7 日発効。日本語版の PDF）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)による内容です。
