@@ -116,6 +116,7 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: '概要と出題分野', link: '/claude-cert/developer' },
+              { text: '分野 1：エージェントとワークフロー', link: '/claude-cert/developer-1-agents' },
               { text: '分野 2：アプリケーションと統合', link: '/claude-cert/developer-2-integration' },
               { text: '分野 4：評価、テスト、デバッグ', link: '/claude-cert/developer-4-evals' },
               { text: '分野 5：モデルの選択と最適化', link: '/claude-cert/developer-5-models-optimization' },
