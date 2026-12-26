@@ -111,6 +111,14 @@ export default defineConfig({
               { text: '分野 5：コンテキストの管理と信頼性', link: '/claude-cert/architect-5-context-reliability' },
             ],
           },
+          {
+            text: 'Developer – Foundations',
+            collapsed: true,
+            items: [
+              { text: '概要と出題分野', link: '/claude-cert/developer' },
+              { text: '分野 2：アプリケーションと統合', link: '/claude-cert/developer-2-integration' },
+            ],
+          },
         ],
       },
       {
