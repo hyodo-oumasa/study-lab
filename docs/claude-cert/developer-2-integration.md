@@ -137,7 +137,7 @@ Skills（手順や資料をまとめたフォルダー）は、claude.ai、API�
 |---|---|---|
 | Claude API | ワークスペースの全員 | 使えない。実行中のパッケージの追加もできない |
 | Claude Code | 個人、またはプロジェクト。プラグインでも配れる | 利用者のコンピューターと同じ |
-| claude.ai | 利用者ごと | 利用者と管理者の設定による |
+| claude.ai | 入れた本人だけ。Team と Enterprise のプランでは、ほかの人に共有できる | 利用者と管理者の設定による |
 
 ### 境界で気をつけるデータ
 
@@ -453,7 +453,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
 - [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)
-- [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）
+- [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
 - [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)

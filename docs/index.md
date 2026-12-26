@@ -10,6 +10,7 @@ title: study-lab
 
 | 日付 | テーマ | 記事 |
 |---|---|---|
+| 2026-12-26 | Claude 認定資格 | [Developer 分野 8：ツールと MCP](./claude-cert/developer-8-tools-mcp) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 6：プロンプトとコンテキストのエンジニアリング](./claude-cert/developer-6-prompt-context) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 1：エージェントとワークフロー](./claude-cert/developer-1-agents) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 7：セキュリティと安全性](./claude-cert/developer-7-security) |

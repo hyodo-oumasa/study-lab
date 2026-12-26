@@ -122,6 +122,7 @@ export default defineConfig({
               { text: '分野 5：モデルの選択と最適化', link: '/claude-cert/developer-5-models-optimization' },
               { text: '分野 6：プロンプトとコンテキストのエンジニアリング', link: '/claude-cert/developer-6-prompt-context' },
               { text: '分野 7：セキュリティと安全性', link: '/claude-cert/developer-7-security' },
+              { text: '分野 8：ツールと MCP', link: '/claude-cert/developer-8-tools-mcp' },
             ],
           },
         ],
