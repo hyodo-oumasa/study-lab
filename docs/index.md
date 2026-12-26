@@ -10,6 +10,7 @@ title: study-lab
 
 | 日付 | テーマ | 記事 |
 |---|---|---|
+| 2026-12-26 | Claude 認定資格 | [Developer 分野 7：セキュリティと安全性](./claude-cert/developer-7-security) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 4：評価、テスト、デバッグ](./claude-cert/developer-4-evals) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 5：モデルの選択と最適化](./claude-cert/developer-5-models-optimization) |
 | 2026-12-26 | Claude 認定資格 | [Developer 分野 2：アプリケーションと統合](./claude-cert/developer-2-integration) |
