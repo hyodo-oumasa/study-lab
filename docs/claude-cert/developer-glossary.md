@@ -121,6 +121,37 @@ client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
 **コードにキーを直接書いてはいけません。** コードを共有したときに、キーもいっしょに渡ってしまうからです。扱い方は、[分野 7 の「API キーと認証情報の取り扱い」](./developer-7-security#_7-3-api-キーと認証情報の取り扱い)にあります。
 
+### ワークスペースのキー（key scoped to one workspace） {#workspace-key}
+
+**意味**：**使える範囲を、1 つのワークスペースに限定した API キー**です。「開発用のワークスペースのキー」と書いてあれば、範囲を開発用のワークスペースに限定したキーを指します。
+
+**間違えやすい点**：API キーとは別の種類の文字列、という意味ではありません。どちらも API キーです。Claude Console でキーを発行するときに、範囲（Scope）として、1 つのワークスペースか、組織かを選びます。
+
+**何のためにあるか**：キーを使うプログラムが、決めたワークスペースの外のデータに触れないようにするためです。キーが漏れたときに、影響が及ぶ範囲も狭くなります。
+
+**範囲を限定すると、決まること**：
+
+- そのキーで送ったリクエストは、必ずそのワークスペースで処理されます。
+- API でデータを保存すると、そのワークスペースに保存されます。読み出せるのも、そのワークスペースのデータだけです。
+- キーを替えても、同じワークスペースに限定したキーなら、同じデータを使えます。1 つのワークスペースに、キーは複数発行できます。
+
+**書き方**：コードの書き方は、前の「API キー」と同じです。どのワークスペースかは、キーで決まっているので、コードには書きません。
+
+```python
+# 環境変数に、開発用のワークスペースに限定したキーを設定しておく
+client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+```
+
+組織を範囲とするキーでは、リクエストごとに、`anthropic-workspace-id` という項目でワークスペースを指定します。指定がないと、[エラー](#error)（400 `invalid_request_error`）になります。書き方は、[HTTP ヘッダー](#http-header)で説明します。
+
+**名前の似た、別のもの**：
+
+| 名前 | どういうものか |
+|---|---|
+| 1 つのワークスペースに限定したキー | 持ち主がいるキー。持ち主は、個人か、サービスアカウント（人ではなく、プログラムのために組織に作るアカウント） |
+| Workspace key (legacy) | 持ち主と結び付かない、古い種類のキー。発行したワークスペースだけで使える。発行した人が組織を離れても使え続けるので、新しい用途には、上の種類が勧められている |
+| 管理者キー（Admin API key） | メンバーやワークスペースなど、**組織を管理する**ための API に使うキー。Claude を呼び出すことはできない |
+
 ## リクエストの書き方
 
 ### Messages API
@@ -314,7 +345,7 @@ client = Anthropic(
 
 ## エラーとやり直し
 
-### エラー（error）
+### エラー（error） {#error}
 
 **意味**：リクエストを処理できなかったときに返ってくるレスポンスです。**ステータスコード**（結果の種類を表す 3 桁の数字）と、理由を書いた JSON が返ります。
 
@@ -392,7 +423,7 @@ SDK が送り直しているところに、自分のコードでも送り直し�
 - [Get started with Claude](https://platform.claude.com/docs/en/get-started) と [API overview](https://platform.claude.com/docs/en/api/overview)（Console、必要なヘッダー、SDK が付けるもの）
 - [Workspaces](https://platform.claude.com/docs/en/manage-claude/workspaces)（組織とワークスペース、分かれるもの、上限）
 - [Admin API](https://platform.claude.com/docs/en/manage-claude/admin-api)（個人のアカウントと組織）
-- [Developer API keys](https://platform.claude.com/docs/en/manage-claude/api-keys)（キーの範囲、`anthropic-workspace-id` の書き方）
+- [Developer API keys](https://platform.claude.com/docs/en/manage-claude/api-keys)（キーの範囲と種類、`anthropic-workspace-id` の書き方）、[Authentication](https://platform.claude.com/docs/en/manage-claude/authentication)（管理者キーとの違い）
 - [Using the Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)
 - [Files API](https://platform.claude.com/docs/en/build-with-claude/files)（保存と利用、ブロックの種類、404 の意味）
 - [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)
