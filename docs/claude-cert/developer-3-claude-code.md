@@ -182,6 +182,67 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 - `$ARGUMENTS` は、呼ぶときに渡した文字に置き換わります。
 - `allowed-tools` は、確認なしで使えるツールを**足す**項目です。ほかのツールを禁じるものではありません。
 
+### スキルの構造と、読み込まれる時点 {#skill-loading}
+
+スキルのどの部分が、いつコンテキストに入るかが分かると、量が多いときの直し方を選べます。用語の意味は、[用語集の「Claude Code とスキル」](./developer-glossary#skill)にあります。置き場所と優先順位は、[Architect 3.2](./architect-3-claude-code#_3-2-スラッシュコマンドとスキル)にあります。
+
+#### フォルダーと SKILL.md
+
+```text
+.claude/skills/sales-report/
+├── SKILL.md            ← 必須。フロントマターと本文
+├── tables/
+│   ├── orders.md       ← 注文の表の、列の意味
+│   └── customers.md    ← 顧客の表の、列の意味
+└── scripts/
+    └── check_csv.py    ← 実行するプログラム
+```
+
+```markdown
+---
+name: sales-report
+description: 売上の CSV を集計して、月ごとの報告を作る。売上の集計や、月次の報告を頼まれたときに使う。
+---
+
+1. `scripts/check_csv.py` を実行し、誤りがあれば報告して止まる
+2. 月ごとに合計し、前の月との差を計算する
+3. 表と、3 行の説明を書く
+
+## 列の意味を調べるとき
+
+- 注文の CSV を扱うとき：[tables/orders.md](tables/orders.md)
+- 顧客の CSV を扱うとき：[tables/customers.md](tables/customers.md)
+```
+
+`---` で囲んだ部分がフロントマター、その下が本文です。
+
+#### 読み込みの 3 段階
+
+| 段階 | いつ | コンテキストに入るもの | 上の例では |
+|---|---|---|---|
+| 1 | セッションの始まり | 名前と `description` だけ | `sales-report` と、その説明の文 |
+| 2 | スキルが使われるとき | `SKILL.md` の**本文の全部** | 手順と、列の資料への案内 |
+| 3 | Claude が必要と判断したとき | 読んだ補助ファイルの中身。プログラムは**実行され、出力だけ** | 注文を扱うなら `orders.md` だけ。`check_csv.py` は、コードではなく結果だけ |
+
+**本文は、一度入ると、その後のやり取りでも残ります。** 使い終わっても消えません。そのため、本文の長さは、スキルを使うたびの負担になります。会話が長くなって要約されたときも、使ったスキルの本文は、量の上限の中で入れ直されます。
+
+#### 分け方の決まり
+
+- **`SKILL.md` は、500 行以内にする。** 超えるなら、詳しい内容を補助ファイルに分けます。
+- **補助ファイルは、「何が書かれ、いつ読むか」を `SKILL.md` に書いて、リンクする。** 書かないと、Claude は読む時機を判断できません。
+- **リンクは、`SKILL.md` から直接にする。** `SKILL.md` → `a.md` → `b.md` のように、補助ファイルから別の補助ファイルへ案内すると、Claude が `b.md` の一部だけを読んで、情報が欠けることがあります。
+- **必要な単位で分ける。** 分けたファイルも、読めば、その中身は入ります。1 つの大きな資料をそのまま別のファイルに移しただけでは、読んだときに全部が入ります。上の例のように、表ごとに分ければ、使う分だけで済みます。
+
+#### 量が多いときの、直し方の見分け方
+
+| 困りごと | 直し方 | 理由 |
+|---|---|---|
+| スキルを**使うたび**に、多く入る | 本文の詳しい部分を、補助ファイルに分ける | 本文は、使うと全部が入る |
+| スキルを**使わない会話**でも、多く入る | `CLAUDE.md` にある手順を、スキルへ移す | `CLAUDE.md` は、毎回全部が入る |
+| スキルの**途中の作業**で、メインの会話が埋まる | `context: fork` で、サブエージェントに任せる | 途中で読んだ内容は、サブエージェントの側に入り、メインには結果だけが返る |
+
+**`context: fork` は、本文を短くする方法ではありません。** 本文の全部が、サブエージェントへの依頼として渡されます。メインの会話には入りませんが、サブエージェントが受け取る本文の量は同じです。本文が長いことが原因なら、補助ファイルに分けます。
+
 ### フックで、必ず起こす
 
 | タイミング | できること | 例 |
@@ -352,11 +413,12 @@ my-plugin/
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
 - [Memory](https://code.claude.com/docs/en/memory)、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)、[CLI reference](https://code.claude.com/docs/en/cli-reference)
-- [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
+- [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
+- [Agent Skills](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（読み込みの 3 段階）と [Skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（500 行の目安、リンクを 1 段にする理由、分け方）。この 2 つは、Claude API Docs
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンドとプラグインの例は、このページのためには動かしていない |
-| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、このページのためには動かしていない |
+| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表は、公式の説明をもとにこのサイトで整理したもの |
