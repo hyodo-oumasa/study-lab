@@ -111,6 +111,21 @@ export default defineConfig({
               { text: '分野 5：コンテキストの管理と信頼性', link: '/claude-cert/architect-5-context-reliability' },
             ],
           },
+          {
+            text: 'Developer – Foundations',
+            collapsed: true,
+            items: [
+              { text: '概要と出題分野', link: '/claude-cert/developer' },
+              { text: '分野 1：エージェントとワークフロー', link: '/claude-cert/developer-1-agents' },
+              { text: '分野 2：アプリケーションと統合', link: '/claude-cert/developer-2-integration' },
+              { text: '分野 3：Claude Code', link: '/claude-cert/developer-3-claude-code' },
+              { text: '分野 4：評価、テスト、デバッグ', link: '/claude-cert/developer-4-evals' },
+              { text: '分野 5：モデルの選択と最適化', link: '/claude-cert/developer-5-models-optimization' },
+              { text: '分野 6：プロンプトとコンテキストのエンジニアリング', link: '/claude-cert/developer-6-prompt-context' },
+              { text: '分野 7：セキュリティと安全性', link: '/claude-cert/developer-7-security' },
+              { text: '分野 8：ツールと MCP', link: '/claude-cert/developer-8-tools-mcp' },
+            ],
+          },
         ],
       },
       {
