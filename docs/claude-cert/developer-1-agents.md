@@ -160,6 +160,261 @@ options = ClaudeAgentOptions(
 | `setting_sources` | 読み込む設定ファイルの範囲 | 書かないと、フォルダーの `CLAUDE.md`、設定、フックも読み込む |
 | `max_turns`、`max_budget_usd` | 上限 | 既定では、上限がない |
 
+### 最小のエージェントを動かす {#run-minimal-agent}
+
+フックを付けない、いちばん小さな例です。Claude に、ファイルを 1 つ書かせます。使えるツールは、ファイルを書く `Write` だけにします。
+
+#### 準備
+
+Python 3.10 以上と、Claude Console の API キーが要ります。実行すると、API の利用料がかかります。次は、macOS と Linux での手順です。
+
+作業用のフォルダーと、エージェントがファイルを書くフォルダー（`work`）を作ります。
+
+```bash
+mkdir -p agent_sdk_lab/work
+```
+
+```bash
+cd agent_sdk_lab
+```
+
+仮想環境（このフォルダーだけで使う、ライブラリの置き場所）を作り、Agent SDK を入れます。
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+source .venv/bin/activate
+```
+
+```bash
+pip install claude-agent-sdk
+```
+
+API キーは、環境変数 `ANTHROPIC_API_KEY` で渡します。`your-api-key` を、自分のキーに置き換えます。キーは、コードには書きません。SDK は、`.env` ファイルを自動では読み込みません。
+
+```bash
+export ANTHROPIC_API_KEY=your-api-key
+```
+
+#### コード
+
+次の内容を、`agent_sdk_lab` の中に `step1.py` という名前で保存します。
+
+```python
+import asyncio
+from pathlib import Path
+
+from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, query
+
+WORK = Path(__file__).parent / "work"
+REPORT = WORK / "report.md"
+
+options = ClaudeAgentOptions(
+    model="claude-haiku-4-5",
+    cwd=WORK,                 # エージェントの作業フォルダー
+    tools=["Write"],          # 使える組み込みのツールは Write だけ
+    allowed_tools=["Write"],  # Write は確認なしで実行してよい
+    max_turns=4,              # くり返しの回数の上限
+    max_budget_usd=0.05,      # 費用の上限の目安（ドル）
+    setting_sources=[],       # ふだんの Claude Code の設定とフックを読み込まない
+    strict_mcp_config=True,   # ふだんの MCP サーバーを読み込まない
+)
+
+
+async def main():
+    REPORT.unlink(missing_ok=True)  # 前回の report.md を消してから始める
+
+    prompt = f"{REPORT} に「こんにちは」とだけ書いてください。"
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if hasattr(block, "text"):
+                    print("Claude の文章:", block.text)
+                elif hasattr(block, "name"):
+                    print("ツールの呼び出し:", block.name, block.input)
+        elif isinstance(message, ResultMessage):
+            print("終了:", message.subtype, "/ 費用の見積もり（ドル）:", message.total_cost_usd)
+
+    print("report.md はあるか:", REPORT.exists())
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+| 書くもの | はたらき |
+|---|---|
+| `query(prompt=…, options=…)` | エージェントを始める。ループは SDK が回す |
+| `async for message in …` | ループの途中で届くメッセージを、1 つずつ受け取る |
+| `AssistantMessage` | Claude の応答。文章か、ツールの呼び出しが入る |
+| `ResultMessage` | 最後に届く結果。終わり方と、費用の見積もりが入る |
+
+`async def` は、待ち時間のある処理を扱える関数の書き方です。`asyncio.run(main())` は、その関数を最後まで動かします。
+
+#### 実行
+
+```bash
+python step1.py
+```
+
+次は、実行結果の例です（ファイルの場所は、途中を `...` に省いています）。文章と費用は、実行のたびに変わります。
+
+```text
+ツールの呼び出し: Write {'file_path': '/.../agent_sdk_lab/work/report.md', 'content': 'こんにちは'}
+Claude の文章: 完了しました。ファイル `/.../agent_sdk_lab/work/report.md` に「こんにちは」と書き込みました。
+終了: success / 費用の見積もり（ドル）: 0.0047431999999999995
+report.md はあるか: True
+```
+
+最初に「claude.ai connectors are disabled」で始まる案内が出ることがあります。API キーで動かすときは、claude.ai へのログインが要る機能を使えないためで、エラーではありません。
+
+#### 結果から分かること
+
+1. **Claude が決めたのは、ツールの名前と入力です。** `file_path` と `content` は、依頼の文章をもとに Claude が作りました。
+2. **ファイルを書いたのは、Agent SDK です。** Messages API でループを自作するときと違い、`Write` を実行するコードも、`tool_result` を返すコードも書いていません。
+3. **終わり方は `subtype` で見ます。** `success` のほかに、上限に達したときの `error_max_turns` と `error_max_budget_usd` があります。
+4. **ツールを使ったターンと、最後の文章のターンを、別に数えます。** `max_turns=1` では、ファイルを書いたあとの文章まで進めません。
+
+`max_budget_usd` は、応答が届いたあとで比べるので、最後の 1 回の応答の分だけ、上限を超えることがあります。`total_cost_usd` は SDK が計算した見積もりで、請求の額ではありません。
+
+`Write` とだけ書いた `allowed_tools` は、**どこに書くかを限りません**。書く場所や内容を、実行の前に調べたり直したりするには、`PreToolUse` のフックを使います（[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)）。
+
+### フックを足して、`input_data` を見る {#see-input-data}
+
+前の節のエージェントに、`PreToolUse` のフックを 1 つ足します。このフックは、操作を止めも直しもしません。**いつ呼ばれ、何が渡されるか**を表示するだけです。
+
+フックの関数は、**コールバック関数**です。自分のコードでは呼ばず、SDK に登録しておき、ツールを実行する直前に SDK が呼びます。
+
+#### コード
+
+前の節と同じ `agent_sdk_lab` の中に、`step2.py` という名前で保存します。仮想環境と API キーの準備も、前の節と同じです。
+
+```python
+import asyncio
+import json
+from pathlib import Path
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    HookMatcher,
+    ResultMessage,
+    query,
+)
+
+WORK = Path(__file__).parent / "work"
+REPORT = WORK / "report.md"
+
+
+# フックの関数。自分では呼ばない。SDK が、ツールを実行する直前に呼ぶ
+async def show_input(input_data, tool_use_id, context):
+    print("--- フックが呼ばれました ---")
+    print("この時点で report.md はあるか:", REPORT.exists())
+    print(json.dumps(input_data, ensure_ascii=False, indent=2))
+    print("--- フックを終わります ---")
+    return {}  # 判断なし。ツールは、ふだんどおりに実行される
+
+
+options = ClaudeAgentOptions(
+    model="claude-haiku-4-5",
+    cwd=WORK,                 # エージェントの作業フォルダー
+    tools=["Write"],          # 使える組み込みのツールは Write だけ
+    allowed_tools=["Write"],  # Write は確認なしで実行してよい
+    max_turns=4,              # くり返しの回数の上限
+    max_budget_usd=0.05,      # 費用の上限の目安（ドル）
+    setting_sources=[],       # ふだんの Claude Code の設定とフックを読み込まない
+    strict_mcp_config=True,   # ふだんの MCP サーバーを読み込まない
+    # Write を実行する直前に show_input を呼ぶよう、SDK に登録する
+    hooks={"PreToolUse": [HookMatcher(matcher="Write", hooks=[show_input])]},
+)
+
+
+async def main():
+    REPORT.unlink(missing_ok=True)  # 前回の report.md を消してから始める
+
+    prompt = f"{REPORT} に「こんにちは」とだけ書いてください。"
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if hasattr(block, "text"):
+                    print("Claude の文章:", block.text)
+                elif hasattr(block, "name"):
+                    print("ツールの呼び出し:", block.name, block.input)
+        elif isinstance(message, ResultMessage):
+            print("終了:", message.subtype, "/ 費用の見積もり（ドル）:", message.total_cost_usd)
+
+    print("report.md はあるか:", REPORT.exists())
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+前の節のコードとの違いは、次の 3 つです。
+
+| 足したもの | はたらき |
+|---|---|
+| `show_input` | フックの関数。渡された `input_data` を表示し、`{}` を返す |
+| `HookMatcher(matcher="Write", hooks=[show_input])` | `Write` のときに `show_input` を呼ぶ、という組。`show_input()` ではなく、`()` を付けずに関数そのものを渡す |
+| `hooks={"PreToolUse": […]}` | ツールを実行する前、という時点に登録する |
+
+`show_input` を呼ぶ行は、このファイルのどこにもありません。
+
+#### 実行
+
+```bash
+python step2.py
+```
+
+次は、実行結果の例です。ファイルの場所と ID の値は、`...` に省いています。
+
+```text
+ツールの呼び出し: Write {'file_path': '/.../agent_sdk_lab/work/report.md', 'content': 'こんにちは'}
+--- フックが呼ばれました ---
+この時点で report.md はあるか: False
+{
+  "session_id": "...",
+  "transcript_path": "...",
+  "cwd": "/.../agent_sdk_lab/work",
+  "prompt_id": "...",
+  "permission_mode": "default",
+  "model": "claude-haiku-4-5",
+  "context_window": {
+    "context_window_size": 200000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/.../agent_sdk_lab/work/report.md",
+    "content": "こんにちは"
+  },
+  "tool_use_id": "..."
+}
+--- フックを終わります ---
+Claude の文章: 完了しました！`/.../agent_sdk_lab/work/report.md` に「こんにちは」と書き込みました。
+終了: success / 費用の見積もり（ドル）: 0.004581699999999999
+report.md はあるか: True
+```
+
+#### 結果から分かること
+
+1. **フックは、ツールの実行の前に動きます。** フックの中では `report.md` がまだなく（`False`）、最後にはあります（`True`）。
+2. **`tool_name` と `tool_input` で、これから起きることが分かります。** `tool_name` はツールの名前です。`tool_input` は Claude が決めた入力で、`Write` では `file_path` と `content` が入ります。項目は、ツールごとに違います。
+3. **`{}` は「許可」ではなく「判断なし」です。** フックが何も決めなかったので、通常の権限の判定に進みました。この例で `Write` が実行されたのは、`allowed_tools` に `Write` があるからです。
+
+| `input_data` の項目 | 意味 |
+|---|---|
+| `hook_event_name` | 起きたイベントの名前 |
+| `tool_name` | 呼ばれたツールの名前 |
+| `tool_input` | そのツールに渡される入力 |
+| `tool_use_id` | その呼び出しの ID |
+| `cwd` | 作業フォルダー |
+| `permission_mode` | 今の許可モード |
+
+用語の 1 つずつの説明は、[用語集の「フックの入力と出力」](./developer-glossary#hook-io)にあります。`{}` の代わりに指示を返して、操作を止めたり直したりする方法は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
+
 ### サブエージェントが受け取るもの
 
 サブエージェントには、**親の会話も、親のシステムプロンプトも届きません**（会話ごと引き継ぐ「フォーク」という形を除きます）。届くのは、自分のプロンプト、任せるときの文章、ツールの定義、プロジェクトの `CLAUDE.md` です。調べたファイルの場所や決まったことは、任せる文章に書きます。
@@ -534,11 +789,12 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、単純な形から始めること）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、データの保存、セルフホストのサンドボックス）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
+- [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、圧縮）
 - [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」と「フックを足して、`input_data` を見る」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
 | 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
