@@ -1238,6 +1238,141 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 
 スキルの分け方と、量が多いときの見分け方は、[分野 3 の「スキルの構造と、読み込まれる時点」](./developer-3-claude-code#skill-loading)で説明します。
 
+## 評価
+
+### LLM（大規模言語モデル、large language model） {#llm}
+
+**意味**：大量の文章で学習し、**入力の続きになるトークンを予測して、文章を作るモデル**です。Claude は、LLM の 1 つです。
+
+**間違えやすい点**：LLM は、答えを正解の一覧から探して返すのではありません。文章として自然でも、内容が事実と違うことがあります。そのため、出力が正しいかどうかを、別に確かめます。
+
+**構文での現れ方**：Messages API の `model` に、使う LLM の名前を書きます（例：`"model": "claude-opus-5-6"`）。
+
+### 評価（eval、evaluation） {#eval}
+
+**意味**：**LLM に決まった入力を与え、返ってきた出力を、決めた方法で採点する試験**です。英語の `eval` を、そのまま使うこともあります。
+
+**日常の言葉との違い**：「評価」は、感想や評判の意味でも使います。ここでの評価は、使って良さそうに見えたという印象ではなく、同じ入力と同じ採点の方法で、何度でも測れるものを指します。
+
+**何のためにあるか**：プロンプトやモデルを変えたときに、良くなったか、悪くなったかを、数で比べるためです。
+
+**組み立て**：評価は、次の 3 つでできています。
+
+1. 入力
+2. 期待する答え、または、良い答えの条件
+3. 出力を採点する方法
+
+### テストケース（test case） {#test-case}
+
+**意味**：評価で使う、**1 件分の試験項目**です。入力と、採点に使う情報を組にします。単に「ケース」とも呼びます。
+
+**何のためにあるか**：どの入力で失敗したかを、1 件ずつ特定するためです。
+
+**書き方**：決まった形式はありません。次は、プールの利用案内に答えるプログラムのテストケースを、JSON で書いた例です。
+
+```json
+{
+  "id": "pool-012",
+  "question": "小学 2 年生だけで泳げますか。",
+  "golden_answer": "泳げない。小学 3 年生以下は、保護者の付き添いが必要。"
+}
+```
+
+- `id`：ケースを見分けるための名前です。
+- `question`：LLM に渡す入力です。
+- `golden_answer`：次に説明する、模範解答です。
+
+項目の名前は、自分で決めます。
+
+### 模範解答（golden answer） {#golden-answer}
+
+**意味**：テストケースの入力に対して、**人があらかじめ用意した、正しい答え**です。「期待する答え」とも呼びます。
+
+**日常の言葉との違い**：「模範解答」といっても、出力が同じ文章でなければならないとは限りません。自由な文章では、書かれている内容が合っているかを比べます。文字まで同じであることを求めるのは、分類の名前や数値のように、答えの書き方が 1 つに決まるときです。
+
+**何のためにあるか**：採点するときに、出力と**比べるもの**になるからです。
+
+**間違えやすい点**：模範解答は、採点に使います。答えを作らせるリクエストには入れません。入れると、正解を見せて答えさせることになります。
+
+### 採点器（grader、グレーダー） {#grader}
+
+**意味**：出力を調べて、**点数や合否を決めるもの**です。次の 3 種類があります。
+
+| 種類 | 採点のしかた | 例 |
+|---|---|---|
+| コード | プログラムで、決まった条件を調べる | 出力が `"positive"` と一致するか |
+| 人 | 人が読んで決める | 専門家が、説明の正しさを確かめる |
+| LLM | 別のリクエストで、LLM に判断させる | 説明が、資料の内容と合うかを調べる |
+
+**日常の言葉との違い**：「器」と書きますが、機械だけを指すのではありません。人が採点するときは、人も採点器に数えます。
+
+**書き方**：コードの採点器は、次のような短い関数で書けます。
+
+```python
+def grade_exact(output, golden_answer):
+    return output.strip() == golden_answer
+```
+
+`strip()` は、前後の空白を取り除く処理です。空白を除いて完全に同じなら `True`（合格）、違えば `False`（不合格）を返します。
+
+3 種類の選び方は、[分野 4 の「採点器の選び方」](./developer-4-evals#採点器の選び方)にあります。
+
+### LLM-as-judge（judge、ジャッジ、判定者） {#llm-as-judge}
+
+**意味**：**ある出力の採点を、LLM に行わせる方法**です。採点を行う LLM を、**judge** と呼びます。上の 3 種類のうち、LLM の採点器に当たります。
+
+**訳の違い**：同じものが、資料によって「LLM 判定者」「LLM ジャッジ」「LLM による採点」「モデルによる採点」などと書かれます。英語でも、LLM-as-judge、LLM-based grading、model-based grader などの書き方があります。judge が 1 件ごとに出す結果は、「判定（verdict）」と呼ばれます。
+
+**日常の言葉との違い**：英語の judge には裁判官の意味もありますが、ここでは、出力を採点する役割のことです。judge の判定が、いつも正しいという意味は含みません。
+
+**何のためにあるか**：文章の書き方が何通りもあると、コードの一致では採点できません。人が全部を読むと、時間と費用がかかります。その間を埋めるために使います。
+
+**書き方**：採点する文章を作るリクエストと、採点するリクエストの、2 つを送ります。専用の API はなく、どちらも Messages API です。
+
+```python
+# 1 つ目：答えを作る
+generated = client.messages.create(
+    model="claude-sonnet-5-6",
+    max_tokens=1024,
+    system=answer_instructions,
+    messages=[{"role": "user", "content": question}],
+)
+answer = next(b.text for b in generated.content if b.type == "text")
+
+# 2 つ目：答えを採点する
+judged = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=2048,
+    messages=[{"role": "user", "content": judge_prompt}],
+)
+```
+
+- `answer_instructions`：答え方の指示を入れた変数です。
+- `answer`：1 つ目のレスポンスから取り出した答えです。
+- `judge_prompt`：質問、`answer`、比べるもの、採点の指示を並べた文章です。中身の書き方は、[分野 4 の「LLM-as-judge の流れ」](./developer-4-evals#judge-flow)で説明します。
+
+Messages API はステートレスなので、2 つ目のリクエストは、1 つ目の内容を知りません。採点に必要なものは、すべて `judge_prompt` に書きます。
+
+### ルーブリック（rubric、採点基準） {#rubric}
+
+**意味**：**何を満たせば合格か、何があれば不合格かを、書き出した採点の決まり**です。
+
+**模範解答との違い**：模範解答は、1 つの質問に対する正しい答えです。ルーブリックは、答えの良し悪しを決める条件です。同じルーブリックを、いくつものテストケースに使えます。
+
+**何のためにあるか**：採点する人や judge が替わっても、同じ見方で採点できるようにするためです。
+
+**書き方**：決まった形式はありません。judge に渡すときは、次のように、ほかの部分と区別できるタグで囲みます。
+
+```text
+<rubric>
+- 年齢の条件と、付き添いの条件が、資料と一致していれば correct。
+- 資料にない条件を加えていれば incorrect。
+- 言い回しの違いは、減点しない。
+</rubric>
+```
+
+「良い答えなら合格」のような書き方では、何を良いとするかが、読む側に任されます。出力を見て、満たしたかどうかを答えられる条件にします。
+
 ## 確認の記録
 
 **API の用語**：すべて Claude API Docs のページです。
@@ -1264,8 +1399,15 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
 
+**評価の用語**
+
+- [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（3 種類の採点、模範解答、ルーブリック）
+- [Glossary（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/glossary)（LLM）
+- [実用最小限の評価（eval）を構築する（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（評価の 3 つの要素、グレーダー、「LLM 判定者」「判定」という訳）と [本番環境での Eval（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（「LLM ジャッジ」という訳）
+- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（LLM-as-judge、model-based grader という書き方）
+
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
+| 最終確認日 | 2026 年 12 月 27 日 |
 | 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際には動かしていない |
 | 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外の基本の説明は、一般的な知識で書いている |
