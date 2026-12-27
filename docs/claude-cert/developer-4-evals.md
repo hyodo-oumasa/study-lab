@@ -290,10 +290,145 @@ rubric に従って、document と answer を比べてください。
 ### 統合の問題が、モデルの問題に見える例
 
 - **答えが途中で切れる**：停止理由が `max_tokens`。プロンプトで「最後まで書いて」と頼んでも、直りません。
-- **ツールの結果を無視する**：実は、ツールが空の結果やエラーを、成功として返している。
+- **ツールの結果を無視する**：実は、ツールが空の結果やエラーを、成功として返している（例は、次の[「非同期処理と、ツールが空の結果を返す不具合」](#async-empty-result)）。
 - **並列でツールを使わなくなった**：`tool_result` を、1 つのメッセージにまとめて返していない。
 - **ツールの結果の指示に従わない**：自分の指示を、ツールの結果の中に入れている。Claude は、そこに書かれた指示を、信用できないものとして扱います。指示は、利用者のメッセージで送ります。
 - **文字列の比較が、モデルを替えたら合わなくなった**：JSON の書き方の細かい違い。文字列のまま比べず、JSON として読んでから比べます。
+
+### 非同期処理と、ツールが空の結果を返す不具合 {#async-empty-result}
+
+ツールの関数が、裏側の処理の終わりを**待たずに**値を返すと、エラーは出ないのに、`tool_result` が空になります。Claude の出力の問題に見えますが、原因は自分のプログラムです。使う言葉（コルーチン、`await`、タスクなど）は、[用語集の「非同期処理」](./developer-glossary#async)で 1 つずつ説明しています。
+
+#### 待つ書き方、待たない書き方
+
+| 書き方 | 起きること | 結果 |
+|---|---|---|
+| `find_books(title)` | `async def` の関数は、**呼び出しただけでは実行されない**。コルーチンができるだけ | 検索の結果ではなく、コルーチンが返る |
+| `await find_books(title)` | 終わるまで、この関数の続きを止める | 検索の結果 |
+| `asyncio.create_task(find_books(title))` | 実行を**予約**して、すぐに `Task` を返す。完了は待たない | `Task`。結果が要るなら、あとで `await task` とする |
+| `await asyncio.gather(…)` | 複数を同時に進め、全部の終わりを待つ | 渡した順に並んだ、結果の一覧 |
+
+- `await` で止まるのは、その関数の続きだけです。待つ間に、イベントループは、ほかの処理を進められます。
+- Python 3.11 以降では、`asyncio.TaskGroup` でも、複数の処理を同時に進め、全部を待てます。
+
+#### 不具合の例
+
+図書館の蔵書を検索するツールです。`find_books` は、蔵書のシステムに問い合わせる関数で、ここでは 0.1 秒待って 2 冊を返す模擬のものにしています。
+
+```python
+import asyncio
+
+
+async def find_books(title):
+    await asyncio.sleep(0.1)
+    return [f"{title} 入門", f"{title} 図鑑"]
+
+
+# 誤り：予約しただけで、終わりを待たずに返している
+async def search_books_wrong(title):
+    books = []
+
+    async def load():
+        books.extend(await find_books(title))
+
+    asyncio.create_task(load())
+    return books
+
+
+# 正しい：終わるまで待ってから返す
+async def search_books(title):
+    return await find_books(title)
+```
+
+`search_books_wrong` は、`load` が検索を終える前に `return` に進むので、**毎回** `[]` を返します。検索は、そのあとで動きます。
+
+<figure class="fig">
+<svg viewBox="0 0 680 424" role="img" aria-labelledby="fig-nowait-title">
+<title id="fig-nowait-title">待たない場合の流れ。時間は上から下へ進む。1、Claude がツールを呼ぶ。2、ツールの関数は検索を予約するだけで待たない。3、関数が空の tool_result を返す。4、Claude は見つからないと答える。5、そのあとで検索が動く。6、蔵書のシステムが 2 冊を返す。7、結果を受け取る相手がなく、使われない</title>
+<line class="fig-life" x1="90" y1="52" x2="90" y2="414"/><line class="fig-life" x1="330" y1="52" x2="330" y2="414"/><line class="fig-life" x1="570" y1="52" x2="570" y2="414"/>
+<g class="fig-purple"><rect x="20" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="90" y="33" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<g class="fig-teal"><rect x="250" y="14" width="160" height="38" rx="8"/><text class="fig-th" x="330" y="33" text-anchor="middle" dominant-baseline="central">ツールの関数</text></g>
+<g class="fig-gray"><rect x="490" y="14" width="160" height="38" rx="8"/><text class="fig-th" x="570" y="33" text-anchor="middle" dominant-baseline="central">蔵書のシステム</text></g>
+<line class="fig-arr" x1="90" y1="92" x2="324" y2="92"/><path class="fig-head" d="M319 87 L328 92 L319 97"/>
+<text class="fig-ts" x="210" y="78" text-anchor="middle" dominant-baseline="central">① ツールを呼ぶ（tool_use）</text>
+<g class="fig-teal"><rect x="235" y="106" width="190" height="30" rx="8"/><text class="fig-ts" x="330" y="121" text-anchor="middle" dominant-baseline="central">② 予約するだけで、待たない</text></g>
+<line class="fig-arr" x1="330" y1="172" x2="96" y2="172"/><path class="fig-head" d="M101 167 L92 172 L101 177"/>
+<text class="fig-ts" x="210" y="158" text-anchor="middle" dominant-baseline="central">③ 空の tool_result</text>
+<g class="fig-purple"><rect x="10" y="186" width="160" height="30" rx="8"/><text class="fig-ts" x="90" y="201" text-anchor="middle" dominant-baseline="central">④「見つかりません」</text></g>
+<line class="fig-arr" x1="330" y1="262" x2="564" y2="262"/><path class="fig-head" d="M559 257 L568 262 L559 267"/>
+<text class="fig-ts" x="450" y="248" text-anchor="middle" dominant-baseline="central">⑤ 検索が、あとから動く</text>
+<line class="fig-arr" x1="570" y1="316" x2="336" y2="316"/><path class="fig-head" d="M341 311 L332 316 L341 321"/>
+<text class="fig-ts" x="450" y="302" text-anchor="middle" dominant-baseline="central">⑥ 2 冊見つかる</text>
+<g class="fig-teal"><rect x="235" y="342" width="190" height="30" rx="8"/><text class="fig-ts" x="330" y="357" text-anchor="middle" dominant-baseline="central">⑦ 結果は、使われない</text></g>
+</svg>
+<figcaption>図 3　待たない場合。検索は成功しているのに、Claude には空の結果が届く。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 330" role="img" aria-labelledby="fig-await-title">
+<title id="fig-await-title">await で待つ場合の流れ。時間は上から下へ進む。1、Claude がツールを呼ぶ。2、ツールの関数が蔵書のシステムに検索を頼む。3、関数は await で待つ。4、蔵書のシステムが 2 冊を返す。5、関数が 2 冊の入った tool_result を返す。6、Claude は 2 冊を答える</title>
+<line class="fig-life" x1="90" y1="52" x2="90" y2="320"/><line class="fig-life" x1="330" y1="52" x2="330" y2="320"/><line class="fig-life" x1="570" y1="52" x2="570" y2="320"/>
+<g class="fig-purple"><rect x="20" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="90" y="33" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<g class="fig-teal"><rect x="250" y="14" width="160" height="38" rx="8"/><text class="fig-th" x="330" y="33" text-anchor="middle" dominant-baseline="central">ツールの関数</text></g>
+<g class="fig-gray"><rect x="490" y="14" width="160" height="38" rx="8"/><text class="fig-th" x="570" y="33" text-anchor="middle" dominant-baseline="central">蔵書のシステム</text></g>
+<line class="fig-arr" x1="90" y1="92" x2="324" y2="92"/><path class="fig-head" d="M319 87 L328 92 L319 97"/>
+<text class="fig-ts" x="210" y="78" text-anchor="middle" dominant-baseline="central">① ツールを呼ぶ（tool_use）</text>
+<line class="fig-arr" x1="330" y1="132" x2="564" y2="132"/><path class="fig-head" d="M559 127 L568 132 L559 137"/>
+<text class="fig-ts" x="450" y="118" text-anchor="middle" dominant-baseline="central">② 検索を頼む</text>
+<g class="fig-teal"><rect x="235" y="148" width="190" height="30" rx="8"/><text class="fig-ts" x="330" y="163" text-anchor="middle" dominant-baseline="central">③ await で待つ</text></g>
+<line class="fig-arr" x1="570" y1="214" x2="336" y2="214"/><path class="fig-head" d="M341 209 L332 214 L341 219"/>
+<text class="fig-ts" x="450" y="200" text-anchor="middle" dominant-baseline="central">④ 2 冊見つかる</text>
+<line class="fig-arr" x1="330" y1="258" x2="96" y2="258"/><path class="fig-head" d="M101 253 L92 258 L101 263"/>
+<text class="fig-ts" x="210" y="244" text-anchor="middle" dominant-baseline="central">⑤ 2 冊の tool_result</text>
+<g class="fig-purple"><rect x="10" y="272" width="160" height="30" rx="8"/><text class="fig-ts" x="90" y="287" text-anchor="middle" dominant-baseline="central">⑥ 2 冊を答える</text></g>
+</svg>
+<figcaption>図 4　await で待つ場合。検索が終わってから、結果を返す。</figcaption>
+</figure>
+
+#### 複数を、同時に進めて待つ
+
+いくつもの検索を行うときも、終わりを待ってから返します。
+
+```python
+async def search_many(titles):
+    results = await asyncio.gather(*[find_books(t) for t in titles])
+    return dict(zip(titles, results))
+```
+
+`gather` は、渡した順に結果を並べて返します。同時に進むので、1 件ずつ `await` するより、待ち時間が短くなります。
+
+#### 待たずに終えてよい処理
+
+返す値に**結果が要らない処理**だけです。たとえば、検索の回数を数えるための記録です。その場合も、`Task` をどこかに保存します。イベントループはタスクを弱くしか参照しないので、保存しないと、終わる前に消されることがあります。
+
+```python
+background_tasks = set()
+
+
+async def search_and_count(title):
+    books = await find_books(title)              # 結果が要るので、待つ
+    task = asyncio.create_task(count_up(title))  # 結果が要らないので、待たない
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return books
+```
+
+`count_up` は、自分で書く、回数を記録する関数です。`add_done_callback` は、終わったタスクを集合から取り除くために使っています。この書き方では、`count_up` が失敗しても、`search_and_count` には伝わりません。
+
+#### 切り分けの順
+
+1. **`tool_use` の引数**：Claude は、正しいツールを、正しい値で呼んでいるか。
+2. **`tool_result` の中身**：Claude に、何が届いたか。
+3. **ツールの裏側のログ**：呼ばれた先のシステムでは、何が起きたか。
+
+| 引数 | `tool_result` | 裏側のログ | 疑う場所 |
+|---|---|---|---|
+| 誤り | 空 | 0 件 | ツールの選び方と引数。ツールの説明やプロンプトを直す |
+| 正しい | 空 | 0 件 | データや、検索の条件 |
+| 正しい | **空** | **見つかっている** | **統合レイヤー**。待ち忘れ、結果の取り出し方、返し方 |
+| 正しい | 正しい内容 | 見つかっている | モデルの出力 |
+
+3 行目のとき、Claude は、届いた空の結果のとおりに答えています。プロンプトの強調、ツールの説明の書き直し、再試行では直りません。同じコードが、また待たずに返すからです。
 
 ### 試験での見分け方
 
@@ -301,6 +436,7 @@ rubric に従って、document と answer を比べてください。
 2. 状態コードと停止理由を読む。200 でも、`refusal` や `max_tokens` なら、正常な答えではない。
 3. 「やり直す」「モデルを上げる」だけの選択肢は、原因が分かっていないなら外す。
 4. 毎回起きるなら、組み立ての誤りを疑う。時々起きるなら、あいまいな基準や、揺らぎ、時間切れを疑う。
+5. 「引数は正しい」「裏側では見つかっている」「`tool_result` は空」がそろったら、統合レイヤー。コードに、`await` のない `create_task` がないかを見る。
 
 ### 紛らわしいもの
 
@@ -411,6 +547,22 @@ judge には、正しい区画を知る手がかりがありません。その�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="バスの遅れを答えるボットが、いつも「遅れはありません」と答えます。記録では、tool_use の路線番号は毎回正しく、tool_result は毎回、空の一覧でした。運行のシステムのログには、同じ時刻に、遅れが 2 件見つかったと残っています。ツールの関数は、asyncio.create_task で取得の処理を始め、すぐに一覧を返しています。最も適切な直し方はどれですか。"
+  :choices="['取得の処理を await で待ち、終わってから、その結果を返す', 'システムプロンプトに、結果が空なら遅れを推測して答えることと書く', 'ツールの説明に、路線番号の書き方の例を加える', '結果が空のときは、同じツールを 3 回まで呼び直させる']"
+  answer="A"
+>
+
+引数は正しく、裏側では見つかっていて、Claude に届いた結果だけが空です。原因は、統合レイヤーにあります。
+
+- **A（正解）**：`create_task` は、実行を予約するだけです。待ってから返せば、2 件が `tool_result` に入ります。
+- **B（誤り）**：届いていない情報を推測させると、事実と違う答えになります。
+- **C（誤り）**：路線番号は、すでに正しく渡っています。
+- **D（誤り）**：何回呼んでも、同じコードが、待たずに空の一覧を返します。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 合格の条件を測れる形で書き、実際の失敗から 20〜50 問で始める。するべき場面と、してはいけない場面の両方を入れる。
@@ -419,6 +571,7 @@ judge には、正しい区画を知る手がかりがありません。その�
 - 発言ではなく、最終の状態を見る。偏ったデータで、正解率だけを見ない。
 - 変更のたびに回帰テストを流す。本番の失敗は、問題に加える。
 - 診断は、終わり方、届いた入力、生の出力、あとの処理の順に見る。最初に違った場所を直す。
+- 引数が正しく、裏側で見つかっていて、`tool_result` が空なら、統合レイヤーの問題。結果が要る処理は、`await` で待ってから返す。
 
 ## 確認の記録
 
@@ -431,9 +584,10 @@ judge には、正しい区画を知る手がかりがありません。その�
 - [Troubleshooting tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use)（ツールの症状と原因）
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（行動を促す書き方、使いすぎの直し方）
 - [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
+- [コルーチンとタスク（Python のドキュメント）](https://docs.python.org/ja/3/library/asyncio-task.html)（呼び出しただけでは実行されないこと、`await`、`create_task` と参照の保存、`gather`、`TaskGroup`）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。評価を実際に動かした結果は、載せていない |
-| 確かめていない内容 | 判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番も、一般的な知識をもとにこのサイトで整理したもの |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。評価を実際に動かした結果は、載せていない。非同期処理のコードの例は、Python 3.13 で、模擬の検索を使って動かし、誤った例が空の一覧を返すことを確かめた。Claude の API とは、つないでいない |
+| 確かめていない内容 | 判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番、ツールの結果が空のときの切り分けの表も、一般的な知識をもとにこのサイトで整理したもの |

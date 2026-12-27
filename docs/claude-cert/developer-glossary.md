@@ -1414,6 +1414,165 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 
 スキルの分け方と、量が多いときの見分け方は、[分野 3 の「スキルの構造と、読み込まれる時点」](./developer-3-claude-code#skill-loading)で説明します。
 
+## 非同期処理 {#async}
+
+### 同期処理と非同期処理 {#sync-async}
+
+**意味**：プログラムが、時間のかかる処理をどう待つかの違いです。
+
+- **同期処理**：1 つの処理が終わるまで、次へ進みません。
+- **非同期処理**：1 つの処理が返事を待っている間に、**ほかの処理を進めます**。
+
+**日常の言葉との違い**：「同期」は、スマートフォンとパソコンの中身をそろえる、という意味でも使いますが、ここでは違います。また、非同期処理は「待たなくてよい」という意味ではありません。結果が要るときは、待つ場所をコードに書きます。
+
+**何のためにあるか**：API やデータベースの返事を待つ時間は、プログラムが何もしていない時間です。その間に別の処理を進めると、全体の時間が短くなります。
+
+**書き方**：Python では、`asyncio` という標準のライブラリを使います。同期処理と、待ち方だけが違います。
+
+```python
+import asyncio
+import time
+
+time.sleep(1)              # 同期：1 秒間、プログラムの全体が止まる
+
+async def wait_one():
+    await asyncio.sleep(1)  # 非同期：待つ 1 秒の間、ほかの処理が進める
+```
+
+`async def` と `await` は、このあとで説明します。
+
+### イベントループ（event loop） {#event-loop}
+
+**意味**：非同期処理で、**どの処理を次に進めるかを決めて、動かすしくみ**です。`asyncio` の中にあります。
+
+**日常の言葉との違い**：「イベント」は、催しのことではありません。返事が届いた、時間が来た、といった出来事を指します。その出来事を待って処理を動かすことをくり返すので、ループと呼びます。
+
+**何のためにあるか**：ある処理が待ちに入ったら別の処理を進め、待ちが終わったら続きに戻る、という切り替えを引き受けるためです。
+
+**書き方**：ふつうは直接書きません。あとで説明する `asyncio.run` が、作って動かします。
+
+### `async def`（コルーチン関数）とコルーチン（coroutine） {#coroutine}
+
+**意味**：
+
+- **コルーチン関数**：`async def` で書いた関数です。途中で待ちに入り、あとで続きから動けます。
+- **コルーチン**：コルーチン関数を**呼び出したときに返ってくるもの**です。まだ実行されていない処理を表します。
+
+**ふつうの関数との違い**：ふつうの関数は、`関数名()` と書くと、すぐに動いて結果を返します。コルーチン関数は、`関数名()` と書いただけでは**動きません**。
+
+**何のためにあるか**：いつ始めて、どこで待つかを、呼び出す側が決められるようにするためです。
+
+**書き方**：
+
+```python
+async def find_books(title):
+    await asyncio.sleep(0.1)
+    return [f"{title} 入門", f"{title} 図鑑"]
+
+result = find_books("星座")
+# result は一覧ではなく、コルーチン。検索は始まっていない
+```
+
+- `async def`：コルーチン関数を作ります。
+- `asyncio.sleep(0.1)`：0.1 秒待つ処理です。ここでは、返事を待つ時間の代わりに使っています。
+
+実行しないまま捨てると、Python は `RuntimeWarning: coroutine 'find_books' was never awaited` という警告を出します。
+
+### `await` {#await}
+
+**意味**：**その処理が終わるまで、今の関数の続きを止め、終わったら結果を受け取る**、という書き方です。
+
+**日常の言葉との違い**：「待つ」といっても、プログラムの全体は止まりません。止まるのは、`await` を書いた関数の続きだけです。その間、イベントループは、ほかの処理を進められます。
+
+**何のためにあるか**：結果がそろってから、次の行へ進むためです。
+
+**書き方**：`async def` の関数の中で使います。
+
+```python
+async def search_books(title):
+    books = await find_books(title)
+    return books
+```
+
+- `await find_books(title)`：検索が終わるまで待ち、結果の一覧を `books` に入れます。
+- `await` を忘れると、`books` にはコルーチンが入ります。
+
+### `asyncio.run` {#asyncio-run}
+
+**意味**：**イベントループを作り、渡したコルーチンを最後まで動かす関数**です。
+
+**`await` との違い**：`await` は、`async def` の中で使います。`asyncio.run` は、その外の、ふつうのコードから、非同期処理を始めるときに使います。
+
+**何のためにあるか**：非同期処理の入口を作るためです。ふつう、プログラムの中で 1 回だけ呼びます。
+
+**書き方**：
+
+```python
+async def main():
+    print(await search_books("星座"))
+
+asyncio.run(main())
+# ['星座 入門', '星座 図鑑']
+```
+
+**間違えやすい点**：`main` が終わると、まだ終わっていないタスク（次に説明します）は、取り消されます。
+
+### タスク（Task）と `asyncio.create_task` {#create-task}
+
+**意味**：**タスク**は、イベントループに実行を予約した処理です。`asyncio.create_task` は、コルーチンをタスクにして、その `Task` を**すぐに**返します。
+
+**日常の言葉との違い**：「やるべき仕事」という広い意味ではありません。`asyncio` が管理する、実行中または実行待ちの処理のことです。
+
+**`await` との違い**：`await` は、終わるまで待ちます。`create_task` は、予約するだけで、**終わりを待ちません**。
+
+**何のためにあるか**：ある処理を進めながら、別の処理も進めるためです。
+
+**書き方**：
+
+```python
+async def main():
+    task = asyncio.create_task(find_books("星座"))
+    print("検索の間に、ほかの処理を進める")
+    books = await task
+    print(books)
+```
+
+- `task`：`Task` です。検索の結果ではありません。
+- `await task`：終わるまで待って、結果を受け取ります。結果が要るなら、必ず書きます。
+
+**間違えやすい点**：`Task` は、変数などに保存しておきます。イベントループだけが知っている状態では、終わる前に消されることがあります。
+
+### `asyncio.gather` {#asyncio-gather}
+
+**意味**：**複数の処理を同時に進め、全部が終わるのを待って、結果を一覧で返す関数**です。
+
+**何のためにあるか**：互いに関係のない処理を、1 つずつ待たずに済ませるためです。
+
+**書き方**：
+
+```python
+async def main():
+    stars, birds = await asyncio.gather(
+        find_books("星座"),
+        find_books("野鳥"),
+    )
+```
+
+- 結果は、終わった順ではなく、**渡した順**に並びます。
+- `gather` にも `await` が要ります。
+
+Python 3.11 以降では、`asyncio.TaskGroup` も使えます。`async with` のまとまりを抜けるときに、中で作ったタスクが全部終わるのを待ちます。
+
+```python
+async def main():
+    async with asyncio.TaskGroup() as tg:
+        stars = tg.create_task(find_books("星座"))
+        birds = tg.create_task(find_books("野鳥"))
+    print(stars.result(), birds.result())
+```
+
+待ち忘れが起こす不具合は、[分野 4 の「非同期処理と、ツールが空の結果を返す不具合」](./developer-4-evals#async-empty-result)で説明します。
+
 ## フックの入力と出力 {#hook-io}
 
 ### 辞書（dict）と、`**` による展開 {#dict-unpack}
@@ -1470,7 +1629,7 @@ options = ClaudeAgentOptions(
 | `PreToolUse` | ツールを実行する**前** |
 | `PostToolUse` | ツールを実行した**後** |
 
-**日常の言葉との違い**：英語の hook は「引っかける鉤」ですが、ここでは、処理の途中に自分の処理を差し込む場所のことです。
+**日常の言葉との違い**：英語の hook は「引っかける鉤」ですが、ここでは、処理の途中に自分の処理を差し込む場所のことです。また、ここでの「イベント」は時点の名前で、[イベントループ](#event-loop)とは別のものです。
 
 **何のためにあるか**：プロンプトに「必ず確かめて」と書いても、Claude がいつも従うとは限りません。フックは、Claude の判断によらずに動きます。操作を止める、入力を直す、記録を残す、といった処理に使います。
 
@@ -1491,7 +1650,7 @@ async def my_hook(input_data, tool_use_id, context):
     return {}
 ```
 
-- `async def`：待ち時間のある処理を扱える関数の書き方です。Agent SDK のフックの関数は、この形で書きます。
+- `async def`：[コルーチン関数](#coroutine)を作る書き方です。Agent SDK のフックの関数は、この形で書きます。
 - `input_data`：何が起きようとしているかの情報です。次に説明します。
 - `tool_use_id`：ツールの呼び出しを見分ける ID です。
 - `context`：Python では、将来のために用意された引数で、今は使いません。
@@ -1899,6 +2058,65 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 
 「良い答えなら合格」のような書き方では、何を良いとするかが、読む側に任されます。出力を見て、満たしたかどうかを答えられる条件にします。
 
+## 不具合の原因を調べる {#diagnosis}
+
+### ハーネス（harness） {#harness}
+
+**意味**：モデルのまわりで、**リクエストを送り、ツールを動かし、履歴を管理するプログラム**です。Claude Code と Agent SDK は、このはたらきを持っています。
+
+**日常の言葉との違い**：体に付ける安全のための装具のことではありません。モデルを動かすために、まわりを囲むプログラムのことです。
+
+**評価のハーネス**：評価の話では、テストケースを順に流し、採点して、結果を集めるプログラムを指します。「LLM-as-judge ハーネス」は、採点に judge を使うものです。
+
+**何のためにあるか**：モデルは、受け取った内容に対して出力を返すだけです。ツールの実行や、くり返しは、外側のプログラムが行います。
+
+**書き方**：決まった構文はありません。自分で書くこともあれば、Agent SDK のような、できているものを使うこともあります。
+
+### 統合レイヤー（integration layer） {#integration-layer}
+
+**意味**：アプリケーションのうち、**Claude と、ほかのシステムをつなぐ部分**です。リクエストの組み立て、検索、ツールの関数、結果の返し方、出力の読み取りが入ります。
+
+**日常の言葉との違い**：「レイヤー（層）」は、そういう名前の部品があるという意味ではありません。はたらきで分けた、プログラムの範囲のことです。
+
+**何のためにあるか**：不具合の原因を、**モデルの出力**と、**自分のプログラム**に分けて考えるためです。直す場所が違うからです。
+
+| 原因の場所 | 例 | 直すもの |
+|---|---|---|
+| 統合レイヤー | ツールの関数が、検索の終わりを待たずに空の一覧を返した | プログラム |
+| モデルの出力 | 正しい結果が届いたのに、違う内容を答えた | プロンプト、例、モデルの設定 |
+
+### トレース（trace） {#trace}
+
+**意味**：1 回の実行で起きたことを、**順番に残した記録**です。Claude の発言、ツールの呼び出し、その結果が入ります。
+
+**日常の言葉との違い**：図を写し取ることではありません。処理の跡をたどるための記録のことです。
+
+**何のためにあるか**：最後の答えだけでは、どこで間違えたかが分かりません。途中の値を順に見て、最初に期待と違った場所を探すためです。
+
+**書き方**：決まった形式はありません。次は、Messages API のツールのやり取りを抜き出した例です。
+
+```json
+[
+  {
+    "type": "tool_use",
+    "id": "toolu_01",
+    "name": "search_books",
+    "input": { "title": "星座" }
+  },
+  {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01",
+    "content": "[]"
+  }
+]
+```
+
+- `tool_use`：Claude が、どのツールを、どの入力で呼んだかです。
+- `tool_result`：自分のプログラムが、Claude に返した結果です。`tool_use_id` で、どの呼び出しの結果かを示します。
+- `"[]"`：空の一覧です。Claude には「0 件」と伝わります。
+
+この記録だけでは、本当に 0 件だったのか、待ち忘れなどで空になったのかは分かりません。蔵書のシステムのログと比べて見分けます。
+
 ## 確認の記録
 
 **API の用語**：すべて Claude API Docs のページです。
@@ -1926,6 +2144,10 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
 
+**非同期処理の用語**：すべて Python のドキュメントです。
+
+- [コルーチンとタスク](https://docs.python.org/ja/3/library/asyncio-task.html)（コルーチン、`await`、`create_task`、`gather`、`TaskGroup`）、[ランナー](https://docs.python.org/ja/3/library/asyncio-runner.html)（`asyncio.run`）、[イベントループ](https://docs.python.org/ja/3/library/asyncio-eventloop.html)
+
 **フックの用語**
 
 - [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値、`HookMatcher`、`updatedInput`）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)（`permissionDecision` の 4 つの値、`tool_input` の項目）、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)（型の定義）
@@ -1933,6 +2155,10 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 **コードからのツール呼び出しの用語**
 
 - [Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、再利用）と [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（`allowed_callers`、`caller`）
+
+**不具合の原因を調べる用語**
+
+- [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)（分野 4 の「障害モードの診断」に、トレース、統合レイヤー、ハーネスという言葉が出てくる）
 
 **評価の用語**
 
@@ -1944,5 +2170,5 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
-| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数の説明は、一般的な知識で書いている |
+| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例は、Python 3.13 で動かした |
+| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理の説明は、一般的な知識で書いている。「統合レイヤー」と「ハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している |
