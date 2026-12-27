@@ -24,6 +24,7 @@
 | response shaping | レスポンスの整形 | ツールの結果を、Claude に要る形と量に整えること |
 | pagination | ページ分け | 結果を、少しずつ分けて返すこと |
 | tool search | ツール検索 | 必要なツールの定義だけを、探して読み込むしくみ |
+| programmatic tool calling | プログラムによるツール呼び出し | Claude が書いたコードの中から、ツールを呼ぶこと |
 | MCP（Model Context Protocol） | MCP | AI のアプリと、外のツールやデータをつなぐ共通の決まり |
 | resource / prompt | リソース / プロンプト | MCP サーバーが出す、読むためのデータ / 決まった指示文 |
 | transport | トランスポート、通信方法 | クライアントとサーバーの間で、メッセージを運ぶ方法 |
@@ -116,6 +117,201 @@
 
 **Claude 自身は、何も実行しません。** 出すのは、頼む内容（`tool_use`）だけです。自分のコードが実行するなら、入力の検査と権限の確認も、自分のコードの責任です。
 
+### プログラムによるツール呼び出し {#programmatic-tool-calling}
+
+**Claude が 1 回ずつツールを呼ぶ代わりに、Claude が書いたコードの中から、ツールを呼ばせる方法**です。用語の意味は、[用語集の「コードからのツール呼び出し」](./developer-glossary#code-execution-tool)にあります。
+
+レンタサイクルの貸出所 50 か所について、先月の貸出記録を調べ、貸出の多い 3 か所を答えさせる場合で比べます。
+
+<figure class="fig">
+<svg viewBox="0 0 680 240" role="img" aria-labelledby="fig-direct-title">
+<title id="fig-direct-title">直接呼ぶ構成。Anthropic の側にある Claude が、あなたのアプリにツールの呼び出しを頼む。アプリがツールを実行し、結果を全部返す。Claude のコンテキストには、質問と、結果 1 から結果 50 までの全部が入る</title>
+<g class="fig-gray"><rect x="10" y="12" width="300" height="216" rx="10"/><text class="fig-th" x="26" y="32" dominant-baseline="central">Anthropic の側</text></g>
+<g class="fig-purple"><rect x="40" y="50" width="240" height="164" rx="8"/><text class="fig-th" x="160" y="74" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="160" y="102" text-anchor="middle" dominant-baseline="central">コンテキストに入るもの</text><text class="fig-ts" x="160" y="124" text-anchor="middle" dominant-baseline="central">質問</text><text class="fig-ts" x="160" y="146" text-anchor="middle" dominant-baseline="central">結果 1 の全部</text><text class="fig-ts" x="160" y="168" text-anchor="middle" dominant-baseline="central">…</text><text class="fig-ts" x="160" y="190" text-anchor="middle" dominant-baseline="central">結果 50 の全部</text></g>
+<g class="fig-teal"><rect x="520" y="84" width="144" height="82" rx="8"/><text class="fig-th" x="592" y="108" text-anchor="middle" dominant-baseline="central">あなたのアプリ</text><text class="fig-ts" x="592" y="136" text-anchor="middle" dominant-baseline="central">ツールを実行する</text></g>
+<line class="fig-arr" x1="280" y1="108" x2="514" y2="108"/><path class="fig-head" d="M509 103 L518 108 L509 113"/>
+<text class="fig-ts" x="415" y="94" text-anchor="middle" dominant-baseline="central">ツールを呼ぶ</text>
+<line class="fig-arr" x1="520" y1="142" x2="286" y2="142"/><path class="fig-head" d="M291 137 L282 142 L291 147"/>
+<text class="fig-ts" x="415" y="158" text-anchor="middle" dominant-baseline="central">結果を全部返す</text>
+</svg>
+<figcaption>図 1　直接呼ぶ構成。ツールの結果は、すべて Claude のコンテキストに入る。</figcaption>
+</figure>
+
+直接呼ぶと、50 か所分の記録が、すべて Claude のコンテキストに入ります。答えに要るのは、貸出所ごとの件数だけです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 240" role="img" aria-labelledby="fig-ptc-title">
+<title id="fig-ptc-title">コードから呼ぶ構成。Anthropic の側に、Claude と、コード実行のコンテナがある。Claude はコンテナにコードを渡す。コンテナのコードが、あなたのアプリにツールの呼び出しを頼む。アプリがツールを実行し、結果を全部コンテナに返す。コンテナのコードが結果を絞り込み、絞った結果だけを Claude に渡す。Claude のコンテキストには、質問、書いたコード、絞った結果だけが入る</title>
+<g class="fig-gray"><rect x="10" y="12" width="442" height="216" rx="10"/><text class="fig-th" x="26" y="32" dominant-baseline="central">Anthropic の側</text></g>
+<g class="fig-purple"><rect x="22" y="50" width="152" height="164" rx="8"/><text class="fig-th" x="98" y="74" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="98" y="102" text-anchor="middle" dominant-baseline="central">コンテキストに入るもの</text><text class="fig-ts" x="98" y="124" text-anchor="middle" dominant-baseline="central">質問</text><text class="fig-ts" x="98" y="146" text-anchor="middle" dominant-baseline="central">自分が書いたコード</text><text class="fig-ts" x="98" y="168" text-anchor="middle" dominant-baseline="central">絞った結果</text></g>
+<g class="fig-gray"><rect x="274" y="50" width="164" height="164" rx="8"/><text class="fig-th" x="356" y="74" text-anchor="middle" dominant-baseline="central">コード実行のコンテナ</text><text class="fig-ts" x="356" y="102" text-anchor="middle" dominant-baseline="central">結果を全部受け取る</text><text class="fig-ts" x="356" y="124" text-anchor="middle" dominant-baseline="central">↓</text><text class="fig-ts" x="356" y="146" text-anchor="middle" dominant-baseline="central">コードで絞り込む</text></g>
+<g class="fig-teal"><rect x="540" y="84" width="130" height="82" rx="8"/><text class="fig-th" x="605" y="108" text-anchor="middle" dominant-baseline="central">あなたのアプリ</text><text class="fig-ts" x="605" y="136" text-anchor="middle" dominant-baseline="central">ツールを実行する</text></g>
+<line class="fig-arr" x1="174" y1="108" x2="268" y2="108"/><path class="fig-head" d="M263 103 L272 108 L263 113"/>
+<text class="fig-ts" x="224" y="94" text-anchor="middle" dominant-baseline="central">コードを渡す</text>
+<line class="fig-arr" x1="274" y1="142" x2="180" y2="142"/><path class="fig-head" d="M185 137 L176 142 L185 147"/>
+<text class="fig-ts" x="224" y="158" text-anchor="middle" dominant-baseline="central">絞った結果だけ</text>
+<line class="fig-arr" x1="438" y1="108" x2="534" y2="108"/><path class="fig-head" d="M529 103 L538 108 L529 113"/>
+<text class="fig-ts" x="496" y="94" text-anchor="middle" dominant-baseline="central">ツールを呼ぶ</text>
+<line class="fig-arr" x1="540" y1="142" x2="444" y2="142"/><path class="fig-head" d="M449 137 L440 142 L449 147"/>
+<text class="fig-ts" x="496" y="158" text-anchor="middle" dominant-baseline="central">結果を全部</text>
+</svg>
+<figcaption>図 2　コードから呼ぶ構成。結果は、コンテナのコードが受け取る。ツールを実行する場所は、図 1 と同じく自分のアプリ。</figcaption>
+</figure>
+
+コードから呼ぶと、記録はコンテナの中のコードが受け取ります。コードが件数を数え、多い順の 3 か所だけを Claude に渡します。**コードが受け取った途中の結果は、Claude の入力トークンにも数えられません。**
+
+#### 処理の流れ
+
+<figure class="fig">
+<svg viewBox="0 0 680 446" role="img" aria-labelledby="fig-ptcflow-title">
+<title id="fig-ptcflow-title">コードからツールを呼ぶ処理の流れ。時間は上から下へ進む。1、Claude がコンテナにコードを渡す。2、コンテナのコードがアプリにツールの呼び出しを頼む。3、アプリがツールを実行する。4、アプリがコンテナに結果を返す。2 から 4 は、必要な回数だけくり返す。5、コンテナのコードが結果を絞り込む。6、絞り込んだ結果だけが Claude に渡る。7、Claude の回答がアプリに届く</title>
+<line class="fig-life" x1="90" y1="52" x2="90" y2="436"/><line class="fig-life" x1="330" y1="52" x2="330" y2="436"/><line class="fig-life" x1="570" y1="52" x2="570" y2="436"/>
+<rect class="fig-life" x="246" y="112" width="418" height="148" rx="8" fill="none"/>
+<g class="fig-purple"><rect x="20" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="90" y="33" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<g class="fig-gray"><rect x="240" y="14" width="180" height="38" rx="8"/><text class="fig-th" x="330" y="33" text-anchor="middle" dominant-baseline="central">コード実行のコンテナ</text></g>
+<g class="fig-teal"><rect x="500" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="570" y="33" text-anchor="middle" dominant-baseline="central">あなたのアプリ</text></g>
+<line class="fig-arr" x1="90" y1="92" x2="324" y2="92"/><path class="fig-head" d="M319 87 L328 92 L319 97"/>
+<text class="fig-ts" x="210" y="78" text-anchor="middle" dominant-baseline="central">① コードを渡す</text>
+<text class="fig-ts" x="450" y="126" text-anchor="middle" dominant-baseline="central">必要な回数だけ、くり返す</text>
+<line class="fig-arr" x1="330" y1="166" x2="564" y2="166"/><path class="fig-head" d="M559 161 L568 166 L559 171"/>
+<text class="fig-ts" x="450" y="152" text-anchor="middle" dominant-baseline="central">② ツールを呼ぶ（tool_use）</text>
+<g class="fig-teal"><rect x="510" y="178" width="120" height="28" rx="8"/><text class="fig-ts" x="570" y="192" text-anchor="middle" dominant-baseline="central">③ 実行する</text></g>
+<line class="fig-arr" x1="570" y1="242" x2="336" y2="242"/><path class="fig-head" d="M341 237 L332 242 L341 247"/>
+<text class="fig-ts" x="450" y="228" text-anchor="middle" dominant-baseline="central">④ 結果を返す（tool_result）</text>
+<g class="fig-gray"><rect x="270" y="282" width="120" height="30" rx="8"/><text class="fig-ts" x="330" y="297" text-anchor="middle" dominant-baseline="central">⑤ 絞り込む</text></g>
+<line class="fig-arr" x1="330" y1="350" x2="96" y2="350"/><path class="fig-head" d="M101 345 L92 350 L101 355"/>
+<text class="fig-ts" x="210" y="336" text-anchor="middle" dominant-baseline="central">⑥ 絞り込んだ結果だけ</text>
+<line class="fig-arr" x1="90" y1="406" x2="564" y2="406"/><path class="fig-head" d="M559 401 L568 406 L559 411"/>
+<text class="fig-ts" x="210" y="392" text-anchor="middle" dominant-baseline="central">⑦ 回答</text>
+</svg>
+<figcaption>図 3　処理の流れ。②〜④ の間、Claude は動かず、結果はコンテキストに入らない。</figcaption>
+</figure>
+
+- コードがツールを呼ぶと、コードは一時停止し、API が `tool_use` を返します。
+- **ツールを実行するのは、今までどおり自分のアプリです。** コンテナが、自分のデータベースなどに直接つながるのではありません。
+- `tool_result` を送ると、コードが続きから動きます。減るのは、**Claude が結果を読んで次を考える回数**です。アプリと API のやり取りがなくなるのではありません。
+
+#### 書き方
+
+リクエストに、コード実行ツールを加え、コードから呼ばせたいツールに `allowed_callers` を付けます。
+
+```python
+tools = [
+    {"type": "code_execution_20260120", "name": "code_execution"},
+    {
+        "name": "get_rentals",
+        "description": (
+            "貸出所 1 か所の、先月の貸出記録を返す。"
+            "結果は JSON の配列。各要素は date（YYYY-MM-DD）と"
+            " minutes（貸した分数、整数）を持つ。"
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "station_id": {
+                    "type": "string",
+                    "description": "貸出所の ID。例：S01",
+                }
+            },
+            "required": ["station_id"],
+        },
+        "allowed_callers": ["code_execution_20260120"],
+    },
+]
+```
+
+`description` に、**結果の形**を詳しく書きます。Claude は、これを読んで、結果を処理するコードを書くからです。
+
+| `allowed_callers` の値 | 意味 |
+|---|---|
+| `["direct"]` | Claude が直接呼ぶ。**書かないときは、これになる** |
+| `["code_execution_20260120"]` | コードの中からだけ呼ぶように、Claude を導く |
+| `["direct", "code_execution_20260120"]` | どちらでも呼べる |
+
+公式ドキュメントは、両方を書くより、**ツールごとにどちらか一方を選ぶ**ことを勧めています。どう使うツールかが、Claude にはっきり伝わるからです。
+
+Claude が書くコードは、たとえば次の形です。自分で書くのではなく、コンテナの中で動くものです。
+
+```python
+import asyncio
+import json
+
+
+async def count(station_id):
+    rows = json.loads(await get_rentals({"station_id": station_id}))
+    return station_id, len(rows)
+
+
+stations = [f"S{n:02}" for n in range(1, 51)]
+totals = await asyncio.gather(*[count(s) for s in stations])
+top = sorted(totals, key=lambda x: x[1], reverse=True)[:3]
+print(top)
+```
+
+最後の `print` で出したものだけが、Claude に渡ります。
+
+アプリの側は、`stop_reason` が `tool_use` の間、ツールを実行して結果を返します。
+
+```python
+messages = [
+    {"role": "user", "content": "S01 から S50 の貸出所のうち、先月の貸出が多い 3 か所は？"}
+]
+params = {"model": "claude-opus-5-6", "max_tokens": 4096, "tools": tools}
+response = client.messages.create(messages=messages, **params)
+
+while response.stop_reason == "tool_use":
+    results = [
+        {
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": get_rentals(**block.input),  # 自分のアプリの関数
+        }
+        for block in response.content
+        if block.type == "tool_use"
+    ]
+    messages.append({"role": "assistant", "content": response.content})
+    messages.append({"role": "user", "content": results})
+    if response.container:
+        params["container"] = response.container.id
+    response = client.messages.create(messages=messages, **params)
+```
+
+- **`container` に、前のレスポンスのコンテナの ID を入れます。** コードが結果を待っているときは必須で、ないとリクエストが拒否されます。
+- 結果を返すメッセージには、**`tool_result` だけ**を入れます。文章を足すとエラーになります。待っている呼び出しがいくつもあれば、全部の結果を 1 つのメッセージで返します。
+- `tools` は、最初と同じものを送ります。
+- `tool_result` の中身は、文字列か `text` のブロックにします。画像や書類は返せません。
+
+#### 向く場面と、向かない場面
+
+| 向く | 向かない |
+|---|---|
+| 多くの対象に、同じ照会をする（20 件の検索、50 か所の確認など） | **前の結果を Claude が読んで考えないと、次の呼び出しが決まらない** |
+| 大きな結果を、絞り込む、数える、合計する | 呼び出しが少なく、結果も小さい |
+| 検索をくり返し、結果をふるい分ける | 呼び出しと呼び出しの間に、利用者の確認が要る |
+
+コンテナの起動と、コードを書く分の手間がかかるので、減らせる量が小さいと、かえって費用が増えることがあります。迷うときは、実際のリクエストの一部で、`allowed_callers` がある場合とない場合の入力トークンを比べます。
+
+「前の結果で次が変わる」だけなら、向かないとは限りません。「在庫が 0 なら次の店を調べる」のように、**コードの `if` で書ける判断**は、コードの中で済みます。向かないのは、Claude が内容を読んで考える必要がある場合です。
+
+#### 制限
+
+- **MCP コネクターのツールは、コードから呼べません。**
+- **`strict: true` のツールには使えません。**
+- **`tool_choice` で、コードからの呼び出しを強制することはできません。** `allowed_callers` に `direct` がないツールを `tool_choice` で名指しすると、400 エラーになります。
+- **`allowed_callers` は、安全の境界ではありません。** Claude を導く指定で、直接の呼び出しを API が必ず止めるものではありません。アプリは、直接の呼び出しが来ても正しく扱えるようにし、権限と承認の確認は、ツールを実行するコードで行います。
+- **コードが結果を待つのは、約 4 分までです。** 過ぎると、コードの中で `TimeoutError` になります。時間のかかる処理は、小さく分けます。レスポンスの `expires_at` は、この期限ではありません。
+
+#### 似た方法との見分け方
+
+| 方法 | すること | ツールの結果とコンテキスト |
+|---|---|---|
+| 並列のツール呼び出し | 1 回の応答で、複数のツールを頼む | 往復は減る。**結果は全部入る** |
+| MCP | ツールを提供し、共有するための決まり | つなぎ方が変わるだけで、**結果の量は変わらない** |
+| ツールの結果の消去（コンテキスト編集、ベータ） | 会話が長くなったとき、古い結果を取り除く | 一度入り、Claude が**読んだあとで消す** |
+| プログラムによるツール呼び出し | コードが結果を受け取り、処理する | Claude が**読む前に絞り込む** |
+
+ツールの側で結果を小さくできるなら、それが先です（「結果の整え方」）。たとえば、貸出の件数だけを返すツールを作れば、コードで数える必要はありません。プログラムによる呼び出しは、いろいろな絞り方が要るときや、ツールを変えられないときに使います。
+
 ### 承認の入れ方
 
 - 読むだけのツールは、そのまま実行する。
@@ -131,6 +327,7 @@
 2. 「結果が大きすぎる」→ ツールの側で減らす。大きな窓のモデルではない。
 3. 「エラーのあと、同じ呼び出しをくり返す」→ エラーの文に、直し方がない。
 4. 「承認が必ず要る」→ 実行するコードで止める選択肢。
+5. 「多くの対象を照会し、要るのは集計だけ」→ プログラムによるツール呼び出し。「1 つ読んでから、次を考える」→ 直接呼ぶ。
 
 ### 紛らわしいもの
 
@@ -340,10 +537,25 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="フリーマーケットの運営を助けるアプリがあります。出店者 80 人の売上の明細を 1 人ずつ返すツールがあり、Claude は、並列の呼び出しでまとめて頼んでいます。質問は毎回違い、合計の多い 5 人や、雨の日だけの平均などを聞かれます。答えに明細そのものは要りませんが、80 人分の明細がコンテキストに入り、費用が増えています。明細がコンテキストに入る前に減らす方法として、最も適切なものはどれですか。"
+  :choices="['並列の呼び出しをやめ、1 人ずつ順番に呼ばせる', 'コード実行ツールを加え、明細のツールの allowed_callers に code_execution_20260120 を指定する', 'コンテキスト編集を使い、古いツールの結果を消す', '明細のツールを MCP サーバーに移し、MCP コネクターで呼ぶ']"
+  answer="B"
+>
+
+- **A（誤り）**：往復が増え、明細も全部入ります。
+- **B（正解）**：コードが明細を受け取り、質問に合わせて集計します。Claude に渡るのは、集計した結果だけです。
+- **C（誤り）**：消えるのは、一度コンテキストに入ったあとです。
+- **D（誤り）**：提供のしかたが変わるだけで、明細の量は同じです。MCP コネクターのツールは、コードからも呼べません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
 - Claude は頼むだけで、実行するのは自分のコードか Anthropic。検査と承認は、実行する側で行う。
+- 多くの照会や大きな結果は、コードから呼ばせると、Claude が読む前に絞り込める。ツールを実行するのは、自分のアプリのまま。
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
@@ -352,6 +564,7 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 8 の出題目標
 - [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+- [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、向く場面、制限）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
 - [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
@@ -360,6 +573,6 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際には動かしていない |
-| 確かめていない内容 | 試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 27 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。プログラムによるツール呼び出しのアプリの側のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
+| 確かめていない内容 | 「似た方法との見分け方」の表は、公式の説明をもとにこのサイトで整理したもの。Claude が書くコードの例は、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |

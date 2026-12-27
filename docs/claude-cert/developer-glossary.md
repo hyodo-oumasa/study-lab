@@ -353,7 +353,7 @@ messages=[
 | `container_upload` | 表のデータなど、コードで処理するファイル | `{"type": "container_upload", "file_id": "…"}` |
 
 - `document` と `image` では、`file_id` を `source` の**中**に書きます。`container_upload` では、`source` を使わず、**直接**書きます。
-- `container_upload` は、Claude がコードを書いて動かす機能（コード実行ツール）に、ファイルを渡すためのブロックです。`document` と違い、Claude が中身を直接読むのではなく、コードから読みます。
+- `container_upload` は、Claude がコードを書いて動かす機能（[コード実行ツール](#code-execution-tool)）に、ファイルを渡すためのブロックです。`document` と違い、Claude が中身を直接読むのではなく、コードから読みます。
 - ファイルの種類とブロックの種類が合わないと、エラーになります。たとえば、画像を `document` に入れた場合です。
 
 Claude の答えの `content` も、コンテンツブロックの配列です。前の例の `response.content[0].text` は、「最初のブロックの文章」という意味です。
@@ -1414,6 +1414,109 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 
 スキルの分け方と、量が多いときの見分け方は、[分野 3 の「スキルの構造と、読み込まれる時点」](./developer-3-claude-code#skill-loading)で説明します。
 
+## コードからのツール呼び出し
+
+### コード実行ツール（code execution tool） {#code-execution-tool}
+
+**意味**：**Claude が書いたコードやコマンドを、Anthropic の側で動かすツール**です。
+
+**自分で定義するツールとの違い**：[ツール](#strict-tool-use)は、ふつう、自分のプログラムが実行します。コード実行ツールは、Anthropic の側が実行し、結果も Claude に渡します。自分のプログラムで動かす必要はありません。
+
+**何のためにあるか**：計算、データの集計、ファイルの作成のように、文章で答えるより、コードを動かすほうが正確な作業のためです。
+
+**書き方**：`tools` に、次の 1 つを加えます。
+
+```json
+{ "type": "code_execution_20260120", "name": "code_execution" }
+```
+
+- `type`：ツールの種類と版です。末尾の数字は、版を表します。
+- `name`：`code_execution` と決まっています。
+
+### コンテナ（container） {#container}
+
+**意味**：**コード実行ツールのコードが動く、隔離された環境**です。Anthropic の側に作られます。
+
+**日常の言葉との違い**：荷物を運ぶ箱のことではありません。ファイルや実行中のプログラムを、ほかから切り離して動かすしくみです。
+
+**何のためにあるか**：Claude が書いたコードが、ほかのシステムやデータに影響しないようにするためです。コンテナからは、インターネットにつながりません。
+
+**書き方**：コードを動かすと、レスポンスに `container` が入ります。その `id` を次のリクエストの `container` に書くと、同じコンテナを続けて使えます。書かないと、新しいコンテナになります。
+
+```python
+second = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    container=first.container.id,
+    tools=[{"type": "code_execution_20260120", "name": "code_execution"}],
+    messages=messages,
+)
+```
+
+`first` は、前のリクエストのレスポンスです。
+
+### プログラムによるツール呼び出し（programmatic tool calling） {#programmatic-tool-calling}
+
+**意味**：**Claude が書いたコードの中から、自分で定義したツールを呼ぶこと**です。コードは、コード実行ツールのコンテナで動きます。
+
+**言葉の意味**：「プログラムによる」は、「人ではなく機械が」という意味ではありません。Claude が 1 回ずつ頼む代わりに、**コードの 1 行として**ツールを呼ぶ、ということです。Claude が 1 回ずつ頼む方法は、**直接の呼び出し**と呼びます。
+
+**何のためにあるか**：ツールの結果が大きいときや、何度も呼ぶときに、[コンテキスト](#context-window)に入る量を減らすためです。結果はコードが受け取り、コードが最後に出力したものだけが、Claude に渡ります。
+
+**変わらないこと**：ツールを実行するのは、直接の呼び出しと同じく、自分のプログラムです。
+
+図と、向く場面、向かない場面は、[分野 8 の「プログラムによるツール呼び出し」](./developer-8-tools-mcp#programmatic-tool-calling)で説明します。
+
+### `allowed_callers` {#allowed-callers}
+
+**意味**：ツールの定義に書く項目で、**そのツールを、どこから呼ばせるか**を示します。caller は「呼び出す側」という意味です。
+
+**日常の言葉との違い**：「許可された」という名前ですが、利用者や API キーの権限を決めるものではありません。Claude への案内で、直接の呼び出しを必ず止めるものでもありません。
+
+**書き方**：`name` や `input_schema` と同じ階層に、配列で書きます。
+
+```json
+{
+  "name": "get_rentals",
+  "description": "貸出所 1 か所の、先月の貸出記録を JSON の配列で返す",
+  "input_schema": {
+    "type": "object",
+    "properties": { "station_id": { "type": "string" } },
+    "required": ["station_id"]
+  },
+  "allowed_callers": ["code_execution_20260120"]
+}
+```
+
+- `"direct"`：Claude が直接呼びます。`allowed_callers` を書かないときは、これになります。
+- `"code_execution_20260120"`：コード実行ツールのコードから呼びます。
+
+### `caller` {#caller}
+
+**意味**：Claude がツールを使うときに返す `tool_use` のブロックに入る項目で、**その呼び出しが、どこから来たか**を示します。
+
+**`allowed_callers` との違い**：`allowed_callers` は、自分が**リクエスト**に書く案内です。`caller` は、**レスポンス**に入る、実際の結果です。
+
+**書き方**：コードから呼ばれたときの例です。
+
+```json
+{
+  "type": "tool_use",
+  "id": "toolu_xyz789",
+  "name": "get_rentals",
+  "input": { "station_id": "S01" },
+  "caller": {
+    "type": "code_execution_20260120",
+    "tool_id": "srvtoolu_abc123"
+  }
+}
+```
+
+- `type`：直接の呼び出しなら `direct`、コードからなら `code_execution_20260120` です。
+- `tool_id`：呼び出したコードの実行を示す ID です。直接の呼び出しにはありません。
+
+**何のためにあるか**：コードが結果を待っているのかを、見分けるためです。コードからの呼び出しなら、結果を返すリクエストに、コンテナの ID が必ず要ります。
+
 ## 評価
 
 ### LLM（大規模言語モデル、large language model） {#llm}
@@ -1575,6 +1678,10 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 - [Overview（Claude Code Docs）](https://code.claude.com/docs/en/overview)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
+
+**コードからのツール呼び出しの用語**
+
+- [Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、再利用）と [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（`allowed_callers`、`caller`）
 
 **評価の用語**
 
