@@ -214,161 +214,18 @@
 - **`budget_tokens` で思考の量を決める拡張思考**：Claude 4.7 以降のモデルでは 400 エラー。代わりに、適応思考とエフォートを使います。
 - **`temperature`、`top_p`、`top_k`**：API のバージョン `2026-10-21` 以降は、どのモデルでも 400 エラー。それより前のバージョンでも、Claude 4.7 以降のモデルでは 400 になることがあります。代わりに、プロンプトで導きます。
 
-### ベータ機能の使い方 {#use-beta}
-
-用語の意味は、[用語集の「ベータ機能とページ送り」](./developer-glossary#anthropic-version)にあります。ここでは、リクエストの書き方と、起きるエラーを扱います。
-
-リクエストには、役割の違う 2 つのヘッダーがあります。
-
-- **`anthropic-version`**：API の版。**すべてのリクエスト**に付けます。
-- **`anthropic-beta`**：使いたいベータ機能の名前。**ベータ機能を使うリクエスト**に付けます。
-
-SDK を使わないときは、両方を自分で書きます。次は、コンテキスト編集（古いツールの結果などを履歴から取り除く機能）のベータを指定する例です。
-
-```bash
-curl https://api.anthropic.com/v1/messages \
-  -H "x-api-key: $ANTHROPIC_API_KEY" \
-  -H "anthropic-version: 2026-10-21" \
-  -H "anthropic-beta: context-management-2025-06-27" \
-  -H "content-type: application/json" \
-  -d '{
-    "model": "claude-opus-5-6",
-    "max_tokens": 1024,
-    "messages": [{"role": "user", "content": "こんにちは。"}]
-  }'
-```
-
-Python の SDK では、`client.beta` の側を呼び、`betas` に名前を並べます。`anthropic-version` と `anthropic-beta` のヘッダーは、SDK が付けます。
-
-```python
-response = client.beta.messages.create(
-    model="claude-opus-5-6",
-    max_tokens=1024,
-    messages=[{"role": "user", "content": "こんにちは。"}],
-    betas=["context-management-2025-06-27"],
-)
-```
-
-どちらの例も、ベータを使えるようにするところまでです。機能ごとの設定は、その機能の説明に従って、本文に足します。
-
-**名前の決まり**
-
-- ふつうは「機能名-YYYY-MM-DD」の形で、日付は**ベータが公開された日**です。公式ドキュメントにある名前を、そのまま書きます。
-- 複数を使うときは、ヘッダーではカンマで区切り（`anthropic-beta: 名前1,名前2`）、SDK では配列に並べます（`betas=["名前1", "名前2"]`）。
-- **無効な名前や、自分の組織が使えないベータは、400 エラー**（`invalid_request_error`）になります。無視されて、ふつうのリクエストとして処理されるのではありません。
-
-**本番で使う前に考えること**
-
-ベータは、予告のうえで互換性のない変更が入ることも、廃止されることもあります。次のように備えます（公式の記述をもとに、このサイトで整理したものです）。
-
-- ベータの名前を書く場所を、コードの 1 か所にまとめる。変更や移行のときに、直す場所が分かる。
-- [リリースノート](https://platform.claude.com/docs/en/release-notes/overview)で、変更と廃止の予告を確かめる。
-- そのベータが使えなくなったときに、機能を外して動かすか、止めるかを決めておく。
-
-### ベータを終えた機能への移行 {#leave-beta}
-
-ベータを終えると、ヘッダーなしで使えるようになります。このとき、**ヘッダーを付けたままか、外すかで、レスポンスの形が変わる**ことがあります。Files API の例で説明します。ほかの機能でも同じとは限らないので、機能ごとに移行の説明を確かめます。
-
-Files API は、ベータのときに `files-api-2025-04-14` という名前を使っていました。
-
-- **付けたまま**：これまでどおり動き、ベータのときの形で返ります。移行は任意で、急いで直す必要はありません。
-- **外す**：正式版の形に切り替わります。古い形を前提にしたコードは、同時に直します。
-
-| | `files-api-2025-04-14` を付ける | 付けない |
-|---|---|---|
-| 一覧のレスポンス | `{ data, has_more, first_id, last_id }` | `{ data, next_page }` |
-| 続きを求める値 | `after_id`、`before_id` | `page`（`after_id` と `before_id` は 400 エラー） |
-| ファイルの `expires_at`（期限） | 返らない | 必ず返る。期限がなければ `null` |
-
-**移行の手順**
-
-1. ヘッダーを外す。SDK では、`client.beta.files` を `client.files` に変える。
-2. 一覧を読むループを、`after_id` から `page` と `next_page` に直す。または、SDK の自動のページ送りを使う（次の節）。
-3. `expires_at` を読むなら、`null` を「期限なし」として扱う。
-
-**ヘッダーだけを外すと、2 通りの壊れ方があります。**
-
-- `after_id` を送り続けると、400 エラーになります。エラーが出るので、気づけます。
-- `has_more` がないときに「続きはない」とみなすコードは、**1 ページ目だけを読んで、エラーなしで終わります**。件数が少ないうちは、結果が同じなので気づけません。
-
-**`client.beta.files` のままにする場合は、SDK の版で動きが変わります。** Python の SDK では、1.2.0 から `files-api-2025-04-14` を送らなくなり、`client.files` と同じ形で返します。それより前の版では、`betas` を書かなくても、SDK がこの名前を送ります。つまり、**コードを変えずに SDK だけを上げても、レスポンスの形が変わります**。境目の版は、言語ごとに違います。
-
-### 一覧をすべて受け取る：ページ送り {#read-all-pages}
-
-ファイルなどの一覧は、1 回のリクエストで全部が返るとは限りません。最後のページまで受け取る書き方は、2 つあります。
-
-#### 自分でくり返す
-
-`next_page` を次のリクエストの `page` に入れ、`next_page` が `null`（Python では `None`）になるまでくり返します。
-
-```python
-params = {"limit": 100}
-names = []
-
-while True:
-    result = client.files.list(**params)
-    for file in result.data:
-        names.append(file.filename)
-    if result.next_page is None:
-        break
-    params["page"] = result.next_page
-```
-
-- `**params`：`params` の中身を、`limit=100` のような引数にして渡す、Python の書き方です。
-- `result.data`：このページの項目です。
-- 終わりの判定には、**`next_page` を使います**。`data` の件数が `limit` より少ないかどうかでは判定しません。
-
-#### SDK に任せる
-
-SDK の一覧は、`for` でそのまま回せます。ページの終わりまで来ると、SDK が次のページを求めます。
-
-```python
-names = []
-for file in client.files.list(limit=100):
-    names.append(file.filename)
-```
-
-- `limit=100` は、**1 ページの件数**です。全体を 100 件に絞る指定ではありません。
-- `client.files.list(limit=100).data` と書くと、**1 ページ目だけ**になります。次のページは求められません。
-
-#### `after_id` を使う一覧もある
-
-次の API は、今も `after_id`、`before_id` と、`has_more`、`first_id`、`last_id` を使います。
-
-- Message Batches API（バッチの一覧）
-- Models API（モデルの一覧）
-- Admin API（組織を管理する API）の一部
-
-```python
-params = {"limit": 100}
-ids = []
-
-while True:
-    result = client.models.list(**params)
-    for model in result.data:
-        ids.append(model.id)
-    if not result.has_more:
-        break
-    params["after_id"] = result.last_id
-```
-
-`has_more` があるのは古い書き方だから直す、と決めつけず、**エンドポイント（`/v1/files` や `/v1/models` のような、機能ごとの送り先）の説明で確かめます**。SDK の `for` の書き方は、どちらの方式でも同じです。
-
 ### 試験での見分け方
 
 1. 問題文から、**何が欠けているか**を 1 つに絞る。形か、速さか、費用か、考える深さか。上の表の行と対応させる。
 2. 「利用者が待っている」「対話の中で」とあれば、バッチは外す。「翌朝まで」「夜間に」とあれば、バッチを選ぶ。
 3. 「200 が返っているのに、内容がおかしい」とあれば、`stop_reason` を読んでいないことを疑う。
 4. 「最初のブロックを読む」というコードがあれば、思考のブロックを文章と取り違えている可能性を疑う。
-5. 「一覧の一部しか出ない。エラーはない」とあれば、続きのページを読んでいないことを疑う。
 
 ### 紛らわしいもの
 
 - **ストリーミングは、費用も全体の時間も減らさない。** 最初の文字が見えるまでの時間が短くなります。
 - **構造化出力と `strict` のツールは、縛る場所が違う。** 前者は Claude の答えの文章、後者はツールの引数です。両方を同時に使えます。
 - **`max_tokens` を増やすだけでは、切れたことに気づけない。** 停止理由を読む処理も要ります。
-- **`anthropic-version` と `anthropic-beta` は別。** 前者は API の版で、すべてのリクエストに付けます。版を新しくしても、ベータ機能は有効になりません。
-- **`limit` は、一覧の全体の件数ではない。** 1 ページの件数の上限です。
 
 ## 2.2 アプリケーション境界とサーフェスごとの動作
 
@@ -402,7 +259,7 @@ Skills（手順や資料をまとめたフォルダー）は、claude.ai、API�
 | Claude Code | 個人、またはプロジェクト。プラグインでも配れる | 利用者のコンピューターと同じ |
 | claude.ai | 入れた本人だけ。Team と Enterprise のプランでは、ほかの人に共有できる | 利用者と管理者の設定による |
 
-### 境界で気をつけるデータ
+### 境界で気をつけるデータ {#file-id-boundary}
 
 - **Files API のファイルは、ワークスペースの全員に見える。** 利用者や会話ごとには分かれていません。複数の顧客に使わせるなら、顧客ごとにワークスペースを分けます。
 - **利用者から受け取った `file_id` を、そのまま使わない。** 別の利用者のファイルを読ませてしまうからです。ID は、サーバーの側で利用者と対応させて持ちます。
@@ -687,6 +544,130 @@ def ask(messages):
 - 切り替え先のモデルでも、同じ機能（思考の設定、画像の大きさなど）が使えるかを確かめます。
 - `refusal` は 200 なので、エラーの割合の監視には現れません。別に数えます。
 
+### Files API の全体像 {#files-overview}
+
+**Files API は、ファイルを Anthropic の側に保存し、`file_id` で何度も使えるようにする API** です。質問に答えるのは Files API ではなく、Messages API です。2 つの役割を分けて見ます。
+
+<figure class="fig">
+<svg viewBox="0 0 680 344" role="img" aria-labelledby="fig-files-title">
+<title id="fig-files-title">Files API の構成。左にあなたのアプリ、右に Anthropic の側がある。1、アプリが Files API にファイルを送る。Files API は、ワークスペースの保存場所に保存する。2、file_id がアプリに返る。3、アプリが Messages API に質問と file_id を送る。4、Messages API が、保存場所からファイルの中身を読み、Claude に渡す。5、回答がアプリに返る</title>
+<g class="fig-gray"><rect x="290" y="16" width="374" height="312" rx="10"/><text class="fig-th" x="310" y="38" dominant-baseline="central">Anthropic の側</text></g>
+<g class="fig-purple"><rect x="16" y="62" width="134" height="246" rx="8"/><text class="fig-th" x="83" y="174.5" text-anchor="middle" dominant-baseline="central">あなたのアプリ</text><text class="fig-ts" x="83" y="195.5" text-anchor="middle" dominant-baseline="central">file_id を控える</text></g>
+<g class="fig-teal"><rect x="310" y="62" width="140" height="64" rx="8"/><text class="fig-th" x="380" y="83.5" text-anchor="middle" dominant-baseline="central">Files API</text><text class="fig-ts" x="380" y="104.5" text-anchor="middle" dominant-baseline="central">保存・一覧・削除</text></g>
+<g class="fig-gray"><rect x="520" y="62" width="128" height="64" rx="8"/><text class="fig-th" x="584" y="83.5" text-anchor="middle" dominant-baseline="central">保存場所</text><text class="fig-ts" x="584" y="104.5" text-anchor="middle" dominant-baseline="central">ワークスペースごと</text></g>
+<g class="fig-teal"><rect x="310" y="244" width="140" height="64" rx="8"/><text class="fig-th" x="380" y="265.5" text-anchor="middle" dominant-baseline="central">Messages API</text><text class="fig-ts" x="380" y="286.5" text-anchor="middle" dominant-baseline="central">質問の窓口</text></g>
+<g class="fig-purple"><rect x="520" y="244" width="128" height="64" rx="8"/><text class="fig-th" x="584" y="265.5" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="584" y="286.5" text-anchor="middle" dominant-baseline="central">モデル</text></g>
+<line class="fig-arr" x1="150" y1="80" x2="304" y2="80"/><path class="fig-head" d="M299 75 L308 80 L299 85"/>
+<text class="fig-ts" x="219" y="66" text-anchor="middle" dominant-baseline="central">① ファイルを送る</text>
+<line class="fig-arr" x1="310" y1="108" x2="156" y2="108"/><path class="fig-head" d="M161 103 L152 108 L161 113"/>
+<text class="fig-ts" x="219" y="124" text-anchor="middle" dominant-baseline="central">② file_id が返る</text>
+<line class="fig-arr" x1="450" y1="94" x2="514" y2="94"/><path class="fig-head" d="M509 89 L518 94 L509 99"/>
+<text class="fig-ts" x="484" y="80" text-anchor="middle" dominant-baseline="central">保存</text>
+<line class="fig-arr" x1="584" y1="126" x2="584" y2="190"/><line class="fig-arr" x1="584" y1="190" x2="380" y2="190"/><line class="fig-arr" x1="380" y1="190" x2="380" y2="236"/><path class="fig-head" d="M375 231 L380 240 L385 231"/>
+<text class="fig-ts" x="482" y="175" text-anchor="middle" dominant-baseline="central">④ ファイルの中身を読む</text>
+<line class="fig-arr" x1="150" y1="262" x2="304" y2="262"/><path class="fig-head" d="M299 257 L308 262 L299 267"/>
+<text class="fig-ts" x="219" y="248" text-anchor="middle" dominant-baseline="central">③ 質問と file_id</text>
+<line class="fig-arr" x1="310" y1="290" x2="156" y2="290"/><path class="fig-head" d="M161 285 L152 290 L161 295"/>
+<text class="fig-ts" x="219" y="306" text-anchor="middle" dominant-baseline="central">⑤ 回答が返る</text>
+<line class="fig-arr" x1="450" y1="262" x2="514" y2="262"/><path class="fig-head" d="M509 257 L518 262 L509 267"/>
+<text class="fig-ts" x="484" y="248" text-anchor="middle" dominant-baseline="central">渡す</text>
+<line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
+<text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
+</svg>
+<figcaption>図 2　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+</figure>
+
+- **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
+- **保存場所**は、ワークスペースごとに分かれています。同じワークスペースを使えるキーなら、保存したときと別のキーでも使えます。
+- **`file_id` を控えるのは、アプリの仕事**です。どの利用者のファイルかも、いっしょに記録します。
+
+#### 1 回送って、何度も使う
+
+<figure class="fig">
+<svg viewBox="0 0 680 420" role="img" aria-labelledby="fig-fileflow-title">
+<title id="fig-fileflow-title">ファイルを 1 回送り、2 回の質問で使い、削除する流れ。時間は上から下へ進む。アプリが Files API にファイルを送り、file_id を受け取って控える。アプリが Messages API に質問 1 と file_id を送り、回答 1 を受け取る。同じ file_id で質問 2 を送り、回答 2 を受け取る。どちらの質問でも、ファイルの中身は入力トークンになる。最後に、アプリが Files API に file_id を指定して削除を求める</title>
+<line class="fig-life" x1="100" y1="52" x2="100" y2="410"/><line class="fig-life" x1="340" y1="52" x2="340" y2="410"/><line class="fig-life" x1="580" y1="52" x2="580" y2="410"/>
+<g class="fig-purple"><rect x="30" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="100" y="33" text-anchor="middle" dominant-baseline="central">あなたのアプリ</text></g>
+<g class="fig-teal"><rect x="270" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="340" y="33" text-anchor="middle" dominant-baseline="central">Files API</text></g>
+<g class="fig-teal"><rect x="510" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="580" y="33" text-anchor="middle" dominant-baseline="central">Messages API</text></g>
+<line class="fig-arr" x1="100" y1="92" x2="334" y2="92"/><path class="fig-head" d="M329 87 L338 92 L329 97"/>
+<text class="fig-ts" x="220" y="78" text-anchor="middle" dominant-baseline="central">ファイルを送る（1 回だけ）</text>
+<line class="fig-arr" x1="340" y1="128" x2="106" y2="128"/><path class="fig-head" d="M111 123 L102 128 L111 133"/>
+<text class="fig-ts" x="220" y="114" text-anchor="middle" dominant-baseline="central">file_id が返る</text>
+<line class="fig-arr" x1="100" y1="184" x2="574" y2="184"/><path class="fig-head" d="M569 179 L578 184 L569 189"/>
+<text class="fig-ts" x="220" y="170" text-anchor="middle" dominant-baseline="central">質問 1 と file_id</text>
+<text class="fig-ts" x="460" y="170" text-anchor="middle" dominant-baseline="central">中身は入力トークン</text>
+<line class="fig-arr" x1="580" y1="220" x2="106" y2="220"/><path class="fig-head" d="M111 215 L102 220 L111 225"/>
+<text class="fig-ts" x="220" y="206" text-anchor="middle" dominant-baseline="central">回答 1</text>
+<line class="fig-arr" x1="100" y1="276" x2="574" y2="276"/><path class="fig-head" d="M569 271 L578 276 L569 281"/>
+<text class="fig-ts" x="220" y="262" text-anchor="middle" dominant-baseline="central">質問 2 と、同じ file_id</text>
+<text class="fig-ts" x="460" y="262" text-anchor="middle" dominant-baseline="central">中身は入力トークン</text>
+<line class="fig-arr" x1="580" y1="312" x2="106" y2="312"/><path class="fig-head" d="M111 307 L102 312 L111 317"/>
+<text class="fig-ts" x="220" y="298" text-anchor="middle" dominant-baseline="central">回答 2</text>
+<line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
+<text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
+</svg>
+<figcaption>図 3　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+</figure>
+
+次は、図 3 と同じ流れのコードです。
+
+```python
+# 1 回だけ送り、file_id を控える
+uploaded = client.files.upload(
+    file=("guide.pdf", open("guide.pdf", "rb"), "application/pdf"),
+)
+file_id = uploaded.id
+
+
+def ask(question):
+    return client.messages.create(
+        model="claude-opus-5-6",
+        max_tokens=1024,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "document",
+                        "source": {"type": "file", "file_id": file_id},
+                    },
+                    {"type": "text", "text": question},
+                ],
+            }
+        ],
+    )
+
+
+# 同じ file_id を、2 回の質問で使う
+first = ask("この資料を 3 行で要約してください。")
+second = ask("この資料に出てくる日付を、すべて挙げてください。")
+
+# 不要になったら、削除する
+client.files.delete(file_id)
+```
+
+- `client.files` は Files API、`client.messages` は Messages API を呼びます。
+- 2 回目の質問にも、`document` のブロックを入れます。API は前のリクエストを覚えていないので、`file_id` を書かないと、Claude に資料は届きません。
+- 削除したファイルは、元に戻せません。`file_id` を使う質問がすべて終わってから、削除します。
+
+#### ファイルの種類で、ブロックを選ぶ
+
+| ファイル | 使うブロック | `file_id` を書く場所 |
+|---|---|---|
+| PDF、テキスト | `document` | `source` の中 |
+| 画像（JPEG、PNG、GIF、WebP） | `image` | `source` の中 |
+| コード実行ツールで分析するデータ | `container_upload` | ブロックに直接 |
+
+Word（`.docx`）と Excel（`.xlsx`）は、`document` では使えません。**内容を文章として読ませるなら**、テキストに変えて渡します。**データとして集計や分析をさせるなら**、`container_upload` でコード実行ツールに渡します。
+
+#### 料金、上限、取り出し
+
+- **保存は無料、読ませると有料。** 送る、一覧を見る、削除するなどの操作に、料金はかかりません。メッセージで使うと、ファイルの中身が**入力トークン**として、**使うたびに**数えられます。減るのは送り直す手間と通信の量で、トークン数ではありません。
+- **上限**は、1 ファイル 500 MB、組織の全体で 1 TB です。
+- **自分が送ったファイルは、ダウンロードできません。** ダウンロードできるのは、スキルやコード実行ツールが作ったファイルだけです。
+- **利用者から受け取った `file_id` は、そのまま使いません。** 理由は、2.2 の「[境界で気をつけるデータ](#file-id-boundary)」で説明しています。
+
 ### Files API での取り込みの不備
 
 | 症状 | 原因 | 直し方 |
@@ -697,7 +678,149 @@ def ask(messages):
 | 404：ファイルが見つからない | ID の誤り、削除済み、別のワークスペースのキー | ファイルを送ったときと同じワークスペースのキーを使う。調べ方は[分野 7](./developer-7-security#keys-or-workspaces) |
 | 400：ダウンロードできない | 自分が送ったファイルは、ダウンロードできない | 元のファイルは自分で持つ。取り出せるのは、Skills やコード実行が作ったもの |
 
-1 つのファイルは 500 MB まで置けますが、それをそのまま Claude に読ませられるという意味ではありません。
+上限の 500 MB までなら保存はできますが、それをそのまま Claude に読ませられるという意味ではありません。
+
+### 補足：ベータ機能の使い方 {#use-beta}
+
+ここから「補足」と付いた 3 つの節は、実装で役に立つ内容です。試験ガイドの本文に、「ベータ」や「ページ送り」という語はありません。試験の準備では、ここまでの内容を先に確かめます。
+
+用語の意味は、[用語集の「ベータ機能とページ送り」](./developer-glossary#anthropic-version)にあります。ここでは、リクエストの書き方と、起きるエラーを扱います。
+
+リクエストには、役割の違う 2 つのヘッダーがあります。
+
+- **`anthropic-version`**：API の版。**すべてのリクエスト**に付けます。
+- **`anthropic-beta`**：使いたいベータ機能の名前。**ベータ機能を使うリクエスト**に付けます。
+
+SDK を使わないときは、両方を自分で書きます。次は、コンテキスト編集（古いツールの結果などを履歴から取り除く機能）のベータを指定する例です。
+
+```bash
+curl https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $ANTHROPIC_API_KEY" \
+  -H "anthropic-version: 2026-10-21" \
+  -H "anthropic-beta: context-management-2025-06-27" \
+  -H "content-type: application/json" \
+  -d '{
+    "model": "claude-opus-5-6",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "こんにちは。"}]
+  }'
+```
+
+Python の SDK では、`client.beta` の側を呼び、`betas` に名前を並べます。`anthropic-version` と `anthropic-beta` のヘッダーは、SDK が付けます。
+
+```python
+response = client.beta.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "こんにちは。"}],
+    betas=["context-management-2025-06-27"],
+)
+```
+
+どちらの例も、ベータを使えるようにするところまでです。機能ごとの設定は、その機能の説明に従って、本文に足します。
+
+**名前の決まり**
+
+- ふつうは「機能名-YYYY-MM-DD」の形で、日付は**ベータが公開された日**です。公式ドキュメントにある名前を、そのまま書きます。
+- 複数を使うときは、ヘッダーではカンマで区切り（`anthropic-beta: 名前1,名前2`）、SDK では配列に並べます（`betas=["名前1", "名前2"]`）。
+- **無効な名前や、自分の組織が使えないベータは、400 エラー**（`invalid_request_error`）になります。無視されて、ふつうのリクエストとして処理されるのではありません。
+
+**本番で使う前に考えること**
+
+ベータは、予告のうえで互換性のない変更が入ることも、廃止されることもあります。次のように備えます（公式の記述をもとに、このサイトで整理したものです）。
+
+- ベータの名前を書く場所を、コードの 1 か所にまとめる。変更や移行のときに、直す場所が分かる。
+- [リリースノート](https://platform.claude.com/docs/en/release-notes/overview)で、変更と廃止の予告を確かめる。
+- そのベータが使えなくなったときに、機能を外して動かすか、止めるかを決めておく。
+
+### 補足：ベータを終えた機能への移行 {#leave-beta}
+
+ベータを終えると、ヘッダーなしで使えるようになります。このとき、**ヘッダーを付けたままか、外すかで、レスポンスの形が変わる**ことがあります。Files API の例で説明します。ほかの機能でも同じとは限らないので、機能ごとに移行の説明を確かめます。
+
+Files API は、ベータのときに `files-api-2025-04-14` という名前を使っていました。
+
+- **付けたまま**：これまでどおり動き、ベータのときの形で返ります。移行は任意で、急いで直す必要はありません。
+- **外す**：正式版の形に切り替わります。古い形を前提にしたコードは、同時に直します。
+
+| | `files-api-2025-04-14` を付ける | 付けない |
+|---|---|---|
+| 一覧のレスポンス | `{ data, has_more, first_id, last_id }` | `{ data, next_page }` |
+| 続きを求める値 | `after_id`、`before_id` | `page`（`after_id` と `before_id` は 400 エラー） |
+| ファイルの `expires_at`（期限） | 返らない | 必ず返る。期限がなければ `null` |
+
+**移行の手順**
+
+1. ヘッダーを外す。SDK では、`client.beta.files` を `client.files` に変える。
+2. 一覧を読むループを、`after_id` から `page` と `next_page` に直す。または、SDK の自動のページ送りを使う（次の節）。
+3. `expires_at` を読むなら、`null` を「期限なし」として扱う。
+
+**ヘッダーだけを外すと、2 通りの壊れ方があります。**
+
+- `after_id` を送り続けると、400 エラーになります。エラーが出るので、気づけます。
+- `has_more` がないときに「続きはない」とみなすコードは、**1 ページ目だけを読んで、エラーなしで終わります**。件数が少ないうちは、結果が同じなので気づけません。
+
+**`client.beta.files` のままにする場合は、SDK の版で動きが変わります。** Python の SDK では、1.2.0 から `files-api-2025-04-14` を送らなくなり、`client.files` と同じ形で返します。それより前の版では、`betas` を書かなくても、SDK がこの名前を送ります。つまり、**コードを変えずに SDK だけを上げても、レスポンスの形が変わります**。境目の版は、言語ごとに違います。
+
+### 補足：ページ送りで一覧をすべて受け取る {#read-all-pages}
+
+ファイルなどの一覧は、1 回のリクエストで全部が返るとは限りません。最後のページまで受け取る書き方は、2 つあります。
+
+#### 自分でくり返す
+
+`next_page` を次のリクエストの `page` に入れ、`next_page` が `null`（Python では `None`）になるまでくり返します。
+
+```python
+params = {"limit": 100}
+names = []
+
+while True:
+    result = client.files.list(**params)
+    for file in result.data:
+        names.append(file.filename)
+    if result.next_page is None:
+        break
+    params["page"] = result.next_page
+```
+
+- `**params`：`params` の中身を、`limit=100` のような引数にして渡す、Python の書き方です。
+- `result.data`：このページの項目です。
+- 終わりの判定には、**`next_page` を使います**。`data` の件数が `limit` より少ないかどうかでは判定しません。
+
+#### SDK に任せる
+
+SDK の一覧は、`for` でそのまま回せます。ページの終わりまで来ると、SDK が次のページを求めます。
+
+```python
+names = []
+for file in client.files.list(limit=100):
+    names.append(file.filename)
+```
+
+- `limit=100` は、**1 ページの件数**です。全体を 100 件に絞る指定ではありません。
+- `client.files.list(limit=100).data` と書くと、**1 ページ目だけ**になります。次のページは求められません。
+
+#### `after_id` を使う一覧もある
+
+次の API は、今も `after_id`、`before_id` と、`has_more`、`first_id`、`last_id` を使います。
+
+- Message Batches API（バッチの一覧）
+- Models API（モデルの一覧）
+- Admin API（組織を管理する API）の一部
+
+```python
+params = {"limit": 100}
+ids = []
+
+while True:
+    result = client.models.list(**params)
+    for model in result.data:
+        ids.append(model.id)
+    if not result.has_more:
+        break
+    params["after_id"] = result.last_id
+```
+
+`has_more` があるのは古い書き方だから直す、と決めつけず、**エンドポイント（`/v1/files` や `/v1/models` のような、機能ごとの送り先）の説明で確かめます**。SDK の `for` の書き方は、どちらの方式でも同じです。
 
 ### 試験での見分け方
 
@@ -705,12 +828,16 @@ def ask(messages):
 2. 「すべての例外を捕まえて 5 回やり直す」→ 400 や 401 までやり直しているのが欠陥。
 3. 「429 が続く」に、すぐ送り直す選択肢 → 外す。`retry-after` を守る選択肢を選ぶ。
 4. 「途中で切れるが、エラーは出ていない」→ 終わりの判定か、`stop_reason` の読み忘れ。上限を上げるだけの選択肢は、気づけない問題が残る。
+5. 「画像のファイルを保存できたのに、質問で 400 になる」→ ファイルの種類とブロックの種類を照らす。「404」なら、ID とワークスペースを確かめる。
 
 ### 紛らわしいもの
 
 - **429 と 529 は、混んでいる相手が違う。** 429 は自分の組織の上限、529 は API の全体です。429 なら自分の送り方を変えれば減りますが、529 は待つか、切り替えるしかありません。
 - **`timeout_error` と `max_tokens` は別。** 前者は時間切れで応答がなく、後者は長さの上限で、途中までの応答があります。
 - **切断は、`error` イベントとも違う。** 何も届かずに終わるので、`message_stop` の有無で見分けます。
+- **保存の成功と、質問での利用の成功は別。** Files API に保存できても、ブロックの種類やトークン数が合わなければ、Messages API の側でエラーになります。
+- **`anthropic-version` と `anthropic-beta` は別。** 前者は API の版で、すべてのリクエストに付けます。版を新しくしても、ベータ機能は有効になりません。
+- **`limit` は、一覧の全体の件数ではない。** 1 ページの件数の上限です。
 
 ## 確認問題
 
@@ -845,12 +972,13 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
-- `anthropic-version` はすべてのリクエストに、`anthropic-beta` はベータ機能を使うときに付ける。ベータのヘッダーを外すと、レスポンスの形が変わることがある。
-- 一覧は、最後のページまで読む。`next_page` を使うか `has_more` を使うかは、エンドポイントごとに確かめる。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
+- Files API は保存の窓口、質問は Messages API。`file_id` は何度も使えるが、中身は使うたびに入力トークンになる。
+- （補足）`anthropic-version` はすべてのリクエストに、`anthropic-beta` はベータ機能を使うときに付ける。ベータのヘッダーを外すと、レスポンスの形が変わることがある。
+- （補足）一覧は、最後のページまで読む。`next_page` を使うか `has_more` を使うかは、エンドポイントごとに確かめる。
 
 ## 確認の記録
 
@@ -867,7 +995,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
 - [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
-- [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)
+- [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
 - [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)
@@ -879,5 +1007,5 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、`client.beta.files` がヘッダーを送らないことも、同じ方法で確かめた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないことも、同じ方法で確かめた |
 | 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
