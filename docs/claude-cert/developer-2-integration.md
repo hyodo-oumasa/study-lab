@@ -290,10 +290,127 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 | 504 `timeout_error` | 処理が時間内に終わらなかった | 送り直せる。長い処理は、ストリーミングかバッチに変える |
 | 529 `overloaded_error` | **API の全体**が混んでいる | 間隔を伸ばしながら送り直す。続くなら、別のモデルなどに切り替える |
 
-- **SDK は、既定で 2 回まで自動で再試行します**（最初と合わせて 3 回）。対象は、接続のエラー、タイムアウト、408、409、429、500 以上です。自分のコードでも再試行すると、回数が掛け算で増えます。
+- **SDK は、既定で 2 回まで自動で再試行します**（最初と合わせて 3 回）。対象は、接続のエラー、タイムアウト、408、409、429、500 以上です。自分のコードでも再試行するときは、次の[「SDK の再試行と、自分で書く再試行」](#sdk-and-own-retries)に気をつけます。
 - **429 でも、待って直らないものがある。** 月の利用額の上限に達した 429 には `retry-after` が付かず、利用が再開されるまで失敗し続けます。Messages API では、`error.details.error_code` が `enforced_spend_limit_reached` になります。
 - 急に使用量を増やしたときも、上限の手前で 429 になることがあります（`ramp_limit_exceeded`）。少しずつ増やします。
 - 問い合わせに備えて、応答の `request-id` を記録しておきます。
+
+### SDK の再試行と、自分で書く再試行 {#sdk-and-own-retries}
+
+再試行、試行の回数、`retry-after`、例外の意味は、[用語集](./developer-glossary#retry)にあります。
+
+#### SDK の 1 回の呼び出しの中で起きること
+
+`client.messages.create(...)` を 1 回書いても、API へのリクエストは 1 回とは限りません。SDK が、その中で再試行するからです。
+
+<figure class="fig">
+<svg viewBox="0 0 680 270" role="img" aria-labelledby="fig-retry-title">
+<title id="fig-retry-title">既定の max_retries=2 で、429 が続いた場合の時間の流れ。自分のコードが create を 1 回呼ぶと、SDK が 1 回目の試行を送り 429 を受け取る。待って 2 回目の試行、つまり 1 回目の再試行を送り 429 を受け取る。待って 3 回目の試行、つまり 2 回目の再試行を送り 429 を受け取る。ここで初めて、自分のコードに例外 RateLimitError が届く</title>
+<text class="fig-ts" x="20" y="38" dominant-baseline="central">自分のコード</text>
+<text class="fig-ts" x="20" y="128" dominant-baseline="central">SDK</text>
+<g class="fig-purple"><rect x="110" y="20" width="120" height="36" rx="6"/><text class="fig-ts" x="170" y="38" text-anchor="middle" dominant-baseline="central">create を 1 回呼ぶ</text></g>
+<g class="fig-purple"><rect x="530" y="20" width="130" height="36" rx="6"/><text class="fig-ts" x="595" y="38" text-anchor="middle" dominant-baseline="central">例外が届く</text></g>
+<line class="fig-life" x1="236" y1="38" x2="524" y2="38"/><text class="fig-ts" x="380" y="26" text-anchor="middle" dominant-baseline="central">この間、自分のコードは待っている</text>
+<line class="fig-arr" x1="170" y1="56" x2="170" y2="94"/><path class="fig-head" d="M165 90 L170 99 L175 90"/>
+<line class="fig-arr" x1="595" y1="102" x2="595" y2="64"/><path class="fig-head" d="M590 68 L595 59 L600 68"/>
+<g class="fig-teal"><rect x="110" y="102" width="120" height="52" rx="6"/><text class="fig-th" x="170" y="119" text-anchor="middle" dominant-baseline="central">試行 1</text><text class="fig-ts" x="170" y="139" text-anchor="middle" dominant-baseline="central">最初の送信</text></g>
+<g class="fig-teal"><rect x="320" y="102" width="120" height="52" rx="6"/><text class="fig-th" x="380" y="119" text-anchor="middle" dominant-baseline="central">試行 2</text><text class="fig-ts" x="380" y="139" text-anchor="middle" dominant-baseline="central">再試行 1</text></g>
+<g class="fig-teal"><rect x="530" y="102" width="130" height="52" rx="6"/><text class="fig-th" x="595" y="119" text-anchor="middle" dominant-baseline="central">試行 3</text><text class="fig-ts" x="595" y="139" text-anchor="middle" dominant-baseline="central">再試行 2（最後）</text></g>
+<line class="fig-arr" x1="230" y1="128" x2="312" y2="128"/><path class="fig-head" d="M307 123 L316 128 L307 133"/><text class="fig-ts" x="273" y="114" text-anchor="middle" dominant-baseline="central">待つ</text>
+<line class="fig-arr" x1="440" y1="128" x2="522" y2="128"/><path class="fig-head" d="M517 123 L526 128 L517 133"/><text class="fig-ts" x="483" y="114" text-anchor="middle" dominant-baseline="central">待つ</text>
+<text class="fig-ts" x="20" y="222" dominant-baseline="central">API の応答</text>
+<g class="fig-gray"><rect x="130" y="204" width="80" height="36" rx="6"/><text class="fig-ts" x="170" y="222" text-anchor="middle" dominant-baseline="central">429</text></g>
+<g class="fig-gray"><rect x="340" y="204" width="80" height="36" rx="6"/><text class="fig-ts" x="380" y="222" text-anchor="middle" dominant-baseline="central">429</text></g>
+<g class="fig-gray"><rect x="555" y="204" width="80" height="36" rx="6"/><text class="fig-ts" x="595" y="222" text-anchor="middle" dominant-baseline="central">429</text></g>
+<line class="fig-arr" x1="170" y1="204" x2="170" y2="164"/><path class="fig-head" d="M165 168 L170 159 L175 168"/>
+<line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
+<line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
+</svg>
+<figcaption>図 1　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+</figure>
+
+- 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
+- 待つ時間は、`retry-after` があればその秒数、なければ 0.5 秒から 8 秒の指数バックオフです。
+- 400 や 404 のような、再試行の対象でないエラーは、1 回目の失敗ですぐに例外が届きます。
+
+#### 自分のループを重ねると、掛け算になる
+
+次のコードは、4 回まで試すつもりで書かれています。
+
+```python
+client = anthropic.Anthropic()  # max_retries は既定の 2
+
+for attempt in range(4):
+    try:
+        response = client.messages.create(...)
+        break
+    except anthropic.RateLimitError:
+        time.sleep(1)
+```
+
+`create` を 1 回呼ぶたびに、SDK が最大 3 回送ります。429 が続くと、リクエストは **12 回**になります。
+
+**送る回数の最大 ＝ ループの試行の回数 ×（`max_retries` ＋ 1）** ＝ 4 ×（2 ＋ 1）＝ 12
+
+上限に達しているときに、送る回数がさらに増えます。利用者が待つ時間も長くなります。
+
+#### 1 か所にまとめる
+
+**方法 1：SDK に任せる。** 自分のループをなくし、回数だけを決めます。ふつうは、こちらで足ります。
+
+```python
+client = anthropic.Anthropic(max_retries=3)  # 試行は最大 4 回
+
+try:
+    response = client.messages.create(...)
+except anthropic.RateLimitError:
+    ...  # SDK がすべて試したあとの処理。ここでは送り直さない
+```
+
+**方法 2：SDK の再試行を止めて、自分で行う。** 再試行のたびに記録を残す、途中で別のモデルに切り替える、全体の時間に上限を付けるなど、SDK の設定だけではできないことが必要なときに選びます。
+
+```python
+import time
+import anthropic
+
+client = anthropic.Anthropic(max_retries=0)  # SDK は再試行しない
+MAX_ATTEMPTS = 4
+
+
+def ask(messages):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return client.messages.create(
+                model="claude-opus-5-6", max_tokens=1024, messages=messages
+            )
+        except anthropic.APIStatusError as e:
+            can_retry = e.status_code == 429 or e.status_code >= 500
+            if e.error_code == "enforced_spend_limit_reached":
+                can_retry = False  # 待っても直らない 429
+            if not can_retry or attempt == MAX_ATTEMPTS:
+                raise  # 呼び出した側に、例外を渡す
+            wait = e.response.headers.get("retry-after")
+            time.sleep(float(wait) if wait else min(0.5 * 2 ** (attempt - 1), 8))
+```
+
+- 再試行する種類、回数の上限、`retry-after`、指数バックオフを、すべて自分で書きます。
+- この例は、短くするために、接続の失敗（`APIConnectionError`）と `x-should-retry` ヘッダーを扱っていません。多くのプログラムが同時に送り直すことを避けるには、待つ時間に、ばらつきも付けます。
+
+| | 方法 1：SDK に任せる | 方法 2：自分で行う |
+|---|---|---|
+| 設定 | `max_retries` に回数を書く | `max_retries=0` |
+| 自分のループ | 書かない | 書く |
+| 利用額の上限の 429 | 直らないのに、決めた回数まで再試行する | すぐにやめられる |
+
+#### SDK が行わないこと
+
+次のことは、SDK の再試行に任せても、自分のプログラムに残ります。再試行のコードを整理するときに、いっしょに消さないようにします。
+
+| 残す処理 | 理由 |
+|---|---|
+| ストリームの途中のエラーへの対処 | 応答が始まったあとの失敗は、SDK が再試行しない（次の「ストリーミングの途中の失敗」） |
+| 会話の履歴の保存と送信 | Messages API は、既定で前の会話を保存しない（[ステートレス](./developer-glossary#stateless)） |
+| エラーの種類ごとの、利用者への表示 | SDK がするのは、例外を渡すところまで |
 
 ### ストリーミングの途中の失敗
 
@@ -461,5 +578,5 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、手では試していない |
-| 確かめていない内容 | 「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた |
+| 確かめていない内容 | 再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
