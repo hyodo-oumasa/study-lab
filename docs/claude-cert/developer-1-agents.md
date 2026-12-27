@@ -27,6 +27,7 @@
 | Managed Agents | マネージドエージェント | ループとサンドボックスを、Anthropic に動かしてもらうサービス（ベータ） |
 | Agent SDK | Agent SDK | Claude Code と同じループとツールを、Python や TypeScript から使うライブラリ |
 | audit trail | 監査の記録 | だれが、いつ、何をしたかを、あとから確かめられる記録 |
+| callback | コールバック関数 | SDK に渡しておき、決まった時点で SDK が呼ぶ関数 |
 | matcher | マッチャー | どのツールのときにフックを動かすかの条件 |
 | compaction | 圧縮 | 長くなった会話を、要約に置き換えること |
 
@@ -193,6 +194,165 @@ options = ClaudeAgentOptions(
 
 例は [フックで止めて、理由を Claude に返す](./architect-1-agents#フックで止めて、理由を-claude-に返す) と [数える決まりはフックで守る](./architect-1-agents#委任の回数のように、数える決まりはフックで守る-権限の確認の順番) にあります。
 
+### PreToolUse のフックで、入力を書き換える {#rewrite-tool-input}
+
+フックは、操作を止めるだけでなく、ツールに渡る**入力を直してから実行させる**こともできます。使う言葉（コールバック関数、`input_data`、`updatedInput` など）は、[用語集の「フックの入力と出力」](./developer-glossary#hook-io)で 1 つずつ説明しています。
+
+<figure class="fig">
+<svg viewBox="0 0 680 250" role="img" aria-labelledby="fig-hook-title">
+<title id="fig-hook-title">入力を書き換える構成。Anthropic の側に Claude がある。自分のサーバーに、Agent SDK の本体、フックの関数、ツールがある。Claude は SDK に tool_use を返す。SDK はフックの関数に input_data を渡し、関数は updatedInput を返す。SDK は置き換えた入力でツールを実行し、結果を受け取り、tool_result として Claude に渡す</title>
+<g class="fig-gray"><rect x="10" y="12" width="170" height="226" rx="10"/><text class="fig-th" x="26" y="32" dominant-baseline="central">Anthropic の側</text></g>
+<g class="fig-gray"><rect x="262" y="12" width="408" height="226" rx="10"/><text class="fig-th" x="278" y="32" dominant-baseline="central">自分のサーバー</text></g>
+<g class="fig-purple"><rect x="22" y="50" width="146" height="172" rx="8"/><text class="fig-th" x="95" y="122" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="95" y="150" text-anchor="middle" dominant-baseline="central">ツールと入力を決める</text></g>
+<g class="fig-gray"><rect x="278" y="50" width="130" height="172" rx="8"/><text class="fig-th" x="343" y="108" text-anchor="middle" dominant-baseline="central">Agent SDK の本体</text><text class="fig-ts" x="343" y="136" text-anchor="middle" dominant-baseline="central">ループを回す</text><text class="fig-ts" x="343" y="158" text-anchor="middle" dominant-baseline="central">入力を置き換える</text></g>
+<g class="fig-teal"><rect x="530" y="50" width="126" height="74" rx="8"/><text class="fig-th" x="593" y="76" text-anchor="middle" dominant-baseline="central">フックの関数</text><text class="fig-ts" x="593" y="102" text-anchor="middle" dominant-baseline="central">自分で書く</text></g>
+<g class="fig-gray"><rect x="530" y="148" width="126" height="74" rx="8"/><text class="fig-th" x="593" y="174" text-anchor="middle" dominant-baseline="central">ツール</text><text class="fig-ts" x="593" y="200" text-anchor="middle" dominant-baseline="central">Bash など</text></g>
+<line class="fig-arr" x1="168" y1="108" x2="272" y2="108"/><path class="fig-head" d="M267 103 L276 108 L267 113"/>
+<text class="fig-ts" x="221" y="94" text-anchor="middle" dominant-baseline="central">tool_use</text>
+<line class="fig-arr" x1="278" y1="164" x2="174" y2="164"/><path class="fig-head" d="M179 159 L170 164 L179 169"/>
+<text class="fig-ts" x="221" y="180" text-anchor="middle" dominant-baseline="central">tool_result</text>
+<line class="fig-arr" x1="408" y1="76" x2="524" y2="76"/><path class="fig-head" d="M519 71 L528 76 L519 81"/>
+<text class="fig-ts" x="469" y="62" text-anchor="middle" dominant-baseline="central">input_data</text>
+<line class="fig-arr" x1="530" y1="102" x2="414" y2="102"/><path class="fig-head" d="M419 97 L410 102 L419 107"/>
+<text class="fig-ts" x="469" y="118" text-anchor="middle" dominant-baseline="central">updatedInput</text>
+<line class="fig-arr" x1="408" y1="174" x2="524" y2="174"/><path class="fig-head" d="M519 169 L528 174 L519 179"/>
+<text class="fig-ts" x="469" y="160" text-anchor="middle" dominant-baseline="central">置き換えた入力</text>
+<line class="fig-arr" x1="530" y1="200" x2="414" y2="200"/><path class="fig-head" d="M419 195 L410 200 L419 205"/>
+<text class="fig-ts" x="469" y="214" text-anchor="middle" dominant-baseline="central">結果</text>
+</svg>
+<figcaption>図 1　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
+</figure>
+
+<figure class="fig">
+<svg viewBox="0 0 680 424" role="img" aria-labelledby="fig-hookflow-title">
+<title id="fig-hookflow-title">入力を書き換える処理の流れ。時間は上から下へ進む。1、Claude がツールを呼ぶ。2、SDK がフックの関数に input_data を渡す。3、関数が新しい入力を作る。4、関数が updatedInput を返す。5、SDK が入力を丸ごと置き換える。6、SDK が新しい入力でツールを実行する。7、ツールの結果が SDK に返る。8、SDK が結果を Claude に渡す</title>
+<line class="fig-life" x1="80" y1="52" x2="80" y2="414"/><line class="fig-life" x1="260" y1="52" x2="260" y2="414"/><line class="fig-life" x1="440" y1="52" x2="440" y2="414"/><line class="fig-life" x1="600" y1="52" x2="600" y2="414"/>
+<g class="fig-purple"><rect x="20" y="14" width="120" height="38" rx="8"/><text class="fig-th" x="80" y="33" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<g class="fig-gray"><rect x="190" y="14" width="140" height="38" rx="8"/><text class="fig-th" x="260" y="33" text-anchor="middle" dominant-baseline="central">Agent SDK の本体</text></g>
+<g class="fig-teal"><rect x="375" y="14" width="130" height="38" rx="8"/><text class="fig-th" x="440" y="33" text-anchor="middle" dominant-baseline="central">フックの関数</text></g>
+<g class="fig-gray"><rect x="545" y="14" width="110" height="38" rx="8"/><text class="fig-th" x="600" y="33" text-anchor="middle" dominant-baseline="central">ツール</text></g>
+<line class="fig-arr" x1="80" y1="92" x2="254" y2="92"/><path class="fig-head" d="M249 87 L258 92 L249 97"/>
+<text class="fig-ts" x="170" y="78" text-anchor="middle" dominant-baseline="central">① ツールを呼ぶ</text>
+<line class="fig-arr" x1="260" y1="134" x2="434" y2="134"/><path class="fig-head" d="M429 129 L438 134 L429 139"/>
+<text class="fig-ts" x="350" y="120" text-anchor="middle" dominant-baseline="central">② input_data を渡す</text>
+<g class="fig-teal"><rect x="370" y="148" width="140" height="30" rx="8"/><text class="fig-ts" x="440" y="163" text-anchor="middle" dominant-baseline="central">③ 新しい入力を作る</text></g>
+<line class="fig-arr" x1="440" y1="214" x2="266" y2="214"/><path class="fig-head" d="M271 209 L262 214 L271 219"/>
+<text class="fig-ts" x="350" y="200" text-anchor="middle" dominant-baseline="central">④ updatedInput を返す</text>
+<g class="fig-gray"><rect x="190" y="230" width="140" height="30" rx="8"/><text class="fig-ts" x="260" y="245" text-anchor="middle" dominant-baseline="central">⑤ 丸ごと置き換える</text></g>
+<line class="fig-arr" x1="260" y1="302" x2="594" y2="302"/><path class="fig-head" d="M589 297 L598 302 L589 307"/>
+<text class="fig-ts" x="350" y="288" text-anchor="middle" dominant-baseline="central">⑥ 新しい入力で実行する</text>
+<line class="fig-arr" x1="600" y1="346" x2="266" y2="346"/><path class="fig-head" d="M271 341 L262 346 L271 351"/>
+<text class="fig-ts" x="350" y="332" text-anchor="middle" dominant-baseline="central">⑦ 結果を返す</text>
+<line class="fig-arr" x1="260" y1="394" x2="86" y2="394"/><path class="fig-head" d="M91 389 L82 394 L91 399"/>
+<text class="fig-ts" x="170" y="380" text-anchor="middle" dominant-baseline="central">⑧ 結果を渡す</text>
+</svg>
+<figcaption>図 2　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
+</figure>
+
+#### 引数は 3 つ、指示は戻り値で伝える
+
+| 引数 | 中身 |
+|---|---|
+| `input_data` | 何が起きようとしているか。ツールの名前（`tool_name`）と入力（`tool_input`）が入る |
+| `tool_use_id` | その呼び出しの ID。同じ呼び出しの `PreToolUse` と `PostToolUse` を結び付けるときに使う |
+| `context` | Python では、将来のために用意された引数で、今は使わない |
+
+SDK への指示は、**戻り値**で伝えます。`input_data` の中身を関数の中で書き換えるのではなく、新しい入力を作って返します。何も指示しないときは `{}` を返します。`{}` は「許可」ではなく「**判断なし**」で、通常の[権限の判定](./architect-1-agents#委任の回数のように、数える決まりはフックで守る-権限の確認の順番)に進みます。
+
+#### 戻り値は 2 層
+
+| 層 | 入れるもの | はたらき |
+|---|---|---|
+| トップレベル（いちばん外側） | `systemMessage`、`continue_` など | 利用者にメッセージを見せる。`continue_` を `False` にすると、今のターンを終える |
+| `hookSpecificOutput` の中 | `hookEventName`、`permissionDecision`、`permissionDecisionReason`、`updatedInput` | **今の操作**を、許可、拒否、変更する |
+
+`continue_` の末尾の `_` は、Python に `continue` という予約語（名前に使えない語）があるために付いています。SDK が `continue` に直して送ります。
+
+#### 書き方
+
+Bash ツールの入力は、`{"command": "npm test", "timeout": 600000}` のような形です。`timeout` は、コマンドを打ち切るまでの時間（ミリ秒）です。次のフックは、`timeout` だけを 60 秒に決め、ほかの項目はそのまま残します。
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+
+async def set_timeout(input_data, tool_use_id, context):
+    tool_input = input_data["tool_input"]
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {**tool_input, "timeout": 60000},
+        }
+    }
+
+
+options = ClaudeAgentOptions(
+    hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[set_timeout])]}
+)
+```
+
+**`updatedInput` は、入力の全体を置き換えます。** 書いた項目だけが上書きされるのではありません。`{**tool_input, "timeout": 60000}` は、元の項目をすべて写してから、`timeout` だけを新しい値にした辞書です。
+
+次の 2 つは、誤った書き方です。
+
+```python
+# 誤り 1：トップレベルに置いている
+return {
+    "updatedInput": {**tool_input, "timeout": 60000},
+}
+```
+
+書き換えは反映されません。`updatedInput` は、`hookSpecificOutput` の中に置きます。
+
+```python
+# 誤り 2：変える項目だけを返している
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "updatedInput": {"timeout": 60000},
+    }
+}
+```
+
+入力が `{"timeout": 60000}` だけになり、必須の `command` がなくなります。入力の検証で失敗し、ツールは実行されません。
+
+#### `permissionDecision` との組み合わせ
+
+| `permissionDecision` | 書き換えた入力の扱い |
+|---|---|
+| `"allow"` | 自動で承認する |
+| `"ask"` | 人に見せて、確認を求める |
+| 書かない | 書き換えは有効。通常の権限の判定に進む |
+| `"defer"` | **書き換えは捨てられる。** ターンを終え、呼び出しをあとで再開できるようにする |
+
+- 上の `set_timeout` で `permissionDecision` を書いていないのは、`"allow"` にすると、**どのコマンドも確認なしで通す**ことになるからです。直したいのが `timeout` だけなら、許可の判断は通常の判定に任せます。
+- `"allow"` を返しても、設定にある拒否と確認のルールは調べられます。調べる対象は、書き換えたあとの入力です。
+- 自動モード（操作の安全を分類器が判定する許可モード）では、`permissionDecision` を書かずに入力を変えると、呼び出しが拒否されることがあります。
+
+#### 関数が失敗したとき
+
+フックの関数が例外で止まると、`PreToolUse` では、**既定では操作が先へ進み**、通常の権限の判定に渡ります。`return` を書き忘れて何も返さないときも、失敗と同じ扱いです。
+
+危ない操作を止めるためのフックなら、失敗したときも止まるようにします。`check_command` は、自分で書く、コマンドを調べる関数です。
+
+```python
+HookMatcher(matcher="Bash", hooks=[check_command], on_failure="block")
+```
+
+- `on_failure="block"` は、Python の Agent SDK 0.2.177 以降で使えます。
+- 関数の中で例外を受け止めて `{}` を返すと、失敗とみなされず、操作は先へ進みます。守りのフックでは、例外をそのまま外へ出します。
+- 時間切れは別の扱いで、`PreToolUse` では、`on_failure` を書かなくても、そのツールの呼び出しは止まります。
+
+#### 場面から見分ける
+
+| 問題文の手がかり | 見るところ、選ぶもの |
+|---|---|
+| 書き換えが効かない。元の入力のまま実行される | `updatedInput` の場所。`hookSpecificOutput` の中か。`"defer"` と組み合わせていないか |
+| 書き換えたら、検証エラーになる | 残りの項目が欠けていないか |
+| 自動で直して、作業を続けさせたい | `updatedInput` |
+| 確実に止めたい | `permissionDecision` を `"deny"` に。理由も書く |
+| 実行したあとに、記録する、結果を整える | `PostToolUse` |
+
 ### 自分でループを書くとき
 
 Messages API でループを書くなら、次をすべて自分で行います。
@@ -345,12 +505,27 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="気温を返す独自のツールは、入力に station、days、unit の 3 つが必須です。unit をいつも celsius にするため、PreToolUse のフックで、hookSpecificOutput の中に hookEventName と、unit だけを入れた updatedInput を返しました。すると、ツールの呼び出しが、入力の検証エラーになりました。最も適切な直し方はどれですか。"
+  :choices="['updatedInput を、戻り値のトップレベルに移す', 'permissionDecision に allow を加える', '同じ処理を PostToolUse のフックに移す', '元の tool_input を展開し、unit だけを変えた辞書を updatedInput に入れる']"
+  answer="D"
+>
+
+- **A（誤り）**：トップレベルに置くと、書き換えが反映されません。
+- **B（誤り）**：承認を省くだけで、`station` と `days` は欠けたままです。
+- **C（誤り）**：`PostToolUse` は実行のあとに動くので、入力は直せません。
+- **D（正解）**：`updatedInput` は入力の全体を置き換えます。変えない項目も含めて返します。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
 - 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
 - 必ず起きてほしいことは、フックに書く。防ぐなら `PreToolUse`。
+- 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
 
 ## 確認の記録
@@ -360,10 +535,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、データの保存、セルフホストのサンドボックス）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードの例は、実際には動かしていない |
-| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
+| 最終確認日 | 2026 年 12 月 27 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
+| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |

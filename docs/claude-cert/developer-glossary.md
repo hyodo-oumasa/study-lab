@@ -1414,6 +1414,253 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 
 スキルの分け方と、量が多いときの見分け方は、[分野 3 の「スキルの構造と、読み込まれる時点」](./developer-3-claude-code#skill-loading)で説明します。
 
+## フックの入力と出力 {#hook-io}
+
+### 辞書（dict）と、`**` による展開 {#dict-unpack}
+
+**意味**：**辞書**は、名前（キー）と値の組を集めた、Python のデータの形です。JSON のオブジェクトと同じように、`{"名前": 値}` と書きます。辞書の中で `**` を付けて別の辞書を書くと、**その中身がすべて、その場所に写されます**。これを展開と呼びます。
+
+**日常の言葉との違い**：言葉の意味を調べる本のことではありません。
+
+**何のためにあるか**：元の辞書を変えずに、一部だけが違う新しい辞書を作るためです。
+
+**書き方**：
+
+```python
+original = {"command": "npm test", "timeout": 600000}
+
+changed = {**original, "timeout": 60000}
+# {"command": "npm test", "timeout": 60000}
+
+only_timeout = {"timeout": 60000}
+# {"timeout": 60000}   command は入らない
+```
+
+- `**original`：`original` の項目をすべて写します。
+- `"timeout": 60000`：同じ名前の項目があるときは、**あとに書いたほう**が残ります。`{"timeout": 60000, **original}` と逆に書くと、元の `600000` に戻ります。
+
+### Agent SDK {#agent-sdk}
+
+**意味**：**Claude Code と同じしくみを、Python や TypeScript のプログラムから使うためのライブラリ**です。Claude の答えを受け取り、ツールを動かし、結果を渡して続ける、というくり返しを行います。
+
+**[SDK](#sdk) との違い**：`anthropic` という名前の SDK は、API にリクエストを送る部品です。ツールを使うくり返しは、ふつう自分で書きます。Agent SDK は、そのくり返しと、ファイルの読み書きやコマンドの実行のツールまで含みます。
+
+**何のためにあるか**：作業を任せるプログラムを、くり返しの部分から書かずに作るためです。
+
+**書き方**：設定を `ClaudeAgentOptions` にまとめて渡します。
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions
+
+options = ClaudeAgentOptions(
+    allowed_tools=["Read", "Bash"],
+    max_turns=20,
+)
+```
+
+- `allowed_tools`：確認なしで使ってよいツールです。
+- `max_turns`：くり返しの回数の上限です。
+
+### フック（hook）、`PreToolUse` と `PostToolUse` {#hook}
+
+**意味**：**決まった時点で、自分の処理を必ず動かすしくみ**です。その時点を**イベント**と呼び、名前が付いています。
+
+| イベント | 動く時点 |
+|---|---|
+| `PreToolUse` | ツールを実行する**前** |
+| `PostToolUse` | ツールを実行した**後** |
+
+**日常の言葉との違い**：英語の hook は「引っかける鉤」ですが、ここでは、処理の途中に自分の処理を差し込む場所のことです。
+
+**何のためにあるか**：プロンプトに「必ず確かめて」と書いても、Claude がいつも従うとは限りません。フックは、Claude の判断によらずに動きます。操作を止める、入力を直す、記録を残す、といった処理に使います。
+
+**書き方**：Agent SDK では、次に説明するコールバック関数で書きます。
+
+### コールバック関数（callback function） {#callback}
+
+**意味**：**SDK に渡しておき、決まった時点で SDK が呼ぶ関数**です。
+
+**ふつうの関数との違い**：書き方は、ふつうの関数と同じです。違うのは、**呼ぶのがだれか**です。ふつうの関数は、自分のコードが `関数名()` と書いて呼びます。コールバック関数は、自分のコードでは呼ばず、関数そのものを SDK に渡します。
+
+**何のためにあるか**：Claude がいつツールを使うかは、前もって分かりません。その時点が来たことを知っている SDK に、呼んでもらうためです。
+
+**書き方**：フックの関数は、引数が 3 つと決まっています。
+
+```python
+async def my_hook(input_data, tool_use_id, context):
+    return {}
+```
+
+- `async def`：待ち時間のある処理を扱える関数の書き方です。Agent SDK のフックの関数は、この形で書きます。
+- `input_data`：何が起きようとしているかの情報です。次に説明します。
+- `tool_use_id`：ツールの呼び出しを見分ける ID です。
+- `context`：Python では、将来のために用意された引数で、今は使いません。
+- `return {}`：SDK への指示は、戻り値で伝えます。空の辞書は「判断なし」という意味で、通常の権限の判定に進みます。「許可」ではありません。
+
+### `input_data` {#input-data}
+
+**意味**：フックの関数の 1 つ目の引数で、**起きたことの情報が入った辞書**です。
+
+**名前の注意**：`input_data` は引数の名前なので、自分で変えられます。中の項目の名前は、決まっています。
+
+**何のためにあるか**：どのツールが、どんな入力で呼ばれたかを見て、対応を決めるためです。
+
+**書き方**：`PreToolUse` のとき、次のような中身になります（一部の項目です）。
+
+```json
+{
+  "session_id": "abc123",
+  "cwd": "/home/app/project",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": { "command": "npm test", "timeout": 600000 }
+}
+```
+
+- `session_id`：会話を見分ける ID です。
+- `cwd`：作業中のフォルダーです。current working directory の略です。
+- `hook_event_name`：起きたイベントの名前です。
+- `tool_name`：呼ばれたツールの名前です。`Bash` は、コマンドを実行するツールです。
+- `tool_input`：ツールに渡される入力です。
+
+`session_id`、`cwd`、`hook_event_name` は、どのイベントでも入ります。`tool_name` と `tool_input` は、ツールに関係するイベントで入ります。
+
+### `tool_input` {#tool-input}
+
+**意味**：`input_data` の中の項目で、**Claude がそのツールに渡そうとしている入力**です。これも辞書です。
+
+**`input_data` との違い**：`input_data` は、フックの関数に渡る情報の全体です。`tool_input` は、その中の、ツールの入力の部分だけです。
+
+**何のためにあるか**：実行される内容を、実行の前に調べたり、直したりするためです。
+
+**書き方**：中の項目は、ツールごとに違います。`Bash` では、次のように取り出します。
+
+```python
+tool_input = input_data["tool_input"]
+command = tool_input["command"]        # 実行するコマンド。必ず入る
+timeout = tool_input.get("timeout")    # 打ち切るまでの時間（ミリ秒）。ないこともある
+```
+
+`.get()` は、項目がないときに、例外を起こさず `None` を返す書き方です。
+
+### `HookMatcher` {#hook-matcher}
+
+**意味**：**どのツールのときに、どの関数を呼ぶか**を組にして書く、Agent SDK の部品です。
+
+**何のためにあるか**：関係のないツールでは、関数を呼ばないようにするためです。
+
+**書き方**：`ClaudeAgentOptions` の `hooks` に、イベントの名前ごとに並べます。
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+options = ClaudeAgentOptions(
+    hooks={
+        "PreToolUse": [HookMatcher(matcher="Bash", hooks=[my_hook])]
+    }
+)
+```
+
+- `"PreToolUse"`：イベントの名前です。
+- `matcher`：対象のツールの名前です。`"Write|Edit"` のように、`|` で複数を書けます。省くと、そのイベントのすべてで動きます。
+- `hooks`：呼ぶ関数の一覧です。`my_hook()` と書くと、その場で呼んでしまいます。`()` を付けずに、関数そのものを渡します。
+- `timeout`：関数を待つ時間の上限（**秒**）です。省くと、`PreToolUse` では 600 秒です。Bash の入力の `timeout`（ミリ秒）とは別のものです。
+- `on_failure`：関数が失敗したときの動きです。`"block"` にすると、操作を止めます。省くと、`PreToolUse` では操作が先へ進みます。Agent SDK 0.2.177 以降で使えます。
+
+### `hookSpecificOutput` {#hook-specific-output}
+
+**意味**：フックの関数の戻り値に入れる項目で、**今の操作をどうするかの指示をまとめる場所**です。
+
+**何のためにあるか**：戻り値には、どのイベントでも使える項目と、イベントごとに違う項目があります。後者を、`hookSpecificOutput` の中に分けて入れます。specific は「特定の」という意味です。
+
+**書き方**：
+
+```python
+return {
+    "systemMessage": "コマンドを確かめました。",
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+    },
+}
+```
+
+- `systemMessage`：利用者に見せるメッセージです。いちばん外側（トップレベル）に置きます。
+- `hookSpecificOutput` の中：`PreToolUse` では、次に説明する `hookEventName`、`permissionDecision`、`updatedInput` などを置きます。
+
+**間違えやすい点**：中に置く項目をトップレベルに書くと、指示が反映されません。
+
+### `hookEventName` {#hook-event-name}
+
+**意味**：`hookSpecificOutput` の中に書く項目で、**どのイベントへの指示か**を示します。
+
+**`hook_event_name` との違い**：`hook_event_name` は、SDK から**受け取る** `input_data` の項目です。`hookEventName` は、自分が**返す**項目です。つづりが違います。
+
+**何のためにあるか**：使える項目がイベントごとに違うので、どのイベントの形かを SDK に伝えるためです。
+
+**書き方**：イベントの名前をそのまま書くか、受け取った値を使います。
+
+```python
+"hookEventName": input_data["hook_event_name"]
+```
+
+### `permissionDecision` {#permission-decision}
+
+**意味**：`PreToolUse` の `hookSpecificOutput` に書く項目で、**そのツールの呼び出しを通すかどうかの判断**です。
+
+| 値 | はたらき |
+|---|---|
+| `"allow"` | 確認を求めずに通す |
+| `"deny"` | 実行させない |
+| `"ask"` | 人に確認を求める |
+| `"defer"` | ターンを終え、呼び出しをあとで再開できるようにする |
+
+書かないときは「判断なし」で、通常の権限の判定に進みます。
+
+**日常の言葉との違い**：`"allow"` は、何でも通す許可ではありません。設定にある拒否と確認のルールは、`"allow"` を返しても調べられます。
+
+**書き方**：`permissionDecisionReason` に、理由を添えられます。
+
+```python
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "このコマンドは使えません。npm test を使ってください。",
+    }
+}
+```
+
+`"deny"` の理由は、Claude に伝わります。Claude は、それを読んで別の方法を選べます。
+
+複数のフックの判断が違うときは、`deny`、`defer`、`ask`、`allow` の順に優先されます。
+
+### `updatedInput` {#updated-input}
+
+**意味**：`PreToolUse` の `hookSpecificOutput` に書く項目で、**元の入力の代わりに使う、新しい入力**です。
+
+**名前の注意**：updated は「更新された」という意味ですが、書いた項目だけを更新するのではありません。**入力の全体を置き換えます。**
+
+**何のためにあるか**：操作を止めずに、入力を決まった形に直してから実行させるためです。
+
+**書き方**：`timeout` だけを変える例です。変えない項目は、`**` で写します。
+
+```python
+async def set_timeout(input_data, tool_use_id, context):
+    tool_input = input_data["tool_input"]
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {**tool_input, "timeout": 60000},
+        }
+    }
+```
+
+- `{"timeout": 60000}` だけを返すと、必須の `command` がなくなり、入力の検証で失敗します。
+- `permissionDecision` を書かなくても、書き換えは有効です。`"defer"` と組み合わせると、捨てられます。
+
+図と、誤った書き方の例は、[分野 1 の「PreToolUse のフックで、入力を書き換える」](./developer-1-agents#rewrite-tool-input)で説明します。
+
 ## コードからのツール呼び出し
 
 ### コード実行ツール（code execution tool） {#code-execution-tool}
@@ -1679,6 +1926,10 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
 
+**フックの用語**
+
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値、`HookMatcher`、`updatedInput`）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)（`permissionDecision` の 4 つの値、`tool_input` の項目）、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)（型の定義）
+
 **コードからのツール呼び出しの用語**
 
 - [Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、再利用）と [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（`allowed_callers`、`caller`）
@@ -1693,5 +1944,5 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた |
-| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的の説明は、一般的な知識で書いている |
+| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
+| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数の説明は、一般的な知識で書いている |
