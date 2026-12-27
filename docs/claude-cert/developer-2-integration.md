@@ -86,6 +86,123 @@
 - **`schema_enforcement_failed`** は、構造化出力や `strict` のツールで、まれに出力がスキーマに合わなかったときの値です（Claude 5.5 より後のモデル）。応答を捨て、含まれるツールの呼び出しも実行しません。
 - **`end_turn` なのに中身が空**のことがあります。よくある原因は、`tool_result` のすぐあとに文章を足していることです。同じ内容を送り直すのではなく、メッセージの並びを直します。
 
+### 構造化出力で使えるスキーマの書き方 {#schema-rules}
+
+構造化出力で使えるのは、JSON Schema の一部だけです。使えない書き方を入れると、Claude が動く前に 400 エラーになります。`properties`、`required`、`anyOf` などの意味は、[用語集の「データの形を決める」](./developer-glossary#json-schema)にあります。
+
+#### 3 つに分けて覚える
+
+| 扱い | 書き方 |
+|---|---|
+| **使える** | 基本の型（`object`、`array`、`string`、`integer`、`number`、`boolean`、`null`） |
+| | `enum` と `const`（文字列、数値、真偽値、`null` だけ） |
+| | `anyOf`、`allOf`（下の制限あり） |
+| | `required`、`additionalProperties: false`（オブジェクトごとに書く） |
+| | 決まった `format`（`date`、`email`、`uuid` など）、簡単な `pattern`、`minItems` の 0 と 1 |
+| **400 になる** | `oneOf`（代わりに `anyOf`）、`not` |
+| | 数の制約（`minimum`、`maximum`、`multipleOf` など） |
+| | 配列の数の制約（`minItems` の 2 以上など） |
+| | `$defs` や `definitions` を使った再帰（自分自身を中に含む形） |
+| | `additionalProperties` を `false` 以外にすること |
+| | `nullable` など、JSON Schema にない項目のほとんど |
+| **受け付けるが、守らせない** | `minLength`、`maxLength` |
+
+- **`allOf` の制限**：並べたスキーマどうしが矛盾するとき（`type` が違うなど）と、2 つ以上並べた中のどれかが `$ref`、`anyOf`、`allOf` を直接含むときは、400 になります。
+- **守らせない決まりは、エラーにならないので気づきにくい。** `maxLength: 20` と書いても、21 文字以上が返ることがあります。長さは、自分のコードで確かめます。
+- **`oneOf` は、JSON Schema の文法の誤りではありません。** JSON Schema としては正しくても、構造化出力が受け付けないので 400 になります。ほかのソフトウェアのために作ったスキーマを送るときは、使えない書き方がないかを確かめます。`anyOf` と `oneOf` の違いは、[用語集](./developer-glossary#any-one-all)で例を使って説明しています。
+
+#### 倍数や範囲の条件は、スキーマの外で守る
+
+「5 の倍数」「1 以上 10 以下」のような条件は、スキーマでは縛れません。3 か所に分けて扱います。
+
+1. **スキーマ**：整数であることだけを決めます。
+2. **`description` かプロンプト**：条件を文章で伝えます。
+3. **自分のコード**：受け取った値が、条件を満たすかを確かめます。
+
+400 になる書き方：
+
+```json
+"minutes": { "type": "integer", "multipleOf": 5 }
+```
+
+使える書き方：
+
+```json
+"minutes": {
+  "type": "integer",
+  "description": "作業の時間（分）。5 の倍数で書く"
+}
+```
+
+`description` は、条件を伝えるだけです。5 の倍数になることは保証されないので、コードで確かめます。
+
+**SDK の補助の機能**の多くは、使えない制約をスキーマから外し、その内容を `description` に移してから送ります。応答を検査する補助の機能なら、返ってきた値を、元の制約とも照らし合わせます。Java の SDK は書き換えず、使えない制約があると、送る前にエラーにします。
+
+#### 値がないこともある項目
+
+修理の受付のメールから、機器の名前とエラー番号を取り出すとします。エラー番号は、書かれていないこともあります。
+
+**`required` に残し、`null` を候補に入れます。**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "device": { "type": "string" },
+    "error_code": {
+      "type": ["string", "null"],
+      "description": "画面に出たエラー番号。書かれていなければ null"
+    }
+  },
+  "required": ["device", "error_code"],
+  "additionalProperties": false
+}
+```
+
+| 書き方 | エラー番号が書かれていないとき |
+|---|---|
+| `required` に入れ、`null` を許す | `"error_code": null` と返せる。項目は必ずある |
+| `required` に入れ、`null` を許さない | 「ない」と書けないので、番号を作ってしまうことがある |
+| `required` から外す | 項目ごと無くなることがある。**番号が書かれているのに、省かれることもある** |
+
+`required` から外すと、項目がないときに、「書かれていなかった」のか「Claude が省いた」のかを区別できません。
+
+`null` を許しても、`null` と実際の値のどちらを選ぶかは、Claude の判断です。選び方の伝え方は、[Architect 4.3 の「書かれていない情報を、作らせない」](./architect-4-prompt-output#_4-3-書かれていない情報を、作らせない)にあります。
+
+#### `anyOf` は、`type` と同じ階層に並べない
+
+選択肢の決まった項目に `null` を許すときは、`anyOf` を使います。このとき、`anyOf` と同じ階層に `type` や `properties` を書くと、400 になります。
+
+400 になる書き方：
+
+```json
+"urgency": {
+  "type": "string",
+  "anyOf": [
+    { "enum": ["high", "low"] },
+    { "type": "null" }
+  ]
+}
+```
+
+正しい書き方：
+
+```json
+"urgency": {
+  "description": "急ぎの度合い。書かれていなければ null",
+  "anyOf": [
+    { "type": "string", "enum": ["high", "low"] },
+    { "type": "null" }
+  ]
+}
+```
+
+`type` は、`anyOf` の中の、それぞれのスキーマに書きます。`title` と `description` のような説明の項目は、同じ階層に書けます。
+
+#### `strict: true` のツールにも、同じ制限がある
+
+ツールの `input_schema` も、`strict: true` を付けると、同じ規則で調べられます。付けずに動いていたツールに `strict: true` を足すと、`minimum` や `nullable` のために 400 になることがあります。MCP サーバーから受け取ったスキーマを、そのまま厳格なツールとして送るときも同じです。
+
 ### 今のモデルでは使えない、古い方法
 
 古い記事や選択肢に出てきやすい方法です。
@@ -545,10 +662,27 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="園芸の相談メールから、植物の名前、週の水やりの回数、鉢の大きさを取り出す処理を、構造化出力で作りました。鉢の大きさは、メールに書かれていないこともあります。スキーマでは、水やりの回数に type: integer と minimum: 0、鉢の大きさに type: string と nullable: true を指定し、3 つの項目をすべて required に入れています。リクエストは、毎回 400 エラーになります。後ろの処理は、3 つの項目が必ずあることを前提にしています。適切な変更を 2 つ選んでください。"
+  :choices="['minimum を外し、0 以上かどうかは、受け取ったあとに自分のコードで確かめる', '鉢の大きさを required から外し、nullable はそのまま残す', '鉢の大きさの type を、string と null を並べたリストに変えて nullable を外し、required には残す', '同じリクエストを、間隔を伸ばしながら送り直す']"
+  answer="A,C"
+>
+
+400 の原因は、構造化出力で使えない書き方が 2 つあることです。`minimum`（数の制約）と、`nullable`（JSON Schema にない項目）です。両方を直すまで、400 は続きます。
+
+- **A（正解）**：数の範囲は、スキーマでは縛れません。スキーマから外し、コードで確かめます。
+- **B（誤り）**：`nullable` が残るので、400 のままです。`required` から外すと、項目ごと無くなることがあり、後ろの処理の前提にも合いません。
+- **C（正解）**：`"type": ["string", "null"]` なら、使える書き方で「書かれていない」を表せます。`required` に残すので、項目は必ずあります。
+- **D（誤り）**：400 は、リクエストの中身の誤りです。同じ内容を送り直しても、結果は変わりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
+- 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
@@ -564,7 +698,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（`retry-after`、利用額の上限、急な増加の上限）
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
-- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
@@ -579,4 +713,4 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 26 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた |
-| 確かめていない内容 | 再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |

@@ -668,6 +668,349 @@ except anthropic.APIStatusError as e:
 
 **範囲の狭いものから、先に書きます。** 上から順に調べられ、最初に当てはまった 1 つだけが動くからです。`RateLimitError` を先に書くと、利用額の上限の 429 も、そこで処理されます。
 
+## データの形を決める
+
+### JSON Schema（スキーマ） {#json-schema}
+
+**意味**：**JSON のデータが、どんな形でなければならないかを書いた決まり**です。どの名前の項目があるか、値は文字か数か、省いてよいかなどを書きます。決まりそのものも、JSON で書きます。この決まりを、**スキーマ**とも呼びます。
+
+**間違えやすい点**：スキーマは、データではありません。スキーマに書くのは「個数は整数」という決まりで、データに書くのは `3` という実際の値です。データが決まりを満たすことを、「スキーマに合う」といいます。
+
+**何のためにあるか**：データを作る側と受け取る側で、同じ形を前提にできるようにするためです。形が決まっていれば、プログラムは、項目の名前や型の違いで止まらずに済みます。
+
+**書き方**：次は、忘れ物の記録のスキーマです。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "item": { "type": "string", "description": "忘れ物の名前" },
+    "count": { "type": "integer", "description": "個数" }
+  },
+  "required": ["item", "count"],
+  "additionalProperties": false
+}
+```
+
+このスキーマに合うデータの例です。
+
+```json
+{ "item": "傘", "count": 2 }
+```
+
+`description` は、項目の説明です。スキルの `description` とは別のもので、Claude に渡すと、何を入れる項目かを伝える働きをします。ほかの 4 つを、順に説明します。
+
+### `type` {#schema-type}
+
+**意味**：**値の種類（型）**を決めます。
+
+| 書き方 | 値の種類 | 値の例 |
+|---|---|---|
+| `string` | 文字列 | `"傘"` |
+| `integer` | 整数 | `2` |
+| `number` | 数。小数も含む | `2`、`1.5` |
+| `boolean` | 真偽値。正しいか、正しくないかの 2 つ | `true`、`false` |
+| `null` | 値がないことを表す値 | `null` |
+| `object` | オブジェクト。「名前: 値」の組の集まり | `{ "item": "傘" }` |
+| `array` | 配列。順番に並べた値 | `["傘", "帽子"]` |
+
+**間違えやすい点**：`"2"` は、`"` で囲まれているので文字列です。`integer` には合いません。
+
+**書き方**：
+
+- 1 つだけ許すとき：`"type": "string"`
+- 2 つ以上を許すとき：`"type": ["string", "null"]`。文字列か、`null` のどちらかです。
+- 配列は、中の値の決まりを `items` に書きます：`"type": "array", "items": { "type": "string" }`
+
+### `properties` {#schema-properties}
+
+**意味**：オブジェクトの、**項目の名前と、それぞれの値の決まり**を書くところです。項目を**プロパティ**とも呼びます。
+
+**日常の言葉との違い**：「プロパティ」は、パソコンの設定画面の名前にも使われますが、ここではオブジェクトの 1 つ 1 つの項目のことです。
+
+**書き方**：
+
+```json
+"properties": {
+  "item": { "type": "string" },
+  "count": { "type": "integer" }
+}
+```
+
+**間違えやすい点**：`properties` に書いただけでは、必ずある項目にはなりません。`{ "item": "傘" }` のように `count` がなくても、`properties` の決まりには合います。必ずあることは、次の `required` で決めます。
+
+### `required` {#schema-required}
+
+**意味**：**省いてはいけない項目の名前**を並べた配列です。
+
+**書き方**：`properties` の中ではなく、同じ階層に並べて書きます。
+
+```json
+"required": ["item", "count"]
+```
+
+**日常の言葉との違い**：「必須」といっても、中身のある値が必ず入るという意味ではありません。決めるのは、**項目があること**だけです。値に何を許すかは、`type` で決めます。`type` が `null` を許していれば、値が `null` でも、必須の決まりを満たします。
+
+### `additionalProperties` {#additional-properties}
+
+**意味**：**`properties` に書いていない名前の項目を、許すかどうか**を決めます。
+
+**何のためにあるか**：受け取る側が知らない項目が、混ざらないようにするためです。
+
+**書き方**：`"additionalProperties": false` と書くと、書いていない項目は許されません。
+
+| データ | 上の忘れ物のスキーマに合うか |
+|---|---|
+| `{ "item": "傘", "count": 2 }` | 合う |
+| `{ "item": "傘", "count": 2, "color": "青" }` | 合わない。`color` は書かれていない項目 |
+
+JSON Schema の決まりでは、省くと、どんな名前の項目も許されます。Claude に形を守らせる機能（あとで説明する構造化出力）で使うときは、オブジェクトごとに `false` と書きます。
+
+### `enum` {#enum}
+
+**意味**：**使ってよい値を、すべて並べたもの**です。並べた値のどれかと、完全に同じでなければなりません。
+
+**何のためにあるか**：同じ意味の値が、いくつもの書き方にばらつくことを防ぐためです。`string` だけでは、「駅」「駅の中」「駅構内」のどれも通ってしまいます。
+
+**書き方**：
+
+```json
+"place": {
+  "type": "string",
+  "enum": ["station", "train", "bus", "other"]
+}
+```
+
+どれにも当てはまらない場合のために、`other` のような値を入れておきます。入れておかないと、合わない値の中から選ぶことになります。
+
+値を 1 つだけに決めるときは、`const` を使います（例：`"const": "station"`）。
+
+### `null` と「項目がない」の違い {#null-or-missing}
+
+**意味**：`null` は、**項目はあるが、値がない**ことを表します。「項目がない」は、**その名前自体が、データに書かれていない**ことです。
+
+次の 3 つは、すべて違うデータです。
+
+```json
+{ "item": "傘", "owner": null }
+```
+
+```json
+{ "item": "傘" }
+```
+
+```json
+{ "item": "傘", "owner": "" }
+```
+
+| データ | 状態 | 読み取れること |
+|---|---|---|
+| 1 つ目 | `owner` があり、値は `null` | 持ち主を調べたが、分からなかったと扱える |
+| 2 つ目 | `owner` がない | 分からなかったのか、入れ忘れたのか、区別できない |
+| 3 つ目 | `owner` があり、値は長さ 0 の文字列 | 文字列はある。`null` とは別の値 |
+
+**スキーマでの決まり方**：項目がなくてもよいかは `required`、`null` を入れてよいかは `type` で決まります。2 つは別々の決まりです。
+
+| `required` に | `type` | `null` | 項目がない |
+|---|---|---|---|
+| ある | `"string"` | 合わない | 合わない |
+| ある | `["string", "null"]` | 合う | 合わない |
+| ない | `"string"` | 合わない | 合う |
+| ない | `["string", "null"]` | 合う | 合う |
+
+### `anyOf`、`oneOf`、`allOf` {#any-one-all}
+
+**意味**：**いくつかのスキーマを並べて、組み合わせる**ための書き方です。
+
+| 名前 | 合う条件 |
+|---|---|
+| `anyOf` | 並べたスキーマの、**1 つ以上**に合う |
+| `oneOf` | 並べたスキーマの、**ちょうど 1 つ**に合う。2 つ以上に合うと、合わないことになる |
+| `allOf` | 並べたスキーマの、**すべて**に合う |
+
+**`enum` との違い**：`enum` に並べるのは**値**で、`anyOf` に並べるのは**スキーマ**、つまり値の形の決まりです。
+
+| 書き方 | 並べるもの | 許される値 |
+|---|---|---|
+| `"enum": ["black", "blue"]` | 値の一覧 | `"black"` と `"blue"` の 2 つだけ |
+| `"anyOf": [{ "type": "string" }, { "type": "null" }]` | 形の一覧 | すべての文字列と、`null` |
+
+**何のためにあるか**：形の違う値のどれも許したいときや、決まりを重ねたいときに使います。`anyOf` の主な使い方は、次の 2 つです。
+
+**`anyOf` の使い方 1：値がないこともある項目**
+
+```json
+"owner": {
+  "anyOf": [
+    { "type": "string" },
+    { "type": "null" }
+  ]
+}
+```
+
+| `owner` の値 | 合うか | 理由 |
+|---|---|---|
+| `"田中"` | 合う | 1 つ目（文字列）に合う |
+| `null` | 合う | 2 つ目（`null`）に合う |
+| `3` | 合わない | 文字列でも `null` でもない |
+
+この例は、`"type": ["string", "null"]` と同じ意味です。
+
+**`anyOf` の使い方 2：種類によって、中の項目が変わるデータ**
+
+忘れ物の受け取り方を記録するとします。郵送なら住所が、窓口なら来る日と人数が必要です。形の違うオブジェクトを 2 つ並べ、それぞれに `required` と `additionalProperties: false` を書きます。
+
+```json
+"pickup": {
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "const": "mail" },
+        "address": { "type": "string" }
+      },
+      "required": ["kind", "address"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "const": "counter" },
+        "date": { "type": "string" },
+        "people": { "type": "integer" }
+      },
+      "required": ["kind", "date", "people"],
+      "additionalProperties": false
+    }
+  ]
+}
+```
+
+| `pickup` の値 | 合うか | 理由 |
+|---|---|---|
+| `{ "kind": "mail", "address": "北町 1-2" }` | 合う | 1 つ目の形に合う |
+| `{ "kind": "counter", "date": "2030-04-01", "people": 2 }` | 合う | 2 つ目の形に合う |
+| `{ "kind": "counter", "date": "2030-04-01" }` | 合わない | 2 つ目の形に必要な `people` がない |
+| `{ "kind": "mail", "address": "北町 1-2", "people": 2 }` | 合わない | 1 つ目の形に、`people` は書かれていない |
+
+`kind` の値を `const` で決めておくと、受け取ったプログラムは、`kind` を見て、どちらの形かを判断できます。
+
+**`anyOf` と `oneOf` の違い**：差が出るのは、**1 つの値が、並べたスキーマの 2 つ以上に同時に合うときだけ**です。`multipleOf` は、「この数の倍数であること」という決まりです。5 の倍数と 3 の倍数を並べて、比べます。
+
+```json
+{
+  "anyOf": [
+    { "type": "integer", "multipleOf": 5 },
+    { "type": "integer", "multipleOf": 3 }
+  ]
+}
+```
+
+```json
+{
+  "oneOf": [
+    { "type": "integer", "multipleOf": 5 },
+    { "type": "integer", "multipleOf": 3 }
+  ]
+}
+```
+
+| 値 | 5 の倍数 | 3 の倍数 | `anyOf` | `oneOf` |
+|---|---|---|---|---|
+| `10` | 合う | 合わない | 合う | 合う |
+| `9` | 合わない | 合う | 合う | 合う |
+| `15` | 合う | 合う | **合う** | **合わない** |
+| `2` | 合わない | 合わない | 合わない | 合わない |
+
+使い方 2 の `pickup` では、`kind` の値が違うので、2 つの形に同時に合うデータはありません。この場合は、`anyOf` と `oneOf` の結果は同じです。
+
+**注意**：この 2 つは、JSON Schema としては正しいスキーマです。ただし、次に説明する構造化出力では、`oneOf` も `multipleOf` も使えません。どちらのスキーマを送っても、400 エラーになります。
+
+### 構造化出力（structured outputs） {#structured-outputs}
+
+**意味**：**Claude の出力を、渡したスキーマに合う形で返させる、API の機能**です。答えの全体を JSON にするときは、リクエストの `output_config.format` に、スキーマを渡します。
+
+**プロンプトで頼む場合との違い**：「JSON で返してください」と文章で頼むだけでは、前に説明の文が付いたり、項目の名前が変わったりすることがあります。構造化出力では、スキーマに合うように、API が出力を縛ります。
+
+**何のためにあるか**：答えを、そのままプログラムで読めるようにするためです。
+
+**書き方**：
+
+```python
+import json
+
+schema = {
+    "type": "object",
+    "properties": {
+        "item": {"type": "string"},
+        "owner": {"type": ["string", "null"]},
+    },
+    "required": ["item", "owner"],
+    "additionalProperties": False,
+}
+
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "次の届け出を記録にしてください：青い傘が 1 本、改札の前にありました。"}],
+    output_config={"format": {"type": "json_schema", "schema": schema}},
+)
+
+if response.stop_reason == "end_turn":
+    texts = [block.text for block in response.content if block.type == "text"]
+    record = json.loads(texts[-1])
+```
+
+- `"type": "json_schema"`：スキーマで形を指定する、という意味です。
+- `False`：JSON の `false` を、Python で書いた形です。
+- 答えは、`text` のブロックに、JSON の文字列として入ります。`json.loads` で、Python のデータに変えます。
+- `stop_reason` は、Claude が答えを終えた理由です。`end_turn`（最後まで答えた）のときだけ読みます。長さの上限で切れたときなどは、スキーマに合わないことがあります。
+
+**守られるのは、形だけです。** `item` に正しい品物の名前が入っているかは、保証されません。
+
+**「対応していない」の意味**：構造化出力が受け付けるのは、**JSON Schema の一部だけ**です。たとえば `oneOf` は、JSON Schema としては正しい書き方ですが、構造化出力のスキーマに入れて送ると 400 エラーになります。スキーマの文法を間違えたという意味ではなく、Claude の API が、その書き方を受け付けないという意味です。ほかのソフトウェアのために作ったスキーマを、直さずに送ると、起こることがあります。使える書き方は、[分野 2 の「構造化出力で使えるスキーマの書き方」](./developer-2-integration#schema-rules)で説明します。
+
+### `strict: true`（厳格なツールの使用、strict tool use） {#strict-tool-use}
+
+**先に、ツールとは**：自分のプログラムの処理を、Claude が使えるように、名前、説明、受け取る値の形を書いて渡したものです。Claude は、ツールを自分では実行しません。「このツールを、この値で使いたい」という内容を返し、実行するのは自分のプログラムです。渡される値を、ツールの**入力**と呼びます。
+
+**意味**：ツールの定義に付ける指定で、**Claude が作るツールの入力を、スキーマに合う形にさせます**。
+
+**日常の言葉との違い**：「厳格」といっても、Claude が慎重に判断するという意味ではありません。縛るのは、入力の形だけです。
+
+**何のためにあるか**：付けないと、必須の項目が抜けたり、`2` のはずが `"2"` になったりすることがあり、ツールを実行するプログラムが止まるからです。
+
+**書き方**：
+
+```json
+{
+  "name": "register_item",
+  "description": "忘れ物を、記録に登録する",
+  "strict": true,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "item": { "type": "string" },
+      "count": { "type": "integer" }
+    },
+    "required": ["item", "count"],
+    "additionalProperties": false
+  }
+}
+```
+
+- `strict` は、`input_schema`（入力のスキーマ）の中ではなく、`name` と同じ階層に書きます。
+- 入力を使うのは、`stop_reason` が `tool_use`（ツールを使うために止まった）のときだけです。
+
+**構造化出力の `output_config.format` との違い**：
+
+| | 縛るもの |
+|---|---|
+| `output_config.format` | Claude の答えの文章 |
+| `strict: true` | ツールの入力。ツールを呼ぶかどうかは縛らない |
+
+2 つは、同じリクエストで一緒に使えます。
+
 ## Claude Code とスキル
 
 ### トークン（token） {#token}
@@ -908,6 +1251,11 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 - [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)
 - [Claude API errors](https://platform.claude.com/docs/en/api/errors)（エラーの種類と形、SDK の送り直し）、[Handle errors](https://platform.claude.com/docs/en/api/handle-errors)（例外の種類と書く順番）
 - [Rate limits](https://platform.claude.com/docs/en/api/rate-limits)（レート制限、使用量の急増、利用額の上限、`retry-after`）
+
+**データの形の用語**
+
+- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)、[Strict tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)
+- [JSON Schema reference](https://json-schema.org/understanding-json-schema/reference)、[Schema composition](https://json-schema.org/understanding-json-schema/reference/combining)（JSON Schema の公式サイト。`type`、`required`、`additionalProperties`、`enum`、`anyOf` などの意味）。例のデータがスキーマに合うかどうかは、Python の `jsonschema` で確かめた
 
 **Claude Code とスキルの用語**
 
