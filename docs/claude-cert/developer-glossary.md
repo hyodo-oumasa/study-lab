@@ -401,7 +401,7 @@ response = client.messages.create(
 
 - **ファイルは、保存したリクエストが動いたワークスペースに属します。** 同じワークスペースを使えるキーなら、だれのキーでもそのファイルを使えます。別のワークスペースからは使えません。
 - 保存したファイルは、消すか、決めた期限が来るまで残ります。
-- Files API は正式版です。試験的な機能を使うための、特別な指定（次の HTTP ヘッダーで説明するベータのヘッダー）は要りません。
+- Files API は正式版です。試験的な機能を使うための、特別な指定（[ベータのヘッダー](#anthropic-beta)）は要りません。
 
 ### 組織、ワークスペース、API キー、ファイルの関係
 
@@ -449,10 +449,10 @@ content-type: application/json
 | ヘッダー | 意味 | SDK を使うとき |
 |---|---|---|
 | `Authorization` | API キー。古い書き方の `x-api-key` でも送れる | SDK が付ける |
-| `anthropic-version` | 使う API の版 | SDK が付ける |
+| `anthropic-version` | 使う [API の版](#anthropic-version) | SDK が付ける |
 | `content-type` | 本文の形式。`application/json` は JSON | SDK が付ける |
 | `anthropic-workspace-id` | どのワークスペースで動かすか。組織を範囲とするキーでは、必ず付ける | 自分で指定する |
-| `anthropic-beta` | 試験的な機能（**ベータ**）を使う、という指定。値は、機能の名前 | `betas` で指定すると、SDK が付ける |
+| `anthropic-beta` | 試験的な機能（[ベータ](#beta)）を使う、という指定。値は、機能の名前 | `betas` で指定すると、SDK が付ける |
 
 SDK でワークスペースを指定するときは、次のように書きます。
 
@@ -667,6 +667,181 @@ except anthropic.APIStatusError as e:
 | `as e` | 起きた例外の情報を、`e` という名前で使えるようにする |
 
 **範囲の狭いものから、先に書きます。** 上から順に調べられ、最初に当てはまった 1 つだけが動くからです。`RateLimitError` を先に書くと、利用額の上限の 429 も、そこで処理されます。
+
+## ベータ機能とページ送り
+
+### API の版と `anthropic-version` {#anthropic-version}
+
+**意味**：**API の版**は、リクエストとレスポンスの形の決まりに付けた、日付の形の名前です。`anthropic-version` は、**どの版の決まりで処理するかを伝えるヘッダー**です。すべてのリクエストに付けます。
+
+**日常の言葉との違い**：モデルの版（`claude-opus-5-6` など）でも、SDK の版（`2.0.0` など）でもありません。
+
+**何のためにあるか**：API が新しくなっても、今のプログラムが急に動かなくならないようにするためです。同じ版の中では、今ある入力と出力の項目が保たれます。
+
+**書き方**：
+
+```http
+anthropic-version: 2026-10-21
+```
+
+- SDK を使わないときは、自分で書きます。
+- SDK を使うときは、SDK が付けます。どの版を付けるかは、SDK のメジャーバージョン（`2.0.0` の先頭の数字）で決まります。Python の SDK は、2.0.0 から `2026-10-21` を付けます。
+
+**気をつけること**：同じ版の中でも、任意の入力や、出力の項目は増えることがあります。知らない項目が届いても止まらないように、プログラムを書きます。
+
+### ベータ（beta） {#beta}
+
+**意味**：**標準の API に入る前に、試験的に使えるようにした機能**です。
+
+**日常の言葉との違い**：「完成前の製品を、決まった人だけが試す」という意味に限りません。公開されている機能で、使うという指定をして使います。ただし、組織によっては使えないベータもあります。
+
+**何のためにあるか**：新しい機能を、標準の API に入る前に使えるようにするためです。使う側が指定したときだけ有効になるので、指定していないプログラムには影響しません。
+
+**気をつけること**：ベータには、次の可能性があります。
+
+- 予告のうえで、**互換性のない変更**（今の書き方のままでは動かなくなる変更）が入る
+- 非推奨になる、または廃止される
+- レート制限や料金が、標準の機能と違う
+- 使えない地域がある
+
+### 正式版（ベータを終えた機能） {#stable}
+
+**意味**：ベータを終えて、**標準の API に入った機能**です。ベータのヘッダーを付けずに使えます。公式ドキュメントでは、out of beta や stable と書かれています。
+
+**日常の言葉との違い**：「もう変わらない」という意味ではありません。変わり方が、API の版の決まりに従うようになる、ということです。
+
+**例**：Files API は正式版です。ベータだったときは、`files-api-2025-04-14` という名前を指定して使いました。
+
+**気をつけること**：ベータのときと正式版とで、レスポンスの形が違うことがあります。Files API の違いは、[分野 2 の「ベータを終えた機能への移行」](./developer-2-integration#leave-beta)で説明します。
+
+### ベータのヘッダー（`anthropic-beta`） {#anthropic-beta}
+
+**意味**：**このリクエストで使いたいベータ機能の名前を伝えるヘッダー**です。
+
+**`anthropic-version` との違い**：
+
+| ヘッダー | 伝えること | 付けるリクエスト |
+|---|---|---|
+| `anthropic-version` | API 全体の、どの版の決まりを使うか | すべて |
+| `anthropic-beta` | どのベータ機能を使うか | ベータ機能を使うものだけ |
+
+どちらの値にも日付が入りますが、別のものです。`anthropic-version` を新しくしても、ベータ機能は有効になりません。
+
+**書き方**：複数の機能を使うときは、カンマで区切ります。
+
+```http
+anthropic-version: 2026-10-21
+anthropic-beta: context-management-2025-06-27,compact-2026-01-12
+```
+
+- 名前は、ふつう「**機能名-年-月-日**」の形です。日付は、**そのベータが公開された日**です。期限の日でも、使い始めた日でもありません。
+- 名前は、公式ドキュメントに書かれているとおりに書きます。日付だけを新しいものに変えても、新しい機能にはなりません。
+- 無効な名前や、自分の組織が使えないベータの名前を書くと、400 の [`invalid_request_error`](#error) になります。
+
+### `client.beta` と `betas` {#client-beta}
+
+**意味**：`client.beta` は、**ベータ機能を使うための呼び出し方を集めた、SDK の中の場所**です。`betas` は、使うベータ機能の名前を並べる引数（呼び出すときに渡す値）です。
+
+**何のためにあるか**：ヘッダーを自分で書かずに、ベータ機能を指定するためです。`betas` に書いた名前を、SDK が `anthropic-beta` のヘッダーに入れて送ります。
+
+**書き方**：
+
+```python
+response = client.beta.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "こんにちは。"}],
+    betas=["context-management-2025-06-27"],
+)
+```
+
+- `client.beta.messages.create`：`client.messages.create` の、ベータ機能を指定できるほうです。
+- `betas=[...]`：名前の配列です。2 つ使うときは、`["名前1", "名前2"]` と並べます。
+
+**気をつけること**：
+
+- `betas` を書けるのは、`client.beta` の側です。Python の SDK では、`client.messages.create` に `betas` を書くと、リクエストを送る前に `TypeError` という例外になります。
+- `client.beta.messages.create` を使うだけでは、機能の名前は送られません。`betas` にも書きます。
+
+### ページ送り（ページネーション、pagination） {#pagination}
+
+**意味**：**一覧を、一定の件数ごとに分けて返すしくみ**です。1 回のレスポンスに入る分を、1 **ページ**と呼びます。
+
+**日常の言葉との違い**：画面や本のページではありません。ここでの「ページ」は、1 回のレスポンスで返る、一覧の一部です。
+
+**何のためにあるか**：保存したファイルのように、件数が多くなる一覧を、少しずつ受け取れるようにするためです。
+
+**書き方**：保存したファイルの一覧を求めた、1 ページ目のレスポンスの例です。`data` の中の項目は、一部だけを書いています。
+
+```json
+{
+  "data": [
+    {"id": "file_011CNha8iCJcU1wXNR6q4V8w", "filename": "report.pdf"},
+    {"id": "file_011CPMxVD3fHLUhvTqtsQA5w", "filename": "photo.png"}
+  ],
+  "next_page": "page_abc123"
+}
+```
+
+- `data`：このページに入っている項目の配列です。
+- `next_page`：続きがあることと、その受け取り方を表します。次の「カーソル」で説明します。
+- 1 ページの件数の上限は、リクエストの `limit` で決めます。Files API の一覧では、書かないと 20 件、最大で 1,000 件です。
+
+**気をつけること**：1 回のリクエストで受け取った `data` が、一覧の全部とは限りません。続きがあっても、エラーにはなりません。
+
+### カーソル（cursor）、`page` と `next_page` {#cursor}
+
+**意味**：**カーソル**は、一覧の**どこから続きを返すかを示す値**です。前のレスポンスで受け取り、次のリクエストに入れます。
+
+**日常の言葉との違い**：画面で点滅する入力位置の印や、マウスの矢印ではありません。「3 ページ目」のような番号でもありません。
+
+**何のためにあるか**：次のリクエストで、前に受け取ったところの続きから返してもらうためです。
+
+**書き方**：多くの一覧で、次の 2 つの名前を使います。
+
+| 名前 | どこに書かれるか | 意味 |
+|---|---|---|
+| `next_page` | レスポンス | 次のページのカーソル。続きがなければ `null` |
+| `page` | リクエスト | 受け取った `next_page` の値を、ここに入れる |
+
+```python
+first = client.files.list(limit=100)
+second = client.files.list(limit=100, page=first.next_page)
+```
+
+1 行目が 1 ページ目、2 行目がその続きです。2 行目は、`first.next_page` が `None`（JSON の `null`）でないときだけ送ります。
+
+**気をつけること**：カーソルは、中身を読み取って使う値ではありません。自分で作ったり、`page=2` のように番号を書いたりせず、受け取った値をそのまま使います。
+
+### `has_more`、`after_id`、`last_id` {#after-id}
+
+**意味**：`page` と `next_page` の代わりに、**項目の ID をカーソルとして使う**、もう 1 つのページ送りで使う名前です。
+
+| 名前 | どこに書かれるか | 意味 |
+|---|---|---|
+| `has_more` | レスポンス | 続きがあるか。`true` か `false` |
+| `first_id`、`last_id` | レスポンス | このページの、最初と最後の項目の ID |
+| `after_id` | リクエスト | この ID の**すぐ後**のページを求める。`last_id` の値を入れる |
+| `before_id` | リクエスト | この ID の**すぐ前**のページを求める。`first_id` の値を入れる |
+
+**何のためにあるか**：目的は、`page` と `next_page` と同じです。どちらを使うかは、自分では選べず、API の機能ごとに決まっています。モデルの一覧（Models API）は、こちらを使います。
+
+**書き方**：
+
+```python
+first = client.models.list(limit=100)
+if first.has_more:
+    second = client.models.list(limit=100, after_id=first.last_id)
+```
+
+**2 つの方式の比べ方**：
+
+| | `page` の方式 | `after_id` の方式 |
+|---|---|---|
+| 続きがあるかの見分け方 | `next_page` が `null` でない | `has_more` が `true` |
+| 次のリクエストに入れるもの | `page` に、`next_page` の値 | `after_id` に、`last_id` の値 |
+
+すべてのページを受け取るコードは、[分野 2 の「一覧をすべて受け取る」](./developer-2-integration#read-all-pages)で説明します。
 
 ## データの形を決める
 
@@ -1383,7 +1558,8 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 - [Developer API keys](https://platform.claude.com/docs/en/manage-claude/api-keys)（キーの範囲と種類、`anthropic-workspace-id` の書き方）、[Authentication](https://platform.claude.com/docs/en/manage-claude/authentication)（管理者キーとの違い）、[Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)（サービスアカウント）
 - [Using the Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)
 - [Files API](https://platform.claude.com/docs/en/build-with-claude/files)（保存と利用、ブロックの種類、404 の意味）
-- [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)
+- [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)（ベータの性質、名前の形、400 になるとき）、[API versions](https://platform.claude.com/docs/en/api/versioning)（同じ版の中で保たれるもの、増えるもの）、[Python SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python)（SDK が付ける版、`client.beta`）
+- [API overview の Pagination](https://platform.claude.com/docs/en/api/overview#pagination)、[List Files](https://platform.claude.com/docs/en/api/python/files/list)、[List Models](https://platform.claude.com/docs/en/api/python/models/list)（2 つのページ送り）
 - [Claude API errors](https://platform.claude.com/docs/en/api/errors)（エラーの種類と形、SDK の送り直し）、[Handle errors](https://platform.claude.com/docs/en/api/handle-errors)（例外の種類と書く順番）
 - [Rate limits](https://platform.claude.com/docs/en/api/rate-limits)（レート制限、使用量の急増、利用額の上限、`retry-after`）
 
@@ -1409,5 +1585,5 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際には動かしていない |
-| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外の基本の説明は、一般的な知識で書いている |
+| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた |
+| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的の説明は、一般的な知識で書いている |

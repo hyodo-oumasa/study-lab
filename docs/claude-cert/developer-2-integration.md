@@ -23,6 +23,9 @@
 | streaming | ストリーミング | 応答を、できた分から少しずつ受け取ること |
 | SSE（server-sent events） | サーバー送信イベント | サーバーから、小さな知らせ（イベント）を続けて送る方式。ストリーミングで使う |
 | terminal event | 終端イベント | 流れの終わりを知らせるイベント。Messages API では `message_stop` |
+| beta | ベータ | 標準の API に入る前に、試験的に使えるようにした機能 |
+| pagination | ページ送り | 一覧を、一定の件数ごとに分けて返すしくみ |
+| cursor | カーソル | 一覧のどこから続きを返すかを示す値 |
 | surface | サーフェス、動かす場所 | Claude を使う入口。API、Agent SDK、Claude Code の CLI、claude.ai など |
 | application boundary | アプリケーション境界 | 自分のアプリケーションの内と外の境目 |
 | SDLC | ソフトウェア開発ライフサイクル | 設計、開発、テスト、公開、運用という、開発の流れ全体 |
@@ -211,18 +214,161 @@
 - **`budget_tokens` で思考の量を決める拡張思考**：Claude 4.7 以降のモデルでは 400 エラー。代わりに、適応思考とエフォートを使います。
 - **`temperature`、`top_p`、`top_k`**：API のバージョン `2026-10-21` 以降は、どのモデルでも 400 エラー。それより前のバージョンでも、Claude 4.7 以降のモデルでは 400 になることがあります。代わりに、プロンプトで導きます。
 
+### ベータ機能の使い方 {#use-beta}
+
+用語の意味は、[用語集の「ベータ機能とページ送り」](./developer-glossary#anthropic-version)にあります。ここでは、リクエストの書き方と、起きるエラーを扱います。
+
+リクエストには、役割の違う 2 つのヘッダーがあります。
+
+- **`anthropic-version`**：API の版。**すべてのリクエスト**に付けます。
+- **`anthropic-beta`**：使いたいベータ機能の名前。**ベータ機能を使うリクエスト**に付けます。
+
+SDK を使わないときは、両方を自分で書きます。次は、コンテキスト編集（古いツールの結果などを履歴から取り除く機能）のベータを指定する例です。
+
+```bash
+curl https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $ANTHROPIC_API_KEY" \
+  -H "anthropic-version: 2026-10-21" \
+  -H "anthropic-beta: context-management-2025-06-27" \
+  -H "content-type: application/json" \
+  -d '{
+    "model": "claude-opus-5-6",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "こんにちは。"}]
+  }'
+```
+
+Python の SDK では、`client.beta` の側を呼び、`betas` に名前を並べます。`anthropic-version` と `anthropic-beta` のヘッダーは、SDK が付けます。
+
+```python
+response = client.beta.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "こんにちは。"}],
+    betas=["context-management-2025-06-27"],
+)
+```
+
+どちらの例も、ベータを使えるようにするところまでです。機能ごとの設定は、その機能の説明に従って、本文に足します。
+
+**名前の決まり**
+
+- ふつうは「機能名-YYYY-MM-DD」の形で、日付は**ベータが公開された日**です。公式ドキュメントにある名前を、そのまま書きます。
+- 複数を使うときは、ヘッダーではカンマで区切り（`anthropic-beta: 名前1,名前2`）、SDK では配列に並べます（`betas=["名前1", "名前2"]`）。
+- **無効な名前や、自分の組織が使えないベータは、400 エラー**（`invalid_request_error`）になります。無視されて、ふつうのリクエストとして処理されるのではありません。
+
+**本番で使う前に考えること**
+
+ベータは、予告のうえで互換性のない変更が入ることも、廃止されることもあります。次のように備えます（公式の記述をもとに、このサイトで整理したものです）。
+
+- ベータの名前を書く場所を、コードの 1 か所にまとめる。変更や移行のときに、直す場所が分かる。
+- [リリースノート](https://platform.claude.com/docs/en/release-notes/overview)で、変更と廃止の予告を確かめる。
+- そのベータが使えなくなったときに、機能を外して動かすか、止めるかを決めておく。
+
+### ベータを終えた機能への移行 {#leave-beta}
+
+ベータを終えると、ヘッダーなしで使えるようになります。このとき、**ヘッダーを付けたままか、外すかで、レスポンスの形が変わる**ことがあります。Files API の例で説明します。ほかの機能でも同じとは限らないので、機能ごとに移行の説明を確かめます。
+
+Files API は、ベータのときに `files-api-2025-04-14` という名前を使っていました。
+
+- **付けたまま**：これまでどおり動き、ベータのときの形で返ります。移行は任意で、急いで直す必要はありません。
+- **外す**：正式版の形に切り替わります。古い形を前提にしたコードは、同時に直します。
+
+| | `files-api-2025-04-14` を付ける | 付けない |
+|---|---|---|
+| 一覧のレスポンス | `{ data, has_more, first_id, last_id }` | `{ data, next_page }` |
+| 続きを求める値 | `after_id`、`before_id` | `page`（`after_id` と `before_id` は 400 エラー） |
+| ファイルの `expires_at`（期限） | 返らない | 必ず返る。期限がなければ `null` |
+
+**移行の手順**
+
+1. ヘッダーを外す。SDK では、`client.beta.files` を `client.files` に変える。
+2. 一覧を読むループを、`after_id` から `page` と `next_page` に直す。または、SDK の自動のページ送りを使う（次の節）。
+3. `expires_at` を読むなら、`null` を「期限なし」として扱う。
+
+**ヘッダーだけを外すと、2 通りの壊れ方があります。**
+
+- `after_id` を送り続けると、400 エラーになります。エラーが出るので、気づけます。
+- `has_more` がないときに「続きはない」とみなすコードは、**1 ページ目だけを読んで、エラーなしで終わります**。件数が少ないうちは、結果が同じなので気づけません。
+
+**`client.beta.files` のままにする場合は、SDK の版で動きが変わります。** Python の SDK では、1.2.0 から `files-api-2025-04-14` を送らなくなり、`client.files` と同じ形で返します。それより前の版では、`betas` を書かなくても、SDK がこの名前を送ります。つまり、**コードを変えずに SDK だけを上げても、レスポンスの形が変わります**。境目の版は、言語ごとに違います。
+
+### 一覧をすべて受け取る：ページ送り {#read-all-pages}
+
+ファイルなどの一覧は、1 回のリクエストで全部が返るとは限りません。最後のページまで受け取る書き方は、2 つあります。
+
+#### 自分でくり返す
+
+`next_page` を次のリクエストの `page` に入れ、`next_page` が `null`（Python では `None`）になるまでくり返します。
+
+```python
+params = {"limit": 100}
+names = []
+
+while True:
+    result = client.files.list(**params)
+    for file in result.data:
+        names.append(file.filename)
+    if result.next_page is None:
+        break
+    params["page"] = result.next_page
+```
+
+- `**params`：`params` の中身を、`limit=100` のような引数にして渡す、Python の書き方です。
+- `result.data`：このページの項目です。
+- 終わりの判定には、**`next_page` を使います**。`data` の件数が `limit` より少ないかどうかでは判定しません。
+
+#### SDK に任せる
+
+SDK の一覧は、`for` でそのまま回せます。ページの終わりまで来ると、SDK が次のページを求めます。
+
+```python
+names = []
+for file in client.files.list(limit=100):
+    names.append(file.filename)
+```
+
+- `limit=100` は、**1 ページの件数**です。全体を 100 件に絞る指定ではありません。
+- `client.files.list(limit=100).data` と書くと、**1 ページ目だけ**になります。次のページは求められません。
+
+#### `after_id` を使う一覧もある
+
+次の API は、今も `after_id`、`before_id` と、`has_more`、`first_id`、`last_id` を使います。
+
+- Message Batches API（バッチの一覧）
+- Models API（モデルの一覧）
+- Admin API（組織を管理する API）の一部
+
+```python
+params = {"limit": 100}
+ids = []
+
+while True:
+    result = client.models.list(**params)
+    for model in result.data:
+        ids.append(model.id)
+    if not result.has_more:
+        break
+    params["after_id"] = result.last_id
+```
+
+`has_more` があるのは古い書き方だから直す、と決めつけず、**エンドポイント（`/v1/files` や `/v1/models` のような、機能ごとの送り先）の説明で確かめます**。SDK の `for` の書き方は、どちらの方式でも同じです。
+
 ### 試験での見分け方
 
 1. 問題文から、**何が欠けているか**を 1 つに絞る。形か、速さか、費用か、考える深さか。上の表の行と対応させる。
 2. 「利用者が待っている」「対話の中で」とあれば、バッチは外す。「翌朝まで」「夜間に」とあれば、バッチを選ぶ。
 3. 「200 が返っているのに、内容がおかしい」とあれば、`stop_reason` を読んでいないことを疑う。
 4. 「最初のブロックを読む」というコードがあれば、思考のブロックを文章と取り違えている可能性を疑う。
+5. 「一覧の一部しか出ない。エラーはない」とあれば、続きのページを読んでいないことを疑う。
 
 ### 紛らわしいもの
 
 - **ストリーミングは、費用も全体の時間も減らさない。** 最初の文字が見えるまでの時間が短くなります。
 - **構造化出力と `strict` のツールは、縛る場所が違う。** 前者は Claude の答えの文章、後者はツールの引数です。両方を同時に使えます。
 - **`max_tokens` を増やすだけでは、切れたことに気づけない。** 停止理由を読む処理も要ります。
+- **`anthropic-version` と `anthropic-beta` は別。** 前者は API の版で、すべてのリクエストに付けます。版を新しくしても、ベータ機能は有効になりません。
+- **`limit` は、一覧の全体の件数ではない。** 1 ページの件数の上限です。
 
 ## 2.2 アプリケーション境界とサーフェスごとの動作
 
@@ -678,11 +824,29 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="陶芸教室の作品の写真を Files API に保存し、一覧を画面に出すプログラムがあります。SDK を使わずに HTTP で送っていて、応答の has_more が true の間だけ、last_id を after_id に入れて続きを求めます。正式版に合わせて anthropic-beta: files-api-2025-04-14 のヘッダーだけを外したところ、エラーは出ないのに、新しい 20 件しか表示されなくなりました。写真は 3,000 件あります。最も適切な修正はどれですか。"
+  :choices="['リクエストの limit を、最大の 1,000 にする', '応答の next_page を次のリクエストの page に入れ、next_page が null になるまで続ける', 'has_more を見ずに、いつも last_id を after_id に入れて続きを求める', 'anthropic-version を、新しい日付に変える']"
+  answer="B"
+>
+
+ヘッダーを外すと、一覧の応答は `{ data, next_page }` になり、`has_more` がなくなります。そのため、1 ページ目で「続きはない」と判断しています。
+
+- **A（誤り）**：1 ページに入る件数が増えるだけです。3,000 件のうち、1,000 件までしか出ません。
+- **B（正解）**：正式版のページ送りに合わせます。件数が増えても、最後まで受け取れます。
+- **C（誤り）**：正式版の応答には `last_id` がなく、`after_id` を送ると 400 エラーになります。
+- **D（誤り）**：応答の形を変えたのは、ベータのヘッダーを外したことです。API の版を変えても、続きのページは読まれません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
+- `anthropic-version` はすべてのリクエストに、`anthropic-beta` はベータ機能を使うときに付ける。ベータのヘッダーを外すと、レスポンスの形が変わることがある。
+- 一覧は、最後のページまで読む。`next_page` を使うか `has_more` を使うかは、エンドポイントごとに確かめる。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
@@ -699,6 +863,9 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）
+- [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
+- [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
+- [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
@@ -711,6 +878,6 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた |
-| 確かめていない内容 | スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 27 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、`client.beta.files` がヘッダーを送らないことも、同じ方法で確かめた |
+| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
