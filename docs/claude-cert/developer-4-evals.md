@@ -21,7 +21,7 @@
 | golden set | ゴールデンセット | 正解や、良い答えの条件を付けて、大事に管理する試験の集まり |
 | held-out set | 取り置きの問題 | プロンプトを直すときには使わず、最後の確認だけに使う問題 |
 | grader | 採点器 | 出力に点を付けるしくみ。コード、Claude、人の 3 種類 |
-| LLM-as-judge | Claude による採点 | 言語モデルに、別の出力を採点させること |
+| LLM-as-judge | Claude による採点 | 言語モデルに、別の出力を採点させること。採点する側を judge（判定者、ジャッジ）と呼ぶ |
 | rubric | 採点基準、ルーブリック | 何点なら、どんな出力かを書いたもの |
 | calibration | キャリブレーション、調整 | 採点器の判定を、人の判定と比べて合わせること |
 | regression test | 回帰テスト | できていたことが、変更で壊れていないかを確かめる試験 |
@@ -62,6 +62,115 @@
 | コード | 分類の一致、JSON の形、数値、テストの合否、データベースの状態 | 正しい言い換えも、不合格にすることがある |
 | Claude | 口調、分かりやすさ、資料に基づいているか、自由な文章 | 揺らぐ。費用がかかる。人の判定との確認が要る |
 | 人 | 専門的な判断、Claude の採点器の調整 | 遅く、高い。人どうしでも割れる |
+
+### LLM-as-judge の流れ {#judge-flow}
+
+評価の基本の用語（テストケース、模範解答、judge、ルーブリック）は、[用語集の「評価」](./developer-glossary#eval)にあります。
+
+**答えを作る呼び出しと、採点する呼び出しは、別のリクエストです。** judge は、答えを作ったときのやり取りを知りません。採点に使うものは、すべて 2 つ目のリクエストに書きます。
+
+<figure class="fig">
+<svg viewBox="0 0 680 300" role="img" aria-labelledby="fig-judge-title">
+<title id="fig-judge-title">LLM-as-judge の流れ。1 つ目のリクエストでは、質問を答えを作るモデルに渡し、回答を受け取る。2 つ目のリクエストでは、質問、比べるもの、1 つ目で受け取った回答を judge に渡し、correct か incorrect の判定を受け取る</title>
+<text class="fig-th" x="20" y="22" dominant-baseline="central">1 つ目のリクエスト：生成</text>
+<g class="fig-gray"><rect x="20" y="42" width="190" height="44" rx="8"/><text class="fig-ts" x="115" y="64" text-anchor="middle" dominant-baseline="central">質問</text></g>
+<g class="fig-purple"><rect x="270" y="42" width="180" height="44" rx="8"/><text class="fig-ts" x="360" y="64" text-anchor="middle" dominant-baseline="central">答えを作るモデル</text></g>
+<g class="fig-gray"><rect x="520" y="42" width="140" height="44" rx="8"/><text class="fig-ts" x="590" y="64" text-anchor="middle" dominant-baseline="central">回答</text></g>
+<line class="fig-arr" x1="210" y1="64" x2="262" y2="64"/><path class="fig-head" d="M257 59 L266 64 L257 69"/>
+<line class="fig-arr" x1="450" y1="64" x2="512" y2="64"/><path class="fig-head" d="M507 59 L516 64 L507 69"/>
+<line class="fig-arr" x1="590" y1="86" x2="590" y2="126"/><line class="fig-arr" x1="590" y1="126" x2="115" y2="126"/><line class="fig-arr" x1="115" y1="126" x2="115" y2="180"/><path class="fig-head" d="M110 176 L115 185 L120 176"/>
+<text class="fig-ts" x="360" y="112" text-anchor="middle" dominant-baseline="central">回答を、次のリクエストに書き入れる</text>
+<text class="fig-th" x="270" y="160" dominant-baseline="central">2 つ目のリクエスト：判定</text>
+<g class="fig-gray"><rect x="20" y="190" width="190" height="90" rx="8"/><text class="fig-ts" x="115" y="212" text-anchor="middle" dominant-baseline="central">質問</text><text class="fig-th" x="115" y="235" text-anchor="middle" dominant-baseline="central">比べるもの</text><text class="fig-ts" x="115" y="258" text-anchor="middle" dominant-baseline="central">回答</text></g>
+<g class="fig-teal"><rect x="270" y="213" width="180" height="44" rx="8"/><text class="fig-ts" x="360" y="235" text-anchor="middle" dominant-baseline="central">judge</text></g>
+<g class="fig-gray"><rect x="520" y="213" width="140" height="44" rx="8"/><text class="fig-ts" x="590" y="228" text-anchor="middle" dominant-baseline="central">判定</text><text class="fig-ts" x="590" y="245" text-anchor="middle" dominant-baseline="central">correct / incorrect</text></g>
+<line class="fig-arr" x1="210" y1="235" x2="262" y2="235"/><path class="fig-head" d="M257 230 L266 235 L257 240"/>
+<line class="fig-arr" x1="450" y1="235" x2="512" y2="235"/><path class="fig-head" d="M507 230 L516 235 L507 240"/>
+</svg>
+<figcaption>図 1　LLM-as-judge の 2 つのリクエスト。比べるものは、judge のリクエストだけに入れる。</figcaption>
+</figure>
+
+判定のプロンプトの例です。模範解答がある場合の形です。
+
+```text
+次の質問への回答を採点してください。
+
+<question>小学 2 年生だけで泳げますか。</question>
+<golden_answer>
+泳げない。小学 3 年生以下は、保護者の付き添いが必要。
+</golden_answer>
+<answer>はい。身長が 120 cm 以上なら、小学生だけで泳げます。</answer>
+
+回答の内容が golden_answer と一致していれば correct、
+食い違う点が 1 つでもあれば incorrect とします。
+言い回しの違いは、減点しません。
+結果を <result> タグに入れて、correct か incorrect だけで書いてください。
+```
+
+| タグ | 中身 |
+|---|---|
+| `<question>` | 答えを作るモデルに渡した質問 |
+| `<golden_answer>` | 人が用意した模範解答。回答と比べるもの |
+| `<answer>` | 採点される回答。1 つ目のリクエストの出力 |
+| `<result>` | judge が結果を書く場所。この例では `<result>incorrect</result>` になるのが正しい判定 |
+
+タグは、どこからどこまでが何かを、judge に分かるようにするためのものです。名前は、決められたものではなく、自分で付けます。結果をタグに入れさせると、プログラムで `correct` の数を数えられます。[構造化出力](./developer-glossary#structured-outputs)の `enum` で、答えを決まった値に絞る方法もあります。
+
+### もっともらしい誤りを、見逃す原因
+
+上の例の「身長が 120 cm 以上なら」は、条件としてありそうで、文章も自然です。このような誤りを judge が合格にしてしまうときは、次の 2 つを調べます。
+
+1. **比べるものを渡していない。** 質問と回答だけを渡して「正しいですか」と聞くと、judge は、自分が学習した知識と、文章の自然さから判断するしかありません。その施設だけの決まりは、確かめられません。
+2. **答えを作ったときと、同じモデル、同じ指示で判定している。** 答えを作ったときと同じ思い違いを、判定でもくり返すことがあります。公式ドキュメントは、答えを作ったモデルとは別のモデルで採点することを、一般に良い方法としています。
+
+この 2 つは、別々に直します。モデルを替えても、比べるものがなければ、1 つ目の原因は残ります。
+
+### judge に渡す「比べるもの」
+
+渡すものには、2 つの形があります。
+
+| | 模範解答を渡す | 資料とルーブリックを渡す |
+|---|---|---|
+| 渡すもの | 質問、模範解答、回答 | 質問、答えの元になる資料、ルーブリック、回答 |
+| 前もって要るもの | 1 件ごとの模範解答 | 資料と、共通で使うルーブリック |
+| 向いている場面 | 用意したテストケースでの評価 | 模範解答がない、本番の回答の採点 |
+| 気を付けること | 言い回しが違うだけの回答を、不合格にしないように書く | 資料に答えがあることと、資料が正しいことが前提になる |
+
+資料とルーブリックを渡す形では、プロンプトの中身が次のように変わります。
+
+```text
+<document>
+プールの利用の決まり
+- 小学 3 年生以下は、保護者の付き添いが必要。
+- 小学 4 年生以上は、子どもだけで利用できる。
+</document>
+<rubric>
+- 年齢と付き添いの条件が、資料と一致していれば correct。
+- 資料にない条件を加えていれば incorrect。
+- 資料だけでは判断できなければ unknown。
+</rubric>
+<question>小学 2 年生だけで泳げますか。</question>
+<answer>はい。身長が 120 cm 以上なら、小学生だけで泳げます。</answer>
+
+rubric に従って、document と answer を比べてください。
+結果を <result> タグに入れて、correct、incorrect、unknown のどれかだけで書いてください。
+```
+
+**公式の資料には、両方の形が出てきます。** 公式ドキュメントのコードの例は、模範解答を judge に渡します。Claude Academy の「評価（Evals）入門」のレッスン 2 は、資料とルーブリックを渡し、期待する答えは渡しません。違う言葉で書いただけの正しい回答が、減点されないようにするためです。2 つは矛盾ではなく、何を用意できるかと、何を採点するかによる使い分けです。
+
+資料とルーブリックを渡す形でも、用意したテストケースの模範解答は残しておきます。judge の判定を、人が確かめるときに使います。
+
+### 見逃しに効かない直し方
+
+| 直し方 | 効かない理由 |
+|---|---|
+| 「厳しく採点して」とだけ書く | 比べるものは増えない。正しい回答まで、不合格にすることがある |
+| 点数の幅を、1〜5 から 1〜100 に広げる | 結果の書き方が変わるだけで、誤りに気づくための情報は増えない |
+| 答えを作るときのシステムプロンプトを、judge にも渡す | 答え方の指示は、正しい答えではない。指示に誤りや抜けがあれば、judge も同じ前提で判定する |
+
+システムプロンプトの中に、利用の決まりのような資料が入っているときは、その**資料の部分**を取り出し、比べるものとして渡します。
+
+比べるものを渡しても、judge が正しいとは限りません。使う前に、次の節の方法で確かめます。
 
 ### Claude の採点器を、人のラベルで調整する
 
@@ -160,7 +269,7 @@
 <g class="fig-purple"><rect x="422" y="180" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="208" text-anchor="middle" dominant-baseline="central">モデルの出力：指示、例、設定</text></g>
 <g class="fig-teal"><rect x="422" y="260" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="288" text-anchor="middle" dominant-baseline="central">統合：読み取り、画面</text></g>
 </svg>
-<figcaption>図 1　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
+<figcaption>図 2　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
 </figure>
 
 原因を確かめるときは、変えるものを **1 つだけ**にします。同じ入力で再現させ、1 つ変えて、評価で前と比べます。
@@ -286,10 +395,27 @@ Claude は、届いた資料のとおりに答えています。間違ってい�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="キャンプ場の案内に答えるボットを、LLM-as-judge で評価しています。判定には、回答を作ったときと同じモデルと同じシステムプロンプトを使い、質問と回答だけを渡して、正しければ correct と書かせています。人が読み直すと、たき火のできる区画を間違えた回答が、いくつも correct になっていました。どの回答も、文章は自然でした。見逃しを減らす変更として、適切なものを 2 つ選んでください。"
+  :choices="['判定の指示に、とても厳しく採点することと書き加える', 'テストケースごとに、正しい区画を書いた模範解答を用意し、判定のリクエストで回答と並べて渡す', '判定を、correct と incorrect から、1〜100 の点数に変える', '判定を、回答を作ったものとは別のモデルと、採点のために書いた指示で行う']"
+  answer="B,D"
+>
+
+judge には、正しい区画を知る手がかりがありません。そのうえ、回答を作ったときと同じ条件で判定しています。
+
+- **A（誤り）**：厳しくしても、どの区画が正しいかは分かりません。正しい回答まで、不合格にすることがあります。
+- **B（正解）**：比べるものができるので、文章が自然でも、区画の違いに気づけます。
+- **C（誤り）**：結果の書き方が細かくなるだけです。
+- **D（正解）**：回答を作ったときと同じ思い違いを、判定でくり返すことを減らせます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 合格の条件を測れる形で書き、実際の失敗から 20〜50 問で始める。するべき場面と、してはいけない場面の両方を入れる。
 - 採点は、コード、Claude、人の順に考える。Claude の採点器は、人のラベルと比べて調整してから使う。
+- judge には、比べるもの（模範解答、または資料とルーブリック）を渡す。答えを作ったものとは別のモデルと、採点用の指示で判定する。
 - 発言ではなく、最終の状態を見る。偏ったデータで、正解率だけを見ない。
 - 変更のたびに回帰テストを流す。本番の失敗は、問題に加える。
 - 診断は、終わり方、届いた入力、生の出力、あとの処理の順に見る。最初に違った場所を直す。
@@ -297,7 +423,8 @@ Claude は、届いた資料のとおりに答えています。間違ってい�
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 4 の出題目標
-- [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（成功の基準、問題の作り方、3 種類の採点）
+- [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（成功の基準、問題の作り方、3 種類の採点、模範解答を渡す採点の例、別のモデルで採点すること）
+- Claude Academy「評価（Evals）入門」の [実用最小限の評価（eval）を構築する](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（資料とルーブリックを渡し、期待する答えは渡さない形と、その理由）と [本番環境での Eval](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（本番の回答を、期待する答えなしで採点すること）
 - [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、最終の状態、pass@k と pass^k、能力の評価と回帰、採点器の調整）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations) と [Increase output consistency（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/increase-consistency)
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)（`refusal` の見え方と対策）
@@ -307,6 +434,6 @@ Claude は、届いた資料のとおりに答えています。間違ってい�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
+| 最終確認日 | 2026 年 12 月 27 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。評価を実際に動かした結果は、載せていない |
-| 確かめていない内容 | 「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番も、一般的な知識をもとにこのサイトで整理したもの |
+| 確かめていない内容 | 判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番も、一般的な知識をもとにこのサイトで整理したもの |

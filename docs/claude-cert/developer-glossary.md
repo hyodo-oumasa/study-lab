@@ -353,7 +353,7 @@ messages=[
 | `container_upload` | 表のデータなど、コードで処理するファイル | `{"type": "container_upload", "file_id": "…"}` |
 
 - `document` と `image` では、`file_id` を `source` の**中**に書きます。`container_upload` では、`source` を使わず、**直接**書きます。
-- `container_upload` は、Claude がコードを書いて動かす機能（コード実行ツール）に、ファイルを渡すためのブロックです。`document` と違い、Claude が中身を直接読むのではなく、コードから読みます。
+- `container_upload` は、Claude がコードを書いて動かす機能（[コード実行ツール](#code-execution-tool)）に、ファイルを渡すためのブロックです。`document` と違い、Claude が中身を直接読むのではなく、コードから読みます。
 - ファイルの種類とブロックの種類が合わないと、エラーになります。たとえば、画像を `document` に入れた場合です。
 
 Claude の答えの `content` も、コンテンツブロックの配列です。前の例の `response.content[0].text` は、「最初のブロックの文章」という意味です。
@@ -401,7 +401,8 @@ response = client.messages.create(
 
 - **ファイルは、保存したリクエストが動いたワークスペースに属します。** 同じワークスペースを使えるキーなら、だれのキーでもそのファイルを使えます。別のワークスペースからは使えません。
 - 保存したファイルは、消すか、決めた期限が来るまで残ります。
-- Files API は正式版です。試験的な機能を使うための、特別な指定（次の HTTP ヘッダーで説明するベータのヘッダー）は要りません。
+- Files API は正式版です。試験的な機能を使うための、特別な指定（[ベータのヘッダー](#anthropic-beta)）は要りません。
+- Messages API との役割の違いは、[分野 2 の「Files API の全体像」](./developer-2-integration#files-overview)で、図を使って説明します。
 
 ### 組織、ワークスペース、API キー、ファイルの関係
 
@@ -449,10 +450,10 @@ content-type: application/json
 | ヘッダー | 意味 | SDK を使うとき |
 |---|---|---|
 | `Authorization` | API キー。古い書き方の `x-api-key` でも送れる | SDK が付ける |
-| `anthropic-version` | 使う API の版 | SDK が付ける |
+| `anthropic-version` | 使う [API の版](#anthropic-version) | SDK が付ける |
 | `content-type` | 本文の形式。`application/json` は JSON | SDK が付ける |
 | `anthropic-workspace-id` | どのワークスペースで動かすか。組織を範囲とするキーでは、必ず付ける | 自分で指定する |
-| `anthropic-beta` | 試験的な機能（**ベータ**）を使う、という指定。値は、機能の名前 | `betas` で指定すると、SDK が付ける |
+| `anthropic-beta` | 試験的な機能（[ベータ](#beta)）を使う、という指定。値は、機能の名前 | `betas` で指定すると、SDK が付ける |
 
 SDK でワークスペースを指定するときは、次のように書きます。
 
@@ -667,6 +668,181 @@ except anthropic.APIStatusError as e:
 | `as e` | 起きた例外の情報を、`e` という名前で使えるようにする |
 
 **範囲の狭いものから、先に書きます。** 上から順に調べられ、最初に当てはまった 1 つだけが動くからです。`RateLimitError` を先に書くと、利用額の上限の 429 も、そこで処理されます。
+
+## ベータ機能とページ送り
+
+### API の版と `anthropic-version` {#anthropic-version}
+
+**意味**：**API の版**は、リクエストとレスポンスの形の決まりに付けた、日付の形の名前です。`anthropic-version` は、**どの版の決まりで処理するかを伝えるヘッダー**です。すべてのリクエストに付けます。
+
+**日常の言葉との違い**：モデルの版（`claude-opus-5-6` など）でも、SDK の版（`2.0.0` など）でもありません。
+
+**何のためにあるか**：API が新しくなっても、今のプログラムが急に動かなくならないようにするためです。同じ版の中では、今ある入力と出力の項目が保たれます。
+
+**書き方**：
+
+```http
+anthropic-version: 2026-10-21
+```
+
+- SDK を使わないときは、自分で書きます。
+- SDK を使うときは、SDK が付けます。どの版を付けるかは、SDK のメジャーバージョン（`2.0.0` の先頭の数字）で決まります。Python の SDK は、2.0.0 から `2026-10-21` を付けます。
+
+**気をつけること**：同じ版の中でも、任意の入力や、出力の項目は増えることがあります。知らない項目が届いても止まらないように、プログラムを書きます。
+
+### ベータ（beta） {#beta}
+
+**意味**：**標準の API に入る前に、試験的に使えるようにした機能**です。
+
+**日常の言葉との違い**：「完成前の製品を、決まった人だけが試す」という意味に限りません。公開されている機能で、使うという指定をして使います。ただし、組織によっては使えないベータもあります。
+
+**何のためにあるか**：新しい機能を、標準の API に入る前に使えるようにするためです。使う側が指定したときだけ有効になるので、指定していないプログラムには影響しません。
+
+**気をつけること**：ベータには、次の可能性があります。
+
+- 予告のうえで、**互換性のない変更**（今の書き方のままでは動かなくなる変更）が入る
+- 非推奨になる、または廃止される
+- レート制限や料金が、標準の機能と違う
+- 使えない地域がある
+
+### 正式版（ベータを終えた機能） {#stable}
+
+**意味**：ベータを終えて、**標準の API に入った機能**です。ベータのヘッダーを付けずに使えます。公式ドキュメントでは、out of beta や stable と書かれています。
+
+**日常の言葉との違い**：「もう変わらない」という意味ではありません。変わり方が、API の版の決まりに従うようになる、ということです。
+
+**例**：Files API は正式版です。ベータだったときは、`files-api-2025-04-14` という名前を指定して使いました。
+
+**気をつけること**：ベータのときと正式版とで、レスポンスの形が違うことがあります。Files API の違いは、[分野 2 の「ベータを終えた機能への移行」](./developer-2-integration#leave-beta)で説明します。
+
+### ベータのヘッダー（`anthropic-beta`） {#anthropic-beta}
+
+**意味**：**このリクエストで使いたいベータ機能の名前を伝えるヘッダー**です。
+
+**`anthropic-version` との違い**：
+
+| ヘッダー | 伝えること | 付けるリクエスト |
+|---|---|---|
+| `anthropic-version` | API 全体の、どの版の決まりを使うか | すべて |
+| `anthropic-beta` | どのベータ機能を使うか | ベータ機能を使うものだけ |
+
+どちらの値にも日付が入りますが、別のものです。`anthropic-version` を新しくしても、ベータ機能は有効になりません。
+
+**書き方**：複数の機能を使うときは、カンマで区切ります。
+
+```http
+anthropic-version: 2026-10-21
+anthropic-beta: context-management-2025-06-27,compact-2026-01-12
+```
+
+- 名前は、ふつう「**機能名-年-月-日**」の形です。日付は、**そのベータが公開された日**です。期限の日でも、使い始めた日でもありません。
+- 名前は、公式ドキュメントに書かれているとおりに書きます。日付だけを新しいものに変えても、新しい機能にはなりません。
+- 無効な名前や、自分の組織が使えないベータの名前を書くと、400 の [`invalid_request_error`](#error) になります。
+
+### `client.beta` と `betas` {#client-beta}
+
+**意味**：`client.beta` は、**ベータ機能を使うための呼び出し方を集めた、SDK の中の場所**です。`betas` は、使うベータ機能の名前を並べる引数（呼び出すときに渡す値）です。
+
+**何のためにあるか**：ヘッダーを自分で書かずに、ベータ機能を指定するためです。`betas` に書いた名前を、SDK が `anthropic-beta` のヘッダーに入れて送ります。
+
+**書き方**：
+
+```python
+response = client.beta.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "こんにちは。"}],
+    betas=["context-management-2025-06-27"],
+)
+```
+
+- `client.beta.messages.create`：`client.messages.create` の、ベータ機能を指定できるほうです。
+- `betas=[...]`：名前の配列です。2 つ使うときは、`["名前1", "名前2"]` と並べます。
+
+**気をつけること**：
+
+- `betas` を書けるのは、`client.beta` の側です。Python の SDK では、`client.messages.create` に `betas` を書くと、リクエストを送る前に `TypeError` という例外になります。
+- `client.beta.messages.create` を使うだけでは、機能の名前は送られません。`betas` にも書きます。
+
+### ページ送り（ページネーション、pagination） {#pagination}
+
+**意味**：**一覧を、一定の件数ごとに分けて返すしくみ**です。1 回のレスポンスに入る分を、1 **ページ**と呼びます。
+
+**日常の言葉との違い**：画面や本のページではありません。ここでの「ページ」は、1 回のレスポンスで返る、一覧の一部です。
+
+**何のためにあるか**：保存したファイルのように、件数が多くなる一覧を、少しずつ受け取れるようにするためです。
+
+**書き方**：保存したファイルの一覧を求めた、1 ページ目のレスポンスの例です。`data` の中の項目は、一部だけを書いています。
+
+```json
+{
+  "data": [
+    {"id": "file_011CNha8iCJcU1wXNR6q4V8w", "filename": "report.pdf"},
+    {"id": "file_011CPMxVD3fHLUhvTqtsQA5w", "filename": "photo.png"}
+  ],
+  "next_page": "page_abc123"
+}
+```
+
+- `data`：このページに入っている項目の配列です。
+- `next_page`：続きがあることと、その受け取り方を表します。次の「カーソル」で説明します。
+- 1 ページの件数の上限は、リクエストの `limit` で決めます。Files API の一覧では、書かないと 20 件、最大で 1,000 件です。
+
+**気をつけること**：1 回のリクエストで受け取った `data` が、一覧の全部とは限りません。続きがあっても、エラーにはなりません。
+
+### カーソル（cursor）、`page` と `next_page` {#cursor}
+
+**意味**：**カーソル**は、一覧の**どこから続きを返すかを示す値**です。前のレスポンスで受け取り、次のリクエストに入れます。
+
+**日常の言葉との違い**：画面で点滅する入力位置の印や、マウスの矢印ではありません。「3 ページ目」のような番号でもありません。
+
+**何のためにあるか**：次のリクエストで、前に受け取ったところの続きから返してもらうためです。
+
+**書き方**：多くの一覧で、次の 2 つの名前を使います。
+
+| 名前 | どこに書かれるか | 意味 |
+|---|---|---|
+| `next_page` | レスポンス | 次のページのカーソル。続きがなければ `null` |
+| `page` | リクエスト | 受け取った `next_page` の値を、ここに入れる |
+
+```python
+first = client.files.list(limit=100)
+second = client.files.list(limit=100, page=first.next_page)
+```
+
+1 行目が 1 ページ目、2 行目がその続きです。2 行目は、`first.next_page` が `None`（JSON の `null`）でないときだけ送ります。
+
+**気をつけること**：カーソルは、中身を読み取って使う値ではありません。自分で作ったり、`page=2` のように番号を書いたりせず、受け取った値をそのまま使います。
+
+### `has_more`、`after_id`、`last_id` {#after-id}
+
+**意味**：`page` と `next_page` の代わりに、**項目の ID をカーソルとして使う**、もう 1 つのページ送りで使う名前です。
+
+| 名前 | どこに書かれるか | 意味 |
+|---|---|---|
+| `has_more` | レスポンス | 続きがあるか。`true` か `false` |
+| `first_id`、`last_id` | レスポンス | このページの、最初と最後の項目の ID |
+| `after_id` | リクエスト | この ID の**すぐ後**のページを求める。`last_id` の値を入れる |
+| `before_id` | リクエスト | この ID の**すぐ前**のページを求める。`first_id` の値を入れる |
+
+**何のためにあるか**：目的は、`page` と `next_page` と同じです。どちらを使うかは、自分では選べず、API の機能ごとに決まっています。モデルの一覧（Models API）は、こちらを使います。
+
+**書き方**：
+
+```python
+first = client.models.list(limit=100)
+if first.has_more:
+    second = client.models.list(limit=100, after_id=first.last_id)
+```
+
+**2 つの方式の比べ方**：
+
+| | `page` の方式 | `after_id` の方式 |
+|---|---|---|
+| 続きがあるかの見分け方 | `next_page` が `null` でない | `has_more` が `true` |
+| 次のリクエストに入れるもの | `page` に、`next_page` の値 | `after_id` に、`last_id` の値 |
+
+すべてのページを受け取るコードは、[分野 2 の「一覧をすべて受け取る」](./developer-2-integration#read-all-pages)で説明します。
 
 ## データの形を決める
 
@@ -1238,6 +1414,244 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 
 スキルの分け方と、量が多いときの見分け方は、[分野 3 の「スキルの構造と、読み込まれる時点」](./developer-3-claude-code#skill-loading)で説明します。
 
+## コードからのツール呼び出し
+
+### コード実行ツール（code execution tool） {#code-execution-tool}
+
+**意味**：**Claude が書いたコードやコマンドを、Anthropic の側で動かすツール**です。
+
+**自分で定義するツールとの違い**：[ツール](#strict-tool-use)は、ふつう、自分のプログラムが実行します。コード実行ツールは、Anthropic の側が実行し、結果も Claude に渡します。自分のプログラムで動かす必要はありません。
+
+**何のためにあるか**：計算、データの集計、ファイルの作成のように、文章で答えるより、コードを動かすほうが正確な作業のためです。
+
+**書き方**：`tools` に、次の 1 つを加えます。
+
+```json
+{ "type": "code_execution_20260120", "name": "code_execution" }
+```
+
+- `type`：ツールの種類と版です。末尾の数字は、版を表します。
+- `name`：`code_execution` と決まっています。
+
+### コンテナ（container） {#container}
+
+**意味**：**コード実行ツールのコードが動く、隔離された環境**です。Anthropic の側に作られます。
+
+**日常の言葉との違い**：荷物を運ぶ箱のことではありません。ファイルや実行中のプログラムを、ほかから切り離して動かすしくみです。
+
+**何のためにあるか**：Claude が書いたコードが、ほかのシステムやデータに影響しないようにするためです。コンテナからは、インターネットにつながりません。
+
+**書き方**：コードを動かすと、レスポンスに `container` が入ります。その `id` を次のリクエストの `container` に書くと、同じコンテナを続けて使えます。書かないと、新しいコンテナになります。
+
+```python
+second = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    container=first.container.id,
+    tools=[{"type": "code_execution_20260120", "name": "code_execution"}],
+    messages=messages,
+)
+```
+
+`first` は、前のリクエストのレスポンスです。
+
+### プログラムによるツール呼び出し（programmatic tool calling） {#programmatic-tool-calling}
+
+**意味**：**Claude が書いたコードの中から、自分で定義したツールを呼ぶこと**です。コードは、コード実行ツールのコンテナで動きます。
+
+**言葉の意味**：「プログラムによる」は、「人ではなく機械が」という意味ではありません。Claude が 1 回ずつ頼む代わりに、**コードの 1 行として**ツールを呼ぶ、ということです。Claude が 1 回ずつ頼む方法は、**直接の呼び出し**と呼びます。
+
+**何のためにあるか**：ツールの結果が大きいときや、何度も呼ぶときに、[コンテキスト](#context-window)に入る量を減らすためです。結果はコードが受け取り、コードが最後に出力したものだけが、Claude に渡ります。
+
+**変わらないこと**：ツールを実行するのは、直接の呼び出しと同じく、自分のプログラムです。
+
+図と、向く場面、向かない場面は、[分野 8 の「プログラムによるツール呼び出し」](./developer-8-tools-mcp#programmatic-tool-calling)で説明します。
+
+### `allowed_callers` {#allowed-callers}
+
+**意味**：ツールの定義に書く項目で、**そのツールを、どこから呼ばせるか**を示します。caller は「呼び出す側」という意味です。
+
+**日常の言葉との違い**：「許可された」という名前ですが、利用者や API キーの権限を決めるものではありません。Claude への案内で、直接の呼び出しを必ず止めるものでもありません。
+
+**書き方**：`name` や `input_schema` と同じ階層に、配列で書きます。
+
+```json
+{
+  "name": "get_rentals",
+  "description": "貸出所 1 か所の、先月の貸出記録を JSON の配列で返す",
+  "input_schema": {
+    "type": "object",
+    "properties": { "station_id": { "type": "string" } },
+    "required": ["station_id"]
+  },
+  "allowed_callers": ["code_execution_20260120"]
+}
+```
+
+- `"direct"`：Claude が直接呼びます。`allowed_callers` を書かないときは、これになります。
+- `"code_execution_20260120"`：コード実行ツールのコードから呼びます。
+
+### `caller` {#caller}
+
+**意味**：Claude がツールを使うときに返す `tool_use` のブロックに入る項目で、**その呼び出しが、どこから来たか**を示します。
+
+**`allowed_callers` との違い**：`allowed_callers` は、自分が**リクエスト**に書く案内です。`caller` は、**レスポンス**に入る、実際の結果です。
+
+**書き方**：コードから呼ばれたときの例です。
+
+```json
+{
+  "type": "tool_use",
+  "id": "toolu_xyz789",
+  "name": "get_rentals",
+  "input": { "station_id": "S01" },
+  "caller": {
+    "type": "code_execution_20260120",
+    "tool_id": "srvtoolu_abc123"
+  }
+}
+```
+
+- `type`：直接の呼び出しなら `direct`、コードからなら `code_execution_20260120` です。
+- `tool_id`：呼び出したコードの実行を示す ID です。直接の呼び出しにはありません。
+
+**何のためにあるか**：コードが結果を待っているのかを、見分けるためです。コードからの呼び出しなら、結果を返すリクエストに、コンテナの ID が必ず要ります。
+
+## 評価
+
+### LLM（大規模言語モデル、large language model） {#llm}
+
+**意味**：大量の文章で学習し、**入力の続きになるトークンを予測して、文章を作るモデル**です。Claude は、LLM の 1 つです。
+
+**間違えやすい点**：LLM は、答えを正解の一覧から探して返すのではありません。文章として自然でも、内容が事実と違うことがあります。そのため、出力が正しいかどうかを、別に確かめます。
+
+**構文での現れ方**：Messages API の `model` に、使う LLM の名前を書きます（例：`"model": "claude-opus-5-6"`）。
+
+### 評価（eval、evaluation） {#eval}
+
+**意味**：**LLM に決まった入力を与え、返ってきた出力を、決めた方法で採点する試験**です。英語の `eval` を、そのまま使うこともあります。
+
+**日常の言葉との違い**：「評価」は、感想や評判の意味でも使います。ここでの評価は、使って良さそうに見えたという印象ではなく、同じ入力と同じ採点の方法で、何度でも測れるものを指します。
+
+**何のためにあるか**：プロンプトやモデルを変えたときに、良くなったか、悪くなったかを、数で比べるためです。
+
+**組み立て**：評価は、次の 3 つでできています。
+
+1. 入力
+2. 期待する答え、または、良い答えの条件
+3. 出力を採点する方法
+
+### テストケース（test case） {#test-case}
+
+**意味**：評価で使う、**1 件分の試験項目**です。入力と、採点に使う情報を組にします。単に「ケース」とも呼びます。
+
+**何のためにあるか**：どの入力で失敗したかを、1 件ずつ特定するためです。
+
+**書き方**：決まった形式はありません。次は、プールの利用案内に答えるプログラムのテストケースを、JSON で書いた例です。
+
+```json
+{
+  "id": "pool-012",
+  "question": "小学 2 年生だけで泳げますか。",
+  "golden_answer": "泳げない。小学 3 年生以下は、保護者の付き添いが必要。"
+}
+```
+
+- `id`：ケースを見分けるための名前です。
+- `question`：LLM に渡す入力です。
+- `golden_answer`：次に説明する、模範解答です。
+
+項目の名前は、自分で決めます。
+
+### 模範解答（golden answer） {#golden-answer}
+
+**意味**：テストケースの入力に対して、**人があらかじめ用意した、正しい答え**です。「期待する答え」とも呼びます。
+
+**日常の言葉との違い**：「模範解答」といっても、出力が同じ文章でなければならないとは限りません。自由な文章では、書かれている内容が合っているかを比べます。文字まで同じであることを求めるのは、分類の名前や数値のように、答えの書き方が 1 つに決まるときです。
+
+**何のためにあるか**：採点するときに、出力と**比べるもの**になるからです。
+
+**間違えやすい点**：模範解答は、採点に使います。答えを作らせるリクエストには入れません。入れると、正解を見せて答えさせることになります。
+
+### 採点器（grader、グレーダー） {#grader}
+
+**意味**：出力を調べて、**点数や合否を決めるもの**です。次の 3 種類があります。
+
+| 種類 | 採点のしかた | 例 |
+|---|---|---|
+| コード | プログラムで、決まった条件を調べる | 出力が `"positive"` と一致するか |
+| 人 | 人が読んで決める | 専門家が、説明の正しさを確かめる |
+| LLM | 別のリクエストで、LLM に判断させる | 説明が、資料の内容と合うかを調べる |
+
+**日常の言葉との違い**：「器」と書きますが、機械だけを指すのではありません。人が採点するときは、人も採点器に数えます。
+
+**書き方**：コードの採点器は、次のような短い関数で書けます。
+
+```python
+def grade_exact(output, golden_answer):
+    return output.strip() == golden_answer
+```
+
+`strip()` は、前後の空白を取り除く処理です。空白を除いて完全に同じなら `True`（合格）、違えば `False`（不合格）を返します。
+
+3 種類の選び方は、[分野 4 の「採点器の選び方」](./developer-4-evals#採点器の選び方)にあります。
+
+### LLM-as-judge（judge、ジャッジ、判定者） {#llm-as-judge}
+
+**意味**：**ある出力の採点を、LLM に行わせる方法**です。採点を行う LLM を、**judge** と呼びます。上の 3 種類のうち、LLM の採点器に当たります。
+
+**訳の違い**：同じものが、資料によって「LLM 判定者」「LLM ジャッジ」「LLM による採点」「モデルによる採点」などと書かれます。英語でも、LLM-as-judge、LLM-based grading、model-based grader などの書き方があります。judge が 1 件ごとに出す結果は、「判定（verdict）」と呼ばれます。
+
+**日常の言葉との違い**：英語の judge には裁判官の意味もありますが、ここでは、出力を採点する役割のことです。judge の判定が、いつも正しいという意味は含みません。
+
+**何のためにあるか**：文章の書き方が何通りもあると、コードの一致では採点できません。人が全部を読むと、時間と費用がかかります。その間を埋めるために使います。
+
+**書き方**：採点する文章を作るリクエストと、採点するリクエストの、2 つを送ります。専用の API はなく、どちらも Messages API です。
+
+```python
+# 1 つ目：答えを作る
+generated = client.messages.create(
+    model="claude-sonnet-5-6",
+    max_tokens=1024,
+    system=answer_instructions,
+    messages=[{"role": "user", "content": question}],
+)
+answer = next(b.text for b in generated.content if b.type == "text")
+
+# 2 つ目：答えを採点する
+judged = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=2048,
+    messages=[{"role": "user", "content": judge_prompt}],
+)
+```
+
+- `answer_instructions`：答え方の指示を入れた変数です。
+- `answer`：1 つ目のレスポンスから取り出した答えです。
+- `judge_prompt`：質問、`answer`、比べるもの、採点の指示を並べた文章です。中身の書き方は、[分野 4 の「LLM-as-judge の流れ」](./developer-4-evals#judge-flow)で説明します。
+
+Messages API はステートレスなので、2 つ目のリクエストは、1 つ目の内容を知りません。採点に必要なものは、すべて `judge_prompt` に書きます。
+
+### ルーブリック（rubric、採点基準） {#rubric}
+
+**意味**：**何を満たせば合格か、何があれば不合格かを、書き出した採点の決まり**です。
+
+**模範解答との違い**：模範解答は、1 つの質問に対する正しい答えです。ルーブリックは、答えの良し悪しを決める条件です。同じルーブリックを、いくつものテストケースに使えます。
+
+**何のためにあるか**：採点する人や judge が替わっても、同じ見方で採点できるようにするためです。
+
+**書き方**：決まった形式はありません。judge に渡すときは、次のように、ほかの部分と区別できるタグで囲みます。
+
+```text
+<rubric>
+- 年齢の条件と、付き添いの条件が、資料と一致していれば correct。
+- 資料にない条件を加えていれば incorrect。
+- 言い回しの違いは、減点しない。
+</rubric>
+```
+
+「良い答えなら合格」のような書き方では、何を良いとするかが、読む側に任されます。出力を見て、満たしたかどうかを答えられる条件にします。
+
 ## 確認の記録
 
 **API の用語**：すべて Claude API Docs のページです。
@@ -1248,7 +1662,8 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 - [Developer API keys](https://platform.claude.com/docs/en/manage-claude/api-keys)（キーの範囲と種類、`anthropic-workspace-id` の書き方）、[Authentication](https://platform.claude.com/docs/en/manage-claude/authentication)（管理者キーとの違い）、[Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)（サービスアカウント）
 - [Using the Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)
 - [Files API](https://platform.claude.com/docs/en/build-with-claude/files)（保存と利用、ブロックの種類、404 の意味）
-- [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)
+- [Beta headers](https://platform.claude.com/docs/en/api/beta-headers)（ベータの性質、名前の形、400 になるとき）、[API versions](https://platform.claude.com/docs/en/api/versioning)（同じ版の中で保たれるもの、増えるもの）、[Python SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python)（SDK が付ける版、`client.beta`）
+- [API overview の Pagination](https://platform.claude.com/docs/en/api/overview#pagination)、[List Files](https://platform.claude.com/docs/en/api/python/files/list)、[List Models](https://platform.claude.com/docs/en/api/python/models/list)（2 つのページ送り）
 - [Claude API errors](https://platform.claude.com/docs/en/api/errors)（エラーの種類と形、SDK の送り直し）、[Handle errors](https://platform.claude.com/docs/en/api/handle-errors)（例外の種類と書く順番）
 - [Rate limits](https://platform.claude.com/docs/en/api/rate-limits)（レート制限、使用量の急増、利用額の上限、`retry-after`）
 
@@ -1264,8 +1679,19 @@ logs フォルダーのファイルをすべて読み、次を報告してくだ
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
 
+**コードからのツール呼び出しの用語**
+
+- [Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、再利用）と [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（`allowed_callers`、`caller`）
+
+**評価の用語**
+
+- [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（3 種類の採点、模範解答、ルーブリック）
+- [Glossary（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/glossary)（LLM）
+- [実用最小限の評価（eval）を構築する（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（評価の 3 つの要素、グレーダー、「LLM 判定者」「判定」という訳）と [本番環境での Eval（Claude Academy）](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（「LLM ジャッジ」という訳）
+- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（LLM-as-judge、model-based grader という書き方）
+
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際には動かしていない |
-| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外の基本の説明は、一般的な知識で書いている |
+| 最終確認日 | 2026 年 12 月 27 日 |
+| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた |
+| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的の説明は、一般的な知識で書いている |
