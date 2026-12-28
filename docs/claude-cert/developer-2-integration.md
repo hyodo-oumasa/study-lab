@@ -168,7 +168,7 @@
 | `required` に入れ、`null` を許さない | 「ない」と書けないので、番号を作ってしまうことがある |
 | `required` から外す | 項目ごと無くなることがある。**番号が書かれているのに、省かれることもある** |
 
-`required` から外すと、項目がないときに、「書かれていなかった」のか「Claude が省いた」のかを区別できません。
+`required` から外すと、項目がないときに、「書かれていなかった」のか「Claude が省いた」のかを区別できません。`null` を許した場合の動きは、[動かして確かめる例](#run-null-example)があります。
 
 `null` を許しても、`null` と実際の値のどちらを選ぶかは、Claude の判断です。選び方の伝え方は、[Architect 4.3 の「書かれていない情報を、作らせない」](./architect-4-prompt-output#_4-3-書かれていない情報を、作らせない)にあります。
 
@@ -205,6 +205,155 @@
 #### `strict: true` のツールにも、同じ制限がある
 
 ツールの `input_schema` も、`strict: true` を付けると、同じ規則で調べられます。付けずに動いていたツールに `strict: true` を足すと、`minimum` や `nullable` のために 400 になることがあります。MCP サーバーから受け取ったスキーマを、そのまま厳格なツールとして送るときも同じです。
+
+### `null` で「値がない」を受け取る例を動かす {#run-null-example}
+
+電話番号が書かれていない文章から、名前と電話番号を取り出させます。確かめることは 1 つです。**`phone` を `required` に残し、型を `["string", "null"]` にすると、値がなくても `phone` の項目は残ります。**
+
+#### どこで、何が動くか
+
+<figure class="fig" id="fig-null-structure" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 474" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-null-structure-title">
+<title id="fig-null-structure-title">システム構造。自分のパソコンの中に、ターミナル、json1.py、Python の SDK がある。SDK は、文章とスキーマを 1 回のリクエストで Claude の API に送る。API がスキーマを確かめ、Claude が返答を作る。JSON の文字列、停止理由、トークン数が返る</title>
+<g class="fig-gray"><rect x="6" y="6" width="348" height="220" rx="10"/><text class="fig-th" x="20" y="24" dominant-baseline="central">自分のパソコンの中</text></g>
+<g class="fig-purple"><rect x="20" y="38" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="54" text-anchor="middle" dominant-baseline="central">ターミナル</text><text class="fig-ts" x="180" y="72" text-anchor="middle" dominant-baseline="central">プログラムを動かし、結果が表示される</text></g>
+<line class="fig-arr" x1="180" y1="86" x2="180" y2="96"/><path class="fig-head" d="M175 93 L180 101 L185 93"/>
+<g class="fig-purple"><rect x="20" y="102" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="118" text-anchor="middle" dominant-baseline="central">json1.py</text><text class="fig-ts" x="180" y="136" text-anchor="middle" dominant-baseline="central">スキーマと文章を用意し、返った JSON を使う</text></g>
+<line class="fig-arr" x1="180" y1="150" x2="180" y2="160"/><path class="fig-head" d="M175 157 L180 165 L185 157"/>
+<g class="fig-purple"><rect x="20" y="166" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="182" text-anchor="middle" dominant-baseline="central">Python の SDK（anthropic）</text><text class="fig-ts" x="180" y="200" text-anchor="middle" dominant-baseline="central">環境変数の API キーを読み、通信する</text></g>
+<line class="fig-arr" x1="34" y1="226" x2="34" y2="304"/><path class="fig-head" d="M29 301 L34 309 L39 301"/>
+<text class="fig-th" x="46" y="244" dominant-baseline="central">送る</text>
+<text class="fig-ts" x="46" y="264" dominant-baseline="central">文章（messages）</text>
+<text class="fig-ts" x="46" y="281" dominant-baseline="central">スキーマ</text>
+<text class="fig-ts" x="46" y="298" dominant-baseline="central">（output_config）</text>
+<line class="fig-arr" x1="190" y1="310" x2="190" y2="232"/><path class="fig-head" d="M185 235 L190 227 L195 235"/>
+<text class="fig-th" x="202" y="244" dominant-baseline="central">返る</text>
+<text class="fig-ts" x="202" y="264" dominant-baseline="central">JSON の文字列</text>
+<text class="fig-ts" x="202" y="281" dominant-baseline="central">停止理由</text>
+<text class="fig-ts" x="202" y="298" dominant-baseline="central">トークン数</text>
+<g class="fig-gray"><rect x="6" y="310" width="348" height="156" rx="10"/><text class="fig-th" x="20" y="328" dominant-baseline="central">インターネットの先</text></g>
+<g class="fig-teal"><rect x="20" y="342" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="358" text-anchor="middle" dominant-baseline="central">Claude の API（Messages API）</text><text class="fig-ts" x="180" y="376" text-anchor="middle" dominant-baseline="central">スキーマを確かめ、出力に守らせる</text></g>
+<line class="fig-arr" x1="180" y1="390" x2="180" y2="400"/><path class="fig-head" d="M175 397 L180 405 L185 397"/>
+<g class="fig-teal"><rect x="20" y="406" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="422" text-anchor="middle" dominant-baseline="central">Claude（claude-haiku-4-5）</text><text class="fig-ts" x="180" y="440" text-anchor="middle" dominant-baseline="central">文章を読んで、返答を作る</text></g>
+</svg>
+<figcaption>図 1　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
+</figure>
+
+文章とスキーマは、1 回のリクエストで一緒に送ります。返ってくるのは辞書ではなく、JSON の形をした**文字列**です。
+
+#### 準備
+
+Python と、Claude Console の API キーが要ります。実行すると、API の利用料がかかります。仮想環境の作り方と、キーを環境変数 `ANTHROPIC_API_KEY` で渡す方法は、[分野 1 の「最小のエージェントを動かす」](./developer-1-agents#run-minimal-agent)と同じです。入れるライブラリは、次の 1 つです。
+
+```bash
+pip install anthropic
+```
+
+#### コード
+
+次の内容を、`json1.py` という名前で保存します。
+
+```python
+import json
+
+import anthropic
+
+TEXT = "山田です。注文した本がまだ届きません。"  # 電話番号は書かれていない
+
+# 返してほしい JSON の形（スキーマ）
+schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},             # 文字列
+        "phone": {"type": ["string", "null"]},  # 文字列か null
+    },
+    "required": ["name", "phone"],  # どちらの項目も、必ず入れる
+    "additionalProperties": False,  # ほかの項目は入れない
+}
+
+client = anthropic.Anthropic()
+
+
+def main():
+    response = client.messages.create(
+        model="claude-haiku-4-5",
+        max_tokens=200,
+        messages=[
+            {"role": "user", "content": f"次の文章から、名前と電話番号を取り出してください。\n{TEXT}"}
+        ],
+        output_config={"format": {"type": "json_schema", "schema": schema}},
+    )
+    print("停止理由:", response.stop_reason)
+
+    text = response.content[0].text
+    print("返ってきた文字列:", text)
+
+    data = json.loads(text)  # JSON の文字列を、Python の辞書に変える
+    print("phone という項目はあるか:", "phone" in data)
+    print("phone の値:", data["phone"])
+    print("トークン数: 入力", response.usage.input_tokens, "/ 出力", response.usage.output_tokens)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- `"type": ["string", "null"]`：文字列か `null` のどちらかを許します。
+- `"required": ["name", "phone"]`：2 つの項目を、必ず入れさせます。
+- `output_config`：スキーマを渡す場所です。`"type": "json_schema"` は、スキーマで形を指定するという意味です。
+- `json.loads(text)`：JSON の文字列を、Python の辞書に変えます。JSON の `null` は、Python では `None` になります。
+
+#### 実行
+
+```bash
+python json1.py
+```
+
+実行結果の例です。
+
+```text
+停止理由: end_turn
+返ってきた文字列: {"name":"山田","phone":null}
+phone という項目はあるか: True
+phone の値: None
+トークン数: 入力 218 / 出力 13
+```
+
+#### 結果から分かること
+
+1. **項目は残り、値が `null` になりました。** `"phone" in data` は `True` で、`data["phone"]` は `None` です。
+2. **受け取る側のコードを、単純にできます。** 項目は必ずあるので、`data["phone"]` と書けます。値がないかどうかは、`None` かどうかで分かります。
+
+#### 処理の流れ
+
+<figure class="fig" id="fig-null-flow" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 472" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-null-flow-title">
+<title id="fig-null-flow-title">処理の流れ。スキーマと文章を用意し、1 回のリクエストで送る。API がスキーマを確かめて変換し、使えない書き方なら 400 エラーで終わる。Claude がスキーマの形で返答を作り、電話番号は null になる。本番では停止理由を確かめる処理を足す。json.loads で辞書に変え、data の phone を読む</title>
+<g class="fig-purple"><rect x="20" y="8" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="24" text-anchor="middle" dominant-baseline="central">1. スキーマと文章を用意する</text><text class="fig-ts" x="180" y="42" text-anchor="middle" dominant-baseline="central">json1.py</text></g>
+<line class="fig-arr" x1="180" y1="56" x2="180" y2="70"/><path class="fig-head" d="M175 67 L180 75 L185 67"/>
+<g class="fig-purple"><rect x="20" y="76" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="92" text-anchor="middle" dominant-baseline="central">2. 1 回のリクエストで送る</text><text class="fig-ts" x="180" y="110" text-anchor="middle" dominant-baseline="central">SDK</text></g>
+<line class="fig-arr" x1="180" y1="124" x2="180" y2="138"/><path class="fig-head" d="M175 135 L180 143 L185 135"/>
+<g class="fig-teal"><rect x="20" y="144" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="160" text-anchor="middle" dominant-baseline="central">3. スキーマを確かめて、変換する</text><text class="fig-ts" x="180" y="178" text-anchor="middle" dominant-baseline="central">API。使えない書き方なら、400 エラーで終わる</text></g>
+<line class="fig-arr" x1="180" y1="192" x2="180" y2="206"/><path class="fig-head" d="M175 203 L180 211 L185 203"/>
+<g class="fig-teal"><rect x="20" y="212" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="228" text-anchor="middle" dominant-baseline="central">4. スキーマの形で、返答を作る</text><text class="fig-ts" x="180" y="246" text-anchor="middle" dominant-baseline="central">Claude。電話番号が文章にないので、null</text></g>
+<line class="fig-arr" x1="180" y1="260" x2="180" y2="274"/><path class="fig-head" d="M175 271 L180 279 L185 271"/>
+<g class="fig-gray"><rect x="20" y="280" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="296" text-anchor="middle" dominant-baseline="central">5. 停止理由が end_turn かを確かめる</text><text class="fig-ts" x="180" y="314" text-anchor="middle" dominant-baseline="central">本番で足す処理。json1.py は表示するだけ</text></g>
+<line class="fig-arr" x1="180" y1="328" x2="180" y2="342"/><path class="fig-head" d="M175 339 L180 347 L185 339"/>
+<g class="fig-purple"><rect x="20" y="348" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="364" text-anchor="middle" dominant-baseline="central">6. json.loads で、辞書に変える</text><text class="fig-ts" x="180" y="382" text-anchor="middle" dominant-baseline="central">json1.py。null は、None になる</text></g>
+<line class="fig-arr" x1="180" y1="396" x2="180" y2="410"/><path class="fig-head" d="M175 407 L180 415 L185 407"/>
+<g class="fig-purple"><rect x="20" y="416" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="432" text-anchor="middle" dominant-baseline="central">7. data["phone"] を読む</text><text class="fig-ts" x="180" y="450" text-anchor="middle" dominant-baseline="central">json1.py。None なら、値がないと分かる</text></g>
+</svg>
+<figcaption>図 2　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
+</figure>
+
+`json1.py` は、停止理由を表示するだけで、分岐していません。断りや、トークンの上限で応答が途中で終わると、JSON として読めないことがあります。公式ドキュメントは、解析の前に停止理由を確かめるように勧めています。本番では、`print("停止理由:", …)` の次に、次の処理を足します。
+
+```python
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"最後まで答えていません: {response.stop_reason}")
+```
+
+受け取ってから使うまでの、残りの確かめ方は、[分野 6 の「受け取ってから使うまでの順番」](./developer-6-prompt-context#受け取ってから使うまでの順番)にあります。
 
 ### 今のモデルでは使えない、古い方法
 
@@ -422,7 +571,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
 <line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
 </svg>
-<figcaption>図 1　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+<figcaption>図 3　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
 </figure>
 
 #### 1 つの断片は、JSON として読めない
@@ -586,7 +735,7 @@ if message.stop_reason == "tool_use":
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 2　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 4　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -714,7 +863,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 3　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 5　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -747,10 +896,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 4　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 6　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 4 と同じ流れのコードです。
+次は、図 6 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -1149,7 +1298,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（`retry-after`、利用額の上限、急な増加の上限）
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
-- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）
+- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
 - [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
 - [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
@@ -1166,5 +1315,5 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
 | 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
