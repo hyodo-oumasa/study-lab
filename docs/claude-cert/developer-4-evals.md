@@ -208,16 +208,95 @@ rubric に従って、document と answer を比べてください。
 - **必ず守る行動だけを、手順として調べる。** 「返金の前に本人確認をした」「削除のツールを呼ばなかった」などです。
 - **手順の全部を固定しない。** 正しいやり方が、ほかにもあるからです。
 
-### 揺らぎを数に入れる
+### 揺らぎを数に入れる：pass@k と pass^k {#pass-at-k}
 
-同じ問題でも、結果は毎回同じとは限りません。1 問を何回か試します。
+同じ依頼でも、結果は実行のたびに変わります。そこで、1 つのタスク（評価の問題）を k 回実行し、成功した回数を数えます。1 回ごとの実行を、**試行**（trial）と呼びます。
 
-| 指標 | 意味 | 1 回の成功率が 75% で、3 回試すと |
-|---|---|---|
-| pass@k | k 回のうち、**1 回でも**成功する確率 | 1 − 0.25³ = 約 98% |
-| pass^k | k 回の**全部**が成功する確率 | 0.75³ = 約 42% |
+**k 回は、「1 人の利用者が k 回頼む」という意味ではありません。** 本番では、別々の利用者が、同じ種類の依頼をします。成功する人と失敗する人が出るかどうかを、公開の前に評価の中で見るために、くり返します。
 
-候補から人が良いものを選ぶ仕事なら pass@k、利用者に毎回正しく答える仕事なら pass^k が合います。
+**1 回だけ（k = 1）では足りません。** 成功しても、いつも成功するのか、たまたま成功したのかを区別できないからです。
+
+#### 同じ記録を、3 通りに数える
+
+4 つのタスクを、5 回ずつ実行したとします。
+
+<figure class="fig">
+<svg viewBox="0 0 680 290" role="img" aria-labelledby="fig-passk-title">
+<title id="fig-passk-title">4 つのタスクを 5 回ずつ実行した記録と、3 通りの数え方。タスク A は 5 回、B は 4 回、C は 2 回、D は 3 回成功した。全試行の成功率は 20 回のうち 14 回で 70%。1 回でも成功したタスクは 4 つのうち 4 つで、pass@5 は 100%。5 回とも成功したタスクは A だけで、pass^5 は 25%</title>
+<text class="fig-ts" x="136" y="20" text-anchor="middle" dominant-baseline="central">1 回目</text>
+<text class="fig-ts" x="186" y="20" text-anchor="middle" dominant-baseline="central">2 回目</text>
+<text class="fig-ts" x="236" y="20" text-anchor="middle" dominant-baseline="central">3 回目</text>
+<text class="fig-ts" x="286" y="20" text-anchor="middle" dominant-baseline="central">4 回目</text>
+<text class="fig-ts" x="336" y="20" text-anchor="middle" dominant-baseline="central">5 回目</text>
+<text class="fig-ts" x="445" y="20" text-anchor="middle" dominant-baseline="central">1 回でも成功</text>
+<text class="fig-ts" x="597" y="20" text-anchor="middle" dominant-baseline="central">5 回とも成功</text>
+<g class="fig-gray"><rect x="10" y="38" width="90" height="34" rx="8"/><text class="fig-ts" x="55" y="55" text-anchor="middle" dominant-baseline="central">タスク A</text></g>
+<g class="fig-teal"><rect x="115" y="38" width="42" height="34" rx="8"/><text class="fig-ts" x="136" y="55" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="165" y="38" width="42" height="34" rx="8"/><text class="fig-ts" x="186" y="55" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="215" y="38" width="42" height="34" rx="8"/><text class="fig-ts" x="236" y="55" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="265" y="38" width="42" height="34" rx="8"/><text class="fig-ts" x="286" y="55" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="315" y="38" width="42" height="34" rx="8"/><text class="fig-ts" x="336" y="55" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="375" y="38" width="140" height="34" rx="8"/><text class="fig-ts" x="445" y="55" text-anchor="middle" dominant-baseline="central">数える</text></g>
+<g class="fig-teal"><rect x="525" y="38" width="145" height="34" rx="8"/><text class="fig-ts" x="597.5" y="55" text-anchor="middle" dominant-baseline="central">数える</text></g>
+<g class="fig-gray"><rect x="10" y="80" width="90" height="34" rx="8"/><text class="fig-ts" x="55" y="97" text-anchor="middle" dominant-baseline="central">タスク B</text></g>
+<g class="fig-teal"><rect x="115" y="80" width="42" height="34" rx="8"/><text class="fig-ts" x="136" y="97" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="165" y="80" width="42" height="34" rx="8"/><text class="fig-ts" x="186" y="97" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-gray"><rect x="215" y="80" width="42" height="34" rx="8"/><text class="fig-ts" x="236" y="97" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-teal"><rect x="265" y="80" width="42" height="34" rx="8"/><text class="fig-ts" x="286" y="97" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="315" y="80" width="42" height="34" rx="8"/><text class="fig-ts" x="336" y="97" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="375" y="80" width="140" height="34" rx="8"/><text class="fig-ts" x="445" y="97" text-anchor="middle" dominant-baseline="central">数える</text></g>
+<g class="fig-gray"><rect x="525" y="80" width="145" height="34" rx="8"/><text class="fig-ts" x="597.5" y="97" text-anchor="middle" dominant-baseline="central">数えない</text></g>
+<g class="fig-gray"><rect x="10" y="122" width="90" height="34" rx="8"/><text class="fig-ts" x="55" y="139" text-anchor="middle" dominant-baseline="central">タスク C</text></g>
+<g class="fig-gray"><rect x="115" y="122" width="42" height="34" rx="8"/><text class="fig-ts" x="136" y="139" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-teal"><rect x="165" y="122" width="42" height="34" rx="8"/><text class="fig-ts" x="186" y="139" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-gray"><rect x="215" y="122" width="42" height="34" rx="8"/><text class="fig-ts" x="236" y="139" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-gray"><rect x="265" y="122" width="42" height="34" rx="8"/><text class="fig-ts" x="286" y="139" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-teal"><rect x="315" y="122" width="42" height="34" rx="8"/><text class="fig-ts" x="336" y="139" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="375" y="122" width="140" height="34" rx="8"/><text class="fig-ts" x="445" y="139" text-anchor="middle" dominant-baseline="central">数える</text></g>
+<g class="fig-gray"><rect x="525" y="122" width="145" height="34" rx="8"/><text class="fig-ts" x="597.5" y="139" text-anchor="middle" dominant-baseline="central">数えない</text></g>
+<g class="fig-gray"><rect x="10" y="164" width="90" height="34" rx="8"/><text class="fig-ts" x="55" y="181" text-anchor="middle" dominant-baseline="central">タスク D</text></g>
+<g class="fig-teal"><rect x="115" y="164" width="42" height="34" rx="8"/><text class="fig-ts" x="136" y="181" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-gray"><rect x="165" y="164" width="42" height="34" rx="8"/><text class="fig-ts" x="186" y="181" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-teal"><rect x="215" y="164" width="42" height="34" rx="8"/><text class="fig-ts" x="236" y="181" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-teal"><rect x="265" y="164" width="42" height="34" rx="8"/><text class="fig-ts" x="286" y="181" text-anchor="middle" dominant-baseline="central">○</text></g>
+<g class="fig-gray"><rect x="315" y="164" width="42" height="34" rx="8"/><text class="fig-ts" x="336" y="181" text-anchor="middle" dominant-baseline="central">×</text></g>
+<g class="fig-teal"><rect x="375" y="164" width="140" height="34" rx="8"/><text class="fig-ts" x="445" y="181" text-anchor="middle" dominant-baseline="central">数える</text></g>
+<g class="fig-gray"><rect x="525" y="164" width="145" height="34" rx="8"/><text class="fig-ts" x="597.5" y="181" text-anchor="middle" dominant-baseline="central">数えない</text></g>
+<g class="fig-purple"><rect x="115" y="222" width="242" height="56" rx="8"/><text class="fig-th" x="236" y="240" text-anchor="middle" dominant-baseline="central">全試行の成功率</text><text class="fig-ts" x="236" y="262" text-anchor="middle" dominant-baseline="central">14 / 20 ＝ 70%</text></g>
+<g class="fig-purple"><rect x="375" y="222" width="140" height="56" rx="8"/><text class="fig-th" x="445" y="240" text-anchor="middle" dominant-baseline="central">pass@5</text><text class="fig-ts" x="445" y="262" text-anchor="middle" dominant-baseline="central">4 / 4 ＝ 100%</text></g>
+<g class="fig-purple"><rect x="525" y="222" width="145" height="56" rx="8"/><text class="fig-th" x="597.5" y="240" text-anchor="middle" dominant-baseline="central">pass^5</text><text class="fig-ts" x="597.5" y="262" text-anchor="middle" dominant-baseline="central">1 / 4 ＝ 25%</text></g>
+</svg>
+<figcaption>図 2　同じ記録の、3 通りの数え方。○は成功、×は失敗。</figcaption>
+</figure>
+
+| 指標 | 数えるもの | この例 | 分かること |
+|---|---|---|---|
+| 全試行の成功率 | 成功した試行の割合 | 70% | 全体で、どのくらい失敗するか |
+| pass@k | k 回のうち、**1 回でも**成功したタスクの割合 | 100% | できる力があるか |
+| pass^k | k 回の**全部**が成功したタスクの割合 | 25% | 毎回できるか |
+
+pass@5 の 100% だけを見ると、B、C、D が失敗することもあると分かりません。**pass@k はばらつきを隠し、pass^k は表に出します。**
+
+#### k を増やすと、2 つの値は離れる
+
+1 回の成功率が 75% で、どの試行も互いに影響しないとき、値は次のように変わります。
+
+| 指標 | k = 1 | k = 3 | k = 10 |
+|---|---|---|---|
+| pass@k | 75% | 1 − 0.25³ = 約 98% | ほぼ 100% |
+| pass^k | 75% | 0.75³ = 約 42% | 0.75¹⁰ = 約 6% |
+
+エージェントは同じでも、k を変えるだけで値が変わります。そのため、**値と一緒に k も示し、同じ k どうしで比べます。**
+
+#### どちらを使うか
+
+| 求められること | 指標 |
+|---|---|
+| いくつか作った候補のうち、1 つでも使えればよい | pass@k |
+| 依頼のたびに、確実に成功してほしい | pass^k |
+| 最初の 1 回で成功してほしい | pass@1（k が 1 なので、pass^1 と同じ値） |
+
+**pass^k は数え方で、合格の線ではありません。** 「pass^5 が何 % 以上なら公開するか」は、失敗したときの影響を考えて、別に決めます。また、pass^k では、5 回のうち 4 回成功したタスクも、1 回も成功しないタスクも、同じ「数えない」です。どのくらい失敗するかは、全試行の成功率も一緒に見て確かめます。
 
 ### 能力の評価と、回帰テスト
 
@@ -238,11 +317,13 @@ rubric に従って、document と answer を比べてください。
 1. 答えが決まっているなら、コードの採点を選ぶ。形や一致の確認に、Claude の採点は要らない。
 2. 「Claude の採点器を入れたい」という場面では、**先に人のラベルと比べる**選択肢を選ぶ。
 3. 「何件か試して、良さそうだった」は、根拠にならない。決めた問題と指標で、前と比べる。
-4. 合格率が 0% の問題は、Claude の力より先に、**問題や採点器の誤り**を疑う。
+4. 「1 つでも使えればよい」→ pass@k。「利用者に毎回正しく」→ pass^k。「最初の 1 回で」→ pass@1。
+5. 合格率が 0% の問題は、Claude の力より先に、**問題や採点器の誤り**を疑う。
 
 ### 紛らわしいもの
 
 - **採点役を力のあるモデルに替えても、人との調整の代わりにはならない。**
+- **pass@k が高いことは、毎回成功することを意味しない。** k 回のうち 1 回でも成功すれば、数に入ります。
 - **回帰テストの合格率 100% は、改良の余地がないことを意味しない。** できていたことが保たれている、という意味だけです。
 
 ## 4.2 障害モードの診断
@@ -269,7 +350,7 @@ rubric に従って、document と answer を比べてください。
 <g class="fig-purple"><rect x="422" y="180" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="208" text-anchor="middle" dominant-baseline="central">モデルの出力：指示、例、設定</text></g>
 <g class="fig-teal"><rect x="422" y="260" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="288" text-anchor="middle" dominant-baseline="central">統合：読み取り、画面</text></g>
 </svg>
-<figcaption>図 2　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
+<figcaption>図 3　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
 </figure>
 
 原因を確かめるときは、変えるものを **1 つだけ**にします。同じ入力で再現させ、1 つ変えて、評価で前と比べます。
@@ -361,7 +442,7 @@ async def search_books(title):
 <text class="fig-ts" x="450" y="302" text-anchor="middle" dominant-baseline="central">⑥ 2 冊見つかる</text>
 <g class="fig-teal"><rect x="235" y="342" width="190" height="30" rx="8"/><text class="fig-ts" x="330" y="357" text-anchor="middle" dominant-baseline="central">⑦ 結果は、使われない</text></g>
 </svg>
-<figcaption>図 3　待たない場合。検索は成功しているのに、Claude には空の結果が届く。</figcaption>
+<figcaption>図 4　待たない場合。検索は成功しているのに、Claude には空の結果が届く。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -382,7 +463,7 @@ async def search_books(title):
 <text class="fig-ts" x="210" y="244" text-anchor="middle" dominant-baseline="central">⑤ 2 冊の tool_result</text>
 <g class="fig-purple"><rect x="10" y="272" width="160" height="30" rx="8"/><text class="fig-ts" x="90" y="287" text-anchor="middle" dominant-baseline="central">⑥ 2 冊を答える</text></g>
 </svg>
-<figcaption>図 4　await で待つ場合。検索が終わってから、結果を返す。</figcaption>
+<figcaption>図 5　await で待つ場合。検索が終わってから、結果を返す。</figcaption>
 </figure>
 
 #### 複数を、同時に進めて待つ
@@ -563,12 +644,29 @@ judge には、正しい区画を知る手がかりがありません。その�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="9"
+  question="水族館の来館者の質問に答えるエージェントがあります。来館者は一度しか質問しないことが多く、だれが聞いても正しく答えることが求められます。新しい版を公開する前に、10 個のタスクを 4 回ずつ試しました。全試行の成功率は、今の版も新しい版も 80% です。pass@4 は 90% から 100% に上がり、pass^4 は 70% から 40% に下がりました。最も適切な判断はどれですか。"
+  :choices="['pass@4 が 100% になったので、新しい版を公開する', '全試行の成功率が同じなので、2 つの版に違いはないと考える', '新しい版だけを 8 回ずつ試し、その pass^8 を、今の版の pass^4 と比べる', '新しい版の公開を見合わせ、4 回のうち失敗が混ざるようになったタスクの記録を調べる']"
+  answer="D"
+>
+
+「だれが聞いても正しく」なので、見るのは pass^4 です。
+
+- **A（誤り）**：pass@4 は、4 回のうち 1 回でも成功すれば数えます。来館者がいつも正しい答えを受け取れるかは、分かりません。
+- **B（誤り）**：失敗の合計は同じでも、散らばり方が違います。毎回成功するタスクは、7 個から 4 個に減りました。
+- **C（誤り）**：pass^k は k を増やすと下がるので、違う k の値は比べられません。
+- **D（正解）**：安定して答えられるタスクが減っています。どこで失敗したかを、試行の記録で確かめます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 合格の条件を測れる形で書き、実際の失敗から 20〜50 問で始める。するべき場面と、してはいけない場面の両方を入れる。
 - 採点は、コード、Claude、人の順に考える。Claude の採点器は、人のラベルと比べて調整してから使う。
 - judge には、比べるもの（模範解答、または資料とルーブリック）を渡す。答えを作ったものとは別のモデルと、採点用の指示で判定する。
 - 発言ではなく、最終の状態を見る。偏ったデータで、正解率だけを見ない。
+- 結果は実行のたびに変わるので、1 つのタスクを k 回試す。1 回でも成功なら pass@k、全部成功なら pass^k。値は、k と一緒に示す。
 - 変更のたびに回帰テストを流す。本番の失敗は、問題に加える。
 - 診断は、終わり方、届いた入力、生の出力、あとの処理の順に見る。最初に違った場所を直す。
 - 引数が正しく、裏側で見つかっていて、`tool_result` が空なら、統合レイヤーの問題。結果が要る処理は、`await` で待ってから返す。
@@ -578,7 +676,7 @@ judge には、正しい区画を知る手がかりがありません。その�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 4 の出題目標
 - [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（成功の基準、問題の作り方、3 種類の採点、模範解答を渡す採点の例、別のモデルで採点すること）
 - Claude Academy「評価（Evals）入門」の [実用最小限の評価（eval）を構築する](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（資料とルーブリックを渡し、期待する答えは渡さない形と、その理由）と [本番環境での Eval](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（本番の回答を、期待する答えなしで採点すること）
-- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、最終の状態、pass@k と pass^k、能力の評価と回帰、採点器の調整）
+- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、最終の状態、試行、pass@k と pass^k、能力の評価と回帰、採点器の調整）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations) と [Increase output consistency（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/increase-consistency)
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)（`refusal` の見え方と対策）
 - [Troubleshooting tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use)（ツールの症状と原因）
@@ -588,6 +686,6 @@ judge には、正しい区画を知る手がかりがありません。その�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 27 日 |
+| 最終確認日 | 2026 年 12 月 28 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。評価を実際に動かした結果は、載せていない。非同期処理のコードの例は、Python 3.13 で、模擬の検索を使って動かし、誤った例が空の一覧を返すことを確かめた。Claude の API とは、つないでいない |
-| 確かめていない内容 | 判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番、ツールの結果が空のときの切り分けの表も、一般的な知識をもとにこのサイトで整理したもの |
+| 確かめていない内容 | 試験ガイドには、pass@k と pass^k という言葉は出てこない。4 つのタスクの記録は、数え方を示すためにこのサイトで作った例で、合格の線を別に決めることと、全試行の成功率を一緒に見ることも、このサイトで整理したもの。判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番、ツールの結果が空のときの切り分けの表も、一般的な知識をもとにこのサイトで整理したもの |
