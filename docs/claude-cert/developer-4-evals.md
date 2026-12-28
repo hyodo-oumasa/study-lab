@@ -210,15 +210,28 @@ rubric に従って、document と answer を比べてください。
 
 ### 揺らぎを数に入れる：pass@k と pass^k {#pass-at-k}
 
-同じ依頼でも、結果は実行のたびに変わります。そこで、1 つのタスク（評価の問題）を k 回実行し、成功した回数を数えます。1 回ごとの実行を、**試行**（trial）と呼びます。
+**本番では、ふつう、1 つの依頼に対して、エージェントは 1 回だけ動きます。ここで説明する「同じ依頼を k 回実行する」のは、評価のときだけです。**
 
-**k 回は、「1 人の利用者が k 回頼む」という意味ではありません。** 本番では、別々の利用者が、同じ種類の依頼をします。成功する人と失敗する人が出るかどうかを、公開の前に評価の中で見るために、くり返します。
+pass@k と pass^k は、その k 回の**結果の数え方**の名前です。AI の評価で使われる言葉で、Claude の機能や設定項目ではありません。評価する人が、集計のときにどちらかを選びます。どちらを選んでも、Claude の動きは変わりません。
+
+**なぜ k 回実行するのか。** 同じ依頼でも、結果は実行のたびに変わるからです。本番では、別々の利用者が、同じ種類の依頼をします。成功する人と失敗する人が出るかどうかを、公開の前に評価の中で見ます。「1 人の利用者が k 回頼む」という意味ではありません。
 
 **1 回だけ（k = 1）では足りません。** 成功しても、いつも成功するのか、たまたま成功したのかを区別できないからです。
 
+評価の問題を**タスク**、1 回ごとの実行を**試行**（trial）と呼びます。1 つのタスクを 5 回試した結果は、次のように数えます。
+
+```python
+results = [True, True, False, True, True]  # 5 回の試行。True が成功
+
+any(results)  # True：1 回でも成功したか（pass@5 の数え方）
+all(results)  # False：全部成功したか（pass^5 の数え方）
+```
+
+これをすべてのタスクで行い、`True` になったタスクの割合を出します。
+
 #### 同じ記録を、3 通りに数える
 
-4 つのタスクを、5 回ずつ実行したとします。
+4 つのタスクを、5 回ずつ実行したとします。数字は、説明のための例です。
 
 <figure class="fig">
 <svg viewBox="0 0 680 290" role="img" aria-labelledby="fig-passk-title">
@@ -279,7 +292,7 @@ pass@5 の 100% だけを見ると、B、C、D が失敗することもあると
 
 #### k を増やすと、2 つの値は離れる
 
-1 回の成功率が 75% で、どの試行も互いに影響しないとき、値は次のように変わります。
+1 回の成功率が 75% で、どの試行も互いに影響しないとき、値は次のように変わります。75% は、説明のための例です。
 
 | 指標 | k = 1 | k = 3 | k = 10 |
 |---|---|---|---|
@@ -295,6 +308,8 @@ pass@5 の 100% だけを見ると、B、C、D が失敗することもあると
 | いくつか作った候補のうち、1 つでも使えればよい | pass@k |
 | 依頼のたびに、確実に成功してほしい | pass^k |
 | 最初の 1 回で成功してほしい | pass@1（k が 1 なので、pass^1 と同じ値） |
+
+pass^k は、エージェントの評価の論文 [τ-bench](https://arxiv.org/abs/2406.12045) が、くり返しても安定して成功するかを測るために提案した指標です。
 
 **pass^k は数え方で、合格の線ではありません。** 「pass^5 が何 % 以上なら公開するか」は、失敗したときの影響を考えて、別に決めます。また、pass^k では、5 回のうち 4 回成功したタスクも、1 回も成功しないタスクも、同じ「数えない」です。どのくらい失敗するかは、全試行の成功率も一緒に見て確かめます。
 
@@ -677,6 +692,7 @@ judge には、正しい区画を知る手がかりがありません。その�
 - [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（成功の基準、問題の作り方、3 種類の採点、模範解答を渡す採点の例、別のモデルで採点すること）
 - Claude Academy「評価（Evals）入門」の [実用最小限の評価（eval）を構築する](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（資料とルーブリックを渡し、期待する答えは渡さない形と、その理由）と [本番環境での Eval](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（本番の回答を、期待する答えなしで採点すること）
 - [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、最終の状態、試行、pass@k と pass^k、能力の評価と回帰、採点器の調整）
+- [τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains（arXiv）](https://arxiv.org/abs/2406.12045)（pass^k を提案した論文）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations) と [Increase output consistency（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/increase-consistency)
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)（`refusal` の見え方と対策）
 - [Troubleshooting tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use)（ツールの症状と原因）
