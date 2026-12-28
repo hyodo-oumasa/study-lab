@@ -71,6 +71,244 @@ outline: [2, 4]
 
 思考のブロックがあるときは、中身が空に見えても、変えずにそのまま返します。図は、[Architect 分野 1](./architect-1-agents) の 1.1 にあります。
 
+#### 並列の結果を、呼び出しと正しく組み合わせる {#match-tool-results}
+
+`tool_use` には `id` があります。その `id` を、`tool_result` の `tool_use_id` に入れます。どの呼び出しの結果かは、並び順ではなく、**`id` で決まります**。
+
+複数のツールを同時に動かすと、終わる順番は、呼び出しの順と同じとは限りません。Python では、書き方によって、結果を受け取る順番が違います。
+
+| 書き方 | 結果の順番 |
+|---|---|
+| `asyncio.as_completed` | **終わった順** |
+| `asyncio.gather` | **渡した順**（[分野 4 の例](./developer-4-evals#複数を、同時に進めて待つ)） |
+
+`zip` は、2 つの一覧を、先頭から順に組み合わせるだけです。中身が対応しているかは確かめません。そのため、呼び出しの順の `id` と、終わった順の結果を `zip` すると、組が違ってしまいます。
+
+<figure class="fig" id="fig-match-results" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 344" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-match-results-title">
+<title id="fig-match-results-title">呼び出しは、call_A が北の浜、call_B が中の浜、call_C が南の浜の順。結果は、中の浜の 18 度、南の浜の 23 度、北の浜の 14 度の順に返る。zip すると、call_A に 18 度、call_B に 23 度、call_C に 14 度が付き、すべて違う。実行するその場で id と組にすると、call_B に 18 度、call_C に 23 度、call_A に 14 度が付き、すべて正しい</title>
+<text class="fig-ts" x="14" y="16" dominant-baseline="central">呼び出しの順</text>
+<g class="fig-purple"><rect x="14" y="30" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="46" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="66" y="64" text-anchor="middle" dominant-baseline="central">北の浜</text></g>
+<g class="fig-purple"><rect x="128" y="30" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="46" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="180" y="64" text-anchor="middle" dominant-baseline="central">中の浜</text></g>
+<g class="fig-purple"><rect x="242" y="30" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="46" text-anchor="middle" dominant-baseline="central">call_C</text><text class="fig-ts" x="294" y="64" text-anchor="middle" dominant-baseline="central">南の浜</text></g>
+<text class="fig-ts" x="14" y="102" dominant-baseline="central">結果が返った順（終わった順）</text>
+<g class="fig-purple"><rect x="14" y="116" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="132" text-anchor="middle" dominant-baseline="central">18 度</text><text class="fig-ts" x="66" y="150" text-anchor="middle" dominant-baseline="central">中の浜</text></g>
+<g class="fig-purple"><rect x="128" y="116" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="132" text-anchor="middle" dominant-baseline="central">23 度</text><text class="fig-ts" x="180" y="150" text-anchor="middle" dominant-baseline="central">南の浜</text></g>
+<g class="fig-purple"><rect x="242" y="116" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="132" text-anchor="middle" dominant-baseline="central">14 度</text><text class="fig-ts" x="294" y="150" text-anchor="middle" dominant-baseline="central">北の浜</text></g>
+<text class="fig-ts" x="14" y="188" dominant-baseline="central">zip した組：id と中身が違う</text>
+<g class="fig-amber"><rect x="14" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="218" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="66" y="236" text-anchor="middle" dominant-baseline="central">18 度</text></g>
+<g class="fig-amber"><rect x="128" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="218" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="180" y="236" text-anchor="middle" dominant-baseline="central">23 度</text></g>
+<g class="fig-amber"><rect x="242" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="218" text-anchor="middle" dominant-baseline="central">call_C</text><text class="fig-ts" x="294" y="236" text-anchor="middle" dominant-baseline="central">14 度</text></g>
+<text class="fig-ts" x="14" y="274" dominant-baseline="central">実行するその場で組にした：順番は違っても、正しい</text>
+<g class="fig-teal"><rect x="14" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="304" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="66" y="322" text-anchor="middle" dominant-baseline="central">18 度</text></g>
+<g class="fig-teal"><rect x="128" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="304" text-anchor="middle" dominant-baseline="central">call_C</text><text class="fig-ts" x="180" y="322" text-anchor="middle" dominant-baseline="central">23 度</text></g>
+<g class="fig-teal"><rect x="242" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="304" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="294" y="322" text-anchor="middle" dominant-baseline="central">14 度</text></g>
+</svg>
+<figcaption>図 1　同じ 3 つの結果の、組み合わせ方の違い。黄色は取り違えた組、緑は正しい組。</figcaption>
+</figure>
+
+##### 4 つの組み合わせ方を比べる
+
+`asyncio.sleep` で、終わるまでの時間を変えています。Claude の API は呼びません。
+
+```python
+import asyncio
+
+# Claude の応答にあった、3 つの tool_use（必要な項目だけ）
+calls = [
+    {"id": "call_A", "beach": "北の浜"},
+    {"id": "call_B", "beach": "中の浜"},
+    {"id": "call_C", "beach": "南の浜"},
+]
+SECONDS = {"北の浜": 0.3, "中の浜": 0.1, "南の浜": 0.2}  # 終わるまでの時間
+WATER = {"北の浜": "14 度", "中の浜": "18 度", "南の浜": "23 度"}  # 正しい水温
+
+
+async def get_water_temp(beach):
+    await asyncio.sleep(SECONDS[beach])  # 通信の代わり
+    return WATER[beach]
+
+
+def to_result(call_id, content):
+    return {"type": "tool_result", "tool_use_id": call_id, "content": content}
+
+
+def by_id(result):
+    return result["tool_use_id"]
+
+
+def show(label, results):
+    print(label)
+    beach = {c["id"]: c["beach"] for c in calls}
+    for r in results:
+        name = beach[r["tool_use_id"]]
+        mark = "正しい" if r["content"] == WATER[name] else "違う"
+        print(f"  {r['tool_use_id']}（{name}）: {r['content']} … {mark}")
+
+
+async def run_with_id(call):  # id と結果を、一緒に返す
+    return to_result(call["id"], await get_water_temp(call["beach"]))
+
+
+async def main():
+    ids = [c["id"] for c in calls]
+
+    # 1. 終わった順の結果を、呼び出しの順の id と組み合わせる
+    finished = []
+    for done in asyncio.as_completed([get_water_temp(c["beach"]) for c in calls]):
+        finished.append(await done)
+    zipped = [to_result(i, content) for i, content in zip(ids, finished)]
+    show("1. as_completed と zip", zipped)
+
+    # 2. 1 の結果を、id の順に並べ替える
+    show("2. 1 を並べ替えたあと", sorted(zipped, key=by_id))
+
+    # 3. 実行する関数が、id と結果を一緒に返す
+    paired = []
+    for done in asyncio.as_completed([run_with_id(c) for c in calls]):
+        paired.append(await done)
+    show("3. その場で id と組にする", paired)
+
+    # 4. gather は、渡した順に結果を返す
+    ordered = await asyncio.gather(*[get_water_temp(c["beach"]) for c in calls])
+    show("4. gather と zip", [to_result(i, content) for i, content in zip(ids, ordered)])
+
+
+asyncio.run(main())
+```
+
+```text
+1. as_completed と zip
+  call_A（北の浜）: 18 度 … 違う
+  call_B（中の浜）: 23 度 … 違う
+  call_C（南の浜）: 14 度 … 違う
+2. 1 を並べ替えたあと
+  call_A（北の浜）: 18 度 … 違う
+  call_B（中の浜）: 23 度 … 違う
+  call_C（南の浜）: 14 度 … 違う
+3. その場で id と組にする
+  call_B（中の浜）: 18 度 … 正しい
+  call_C（南の浜）: 23 度 … 正しい
+  call_A（北の浜）: 14 度 … 正しい
+4. gather と zip
+  call_A（北の浜）: 14 度 … 正しい
+  call_B（中の浜）: 18 度 … 正しい
+  call_C（南の浜）: 23 度 … 正しい
+```
+
+- **1 は、すべて取り違えています。** `id` は 3 つともそろっているので、形の上では正しい `tool_result` です。
+- **2 も、直っていません。** 並べ替えると、`id` と中身が、違う組のまま一緒に動きます。
+- **3 は、終わった順のままでも正しい組です。** 実行する関数の中で、同じ呼び出しの `id` と結果を組にしているので、順番に左右されません。
+- **4 も、正しい組です。** `gather` の結果は渡した順なので、`zip` で組み合わせられます。
+
+##### `id` があるのに、なぜ取り違えるのか {#why-id-mismatch}
+
+1 のコードも、`tool_use_id` に `id` を入れています。誤りは、`id` の欄がないことではありません。**その `id` に、別の呼び出しの結果を組み合わせていること**です。1 の `zip` の行を、分けて見ます。
+
+```python
+zipped = [
+    to_result(i, content)
+    for i, content in zip(
+        ids,       # 呼び出した順の id：call_A、call_B、call_C
+        finished,  # 終わった順の中身：18 度、23 度、14 度
+    )
+]
+```
+
+`finished` に入っているのは、中身だけです。「18 度」が、どの呼び出しの結果かという情報はありません。そのため、あとから正しい `id` を選ぶことができません。
+
+違いは、`id` と結果を組にする時点です。
+
+- **1（誤り）**：結果を全部集めた**あとに**、並び順を頼りに `id` を付けます。
+- **3（正しい）**：`run_with_id` が、**実行するその場で**、同じ `call` の `id` と結果を組にします。
+
+##### 直す前と後のコード {#fix-id-pairing}
+
+`calls`、`SECONDS`、`WATER` は、上のコードと同じです。
+
+直す前：
+
+```python
+async def get_water_temp(beach):  # ツールを実行する関数
+    await asyncio.sleep(SECONDS[beach])  # 通信の代わり
+    return WATER[beach]
+
+
+def to_result(call_id, content):
+    return {"type": "tool_result", "tool_use_id": call_id, "content": content}
+
+
+async def run_all(calls):
+    ids = [c["id"] for c in calls]
+    finished = []
+    for done in asyncio.as_completed([get_water_temp(c["beach"]) for c in calls]):
+        finished.append(await done)
+    return [to_result(i, content) for i, content in zip(ids, finished)]
+```
+
+直した後：
+
+```python
+async def get_water_temp(beach):  # 変えない
+    await asyncio.sleep(SECONDS[beach])  # 通信の代わり
+    return WATER[beach]
+
+
+def to_result(call_id, content):
+    return {"type": "tool_result", "tool_use_id": call_id, "content": content}
+
+
+async def run_with_id(call):  # 変更 1：id と結果を組にする関数を足す
+    content = await get_water_temp(call["beach"])
+    return to_result(call["id"], content)
+
+
+async def run_all(calls):
+    results = []
+    for done in asyncio.as_completed([run_with_id(c) for c in calls]):  # 変更 2：足した関数を呼ぶ
+        results.append(await done)
+    return results  # 変更 3：zip の行を消す
+```
+
+変わるのは 3 か所です。
+
+1. `id` と結果を組にする関数 `run_with_id` を足す。
+2. `as_completed` に渡すところで、`get_water_temp` の代わりに `run_with_id` を呼ぶ。
+3. `zip` の行を消す。`id` は結果に付いているので、`ids` の一覧も要らなくなる。
+
+**ツールを実行する関数 `get_water_temp` は、変えません。**
+
+##### `call_A` だけを、順に追う {#trace-one-call}
+
+`call_A` は、北の浜の水温を調べる呼び出しです。正しい結果は「14 度」で、3 つの中で最後に終わります。
+
+直す前：
+
+1. `get_water_temp("北の浜")` を始めます。渡すのは浜の名前だけで、`call_A` は渡しません。
+2. 最後に「14 度」が返り、`finished` の 3 番目に入ります。
+3. `zip` が、`ids` の 1 番目の `call_A` と、`finished` の 1 番目の「18 度」を組にします。**「18 度」は、中の浜の水温です。**
+
+直した後：
+
+1. `run_with_id(call)` を始めます。`call` には、`call_A` と「北の浜」の両方が入っています。
+2. 最後に「14 度」が返ります。同じ `call` の `id` を使い、その場で `call_A` と「14 度」を組にします。
+3. 組になった結果が、`results` の 3 番目に入ります。**3 番目でも、`call_A` の結果は「14 度」のままです。**
+
+##### エラーになる誤りと、ならない誤り
+
+| 誤り | 起きること |
+|---|---|
+| `tool_result` が足りない。すぐ次のメッセージに入っていない | 400 エラー |
+| `id` はそろっているが、中身の組が違う | **エラーにならない。** Claude は、違う中身をもとに答える |
+
+取り違えは、停止理由や状態コードには表れません。送った `tool_result` を記録し、ツールの側の記録と、`id` ごとに比べて確かめます。
+
+##### 原因に届かない対策
+
+- **`tool_use_id` で並べ替える**：上の 2 のとおり、組は違うままです。
+- **結果ごとに、`user` メッセージを分ける**：組は違うままです。並列の呼び出しも減ります。
+- **`disable_parallel_tool_use: true` にする**：`tool_choice` の中に書く設定で、1 回の応答の呼び出しを 1 つまでにします。取り違えは起きにくくなりますが、同時に進められないので遅くなります。組み合わせ方の誤りも、コードに残ります。
+
 ### 画像とファイルの渡し方
 
 - 画像の渡し方は 3 つです。`base64`（中身を文字に変えて埋め込む）、`url`、`file`（Files API で先に送り、`file_id` で指す）。
@@ -252,7 +490,7 @@ outline: [2, 4]
 <line class="fig-arr" x1="180" y1="390" x2="180" y2="400"/><path class="fig-head" d="M175 397 L180 405 L185 397"/>
 <g class="fig-teal"><rect x="20" y="406" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="422" text-anchor="middle" dominant-baseline="central">Claude（claude-haiku-4-5）</text><text class="fig-ts" x="180" y="440" text-anchor="middle" dominant-baseline="central">文章を読んで、返答を作る</text></g>
 </svg>
-<figcaption>図 1　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
+<figcaption>図 2　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
 </figure>
 
 文章とスキーマは、1 回のリクエストで一緒に送ります。返ってくるのは辞書ではなく、JSON の形をした**文字列**です。
@@ -359,7 +597,7 @@ phone の値: None
 <line class="fig-arr" x1="180" y1="396" x2="180" y2="410"/><path class="fig-head" d="M175 407 L180 415 L185 407"/>
 <g class="fig-purple"><rect x="20" y="416" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="432" text-anchor="middle" dominant-baseline="central">7. data["phone"] を読む</text><text class="fig-ts" x="180" y="450" text-anchor="middle" dominant-baseline="central">json1.py。None なら、値がないと分かる</text></g>
 </svg>
-<figcaption>図 2　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
+<figcaption>図 3　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
 </figure>
 
 `json1.py` は、停止理由を表示するだけで、分岐していません。断りや、トークンの上限で応答が途中で終わると、JSON として読めないことがあります。公式ドキュメントは、解析の前に停止理由を確かめるように勧めています。本番では、`print("停止理由:", …)` の次に、次の処理を足します。
@@ -511,7 +749,7 @@ python json3.py
 <g class="fig-amber"><rect x="70" y="396" width="276" height="48" rx="8"/><text class="fig-th" x="208" y="412" text-anchor="middle" dominant-baseline="central">json2.py は、ここで失敗</text><text class="fig-ts" x="208" y="430" text-anchor="middle" dominant-baseline="central">KeyError。API の呼び出しは成功している</text></g>
 <line class="fig-arr" x1="50" y1="386" x2="50" y2="420"/><line class="fig-arr" x1="50" y1="420" x2="64" y2="420"/><path class="fig-head" d="M61 415 L69 420 L61 425"/>
 </svg>
-<figcaption>図 3　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
+<figcaption>図 4　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
 </figure>
 
 - **`json3.py`**：API が、リクエストを受け付けませんでした。Claude は返答を作っていません。直すのは、送ったスキーマです。
@@ -784,7 +1022,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
 <line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
 </svg>
-<figcaption>図 4　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+<figcaption>図 5　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
 </figure>
 
 ##### 1 つの断片は、JSON として読めない
@@ -958,7 +1196,7 @@ if message.stop_reason == "tool_use":
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 5　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 6　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -1084,7 +1322,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 6　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 7　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -1117,10 +1355,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 7　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 8　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 7 と同じ流れのコードです。
+次は、図 8 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -1499,10 +1737,27 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="3 つの美術館の開館時間を、同じツールの並列の呼び出しで調べるアプリがあります。API のエラーは出ませんが、ときどき、別の美術館の開館時間を答えます。コードは、asyncio.as_completed で受け取った結果の一覧と、呼び出しの順の id の一覧を、zip で組み合わせています。最も適切な直し方はどれですか。"
+  :choices="['zip のあとに、tool_use_id の順に並べ替えてから送る', '実行する関数の中で、呼び出しの id と結果を一緒にして返す', 'tool_result を 1 つずつ、別の user メッセージに分けて送る', 'システムプロンプトに、美術館の名前をよく確かめることと書く']"
+  answer="B"
+>
+
+`as_completed` は、終わった順に結果を返します。呼び出しの順の `id` と `zip` すると、終わる順番が変わったときに、組が違ってしまいます。
+
+- **A（誤り）**：並べ替えても、`id` と中身は、違う組のまま一緒に動きます。
+- **B（正解）**：どの順番で終わっても、`id` と結果の組は変わりません。
+- **C（誤り）**：組は違うままです。並列の呼び出しも減ります。
+- **D（誤り）**：Claude には、違う組の結果が届いています。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
+- 並列に動かした結果は、終わった順に返ることがある。`id` と結果を一緒に扱い、並び順で組み合わせない。取り違えても、エラーにはならない。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
@@ -1528,6 +1783,8 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
 - [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
+- [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)（`id` と `tool_use_id` の対応、結果を置く場所）
+- [コルーチンとタスク（Python のドキュメント）](https://docs.python.org/ja/3/library/asyncio-task.html)（`gather` は渡した順、`as_completed` は終わった順に結果を返すこと）
 - [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
@@ -1540,5 +1797,5 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
-| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を、実際の API に送ってはいない |
+| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことと、原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
