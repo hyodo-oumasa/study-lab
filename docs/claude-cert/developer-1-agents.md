@@ -28,7 +28,7 @@
 | Agent SDK | Agent SDK | Claude Code と同じループとツールを、Python や TypeScript から使うライブラリ |
 | audit trail | 監査の記録 | だれが、いつ、何をしたかを、あとから確かめられる記録 |
 | callback | コールバック関数 | SDK に渡しておき、決まった時点で SDK が呼ぶ関数 |
-| matcher | マッチャー | どのツールのときにフックを動かすかの条件 |
+| matcher | マッチャー | どのツールや始まり方のときに、フックを動かすかの条件 |
 | compaction | 圧縮 | 長くなった会話を、要約に置き換えること |
 
 ## 1.1 アーキテクチャとランタイムの選択
@@ -429,18 +429,154 @@ report.md はあるか: True
 - 失敗したときは、例外で止めず、`isError` を付けて、直し方の分かる文を返します。Claude が読んで、次の手を考えられます。
 - 読むだけのツールには `readOnlyHint` を付けると、並列に呼べます。これは**目印**で、書き込みを防ぐ力はありません。
 
-### フックの選び方
+### フックは、いつ動くか {#when-hooks-run}
 
-| したいこと | フック | できること |
-|---|---|---|
-| 危ない操作を止める、入力を書き換える | `PreToolUse` | 実行の**前**に、拒否、変更、許可 |
-| 記録を残す、結果を整える | `PostToolUse` | 実行の**後**。起きたことは取り消せない |
-| 依頼に、決まった情報を足す | `UserPromptSubmit` | 文脈を加える |
-| 終わる前に、条件を確かめる | `Stop` | 足りなければ、続けさせる |
-| 担当の結果を集める | `SubagentStop` | サブエージェントが終わったとき |
-| 要約の前に、記録を保存する | `PreCompact` | 会話の圧縮の直前 |
+フックは、2 段で選びます。
 
-フックを直すときは、次を確かめます。
+1. **いつ動いてほしいか。** 会話の始まりか、メッセージのたびか、ツールを使うたびか。
+2. **何をしたいか。** 止める・変えるのか、情報を足すのか、記録や後始末か。
+
+<figure class="fig">
+<svg viewBox="0 0 680 478" role="img" aria-labelledby="fig-hooktime-title">
+<title id="fig-hooktime-title">フックが動く時点。上から下へ進む。SessionStart のあと、メッセージごとの枠に入る。枠の中では、UserPromptSubmit、ツールの呼び出しごとの枠、Stop の順に進む。ツールの枠の中では、PreToolUse、ツールの実行、PostToolUse の順に進み、ツールを呼ぶたびにくり返す。メッセージの枠は、送るたびにくり返す。最後に SessionEnd が動く。別に、サブエージェントごとの SubagentStart と SubagentStop、圧縮の前の PreCompact がある</title>
+<g class="fig-teal"><rect x="145" y="10" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="25.0" text-anchor="middle" dominant-baseline="central">SessionStart</text></g>
+<line class="fig-arr" x1="230" y1="40" x2="230" y2="94"/><path class="fig-head" d="M225 91 L230 99 L235 91"/>
+<g class="fig-gray"><rect x="20" y="62" width="420" height="352" rx="10"/><text class="fig-ts" x="34" y="79" dominant-baseline="central">メッセージごとに、くり返す</text></g>
+<line class="fig-arr" x1="230" y1="40" x2="230" y2="94"/><path class="fig-head" d="M225 91 L230 99 L235 91"/>
+<g class="fig-teal"><rect x="145" y="100" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="115.0" text-anchor="middle" dominant-baseline="central">UserPromptSubmit</text></g>
+<g class="fig-purple"><rect x="50" y="154" width="360" height="184" rx="10"/><text class="fig-ts" x="64" y="171" dominant-baseline="central">ツールごとに、くり返す</text></g>
+<line class="fig-arr" x1="230" y1="130" x2="230" y2="184"/><path class="fig-head" d="M225 181 L230 189 L235 181"/>
+<g class="fig-teal"><rect x="145" y="190" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="205.0" text-anchor="middle" dominant-baseline="central">PreToolUse</text></g>
+<line class="fig-arr" x1="230" y1="220" x2="230" y2="234"/><path class="fig-head" d="M225 231 L230 239 L235 231"/>
+<g class="fig-gray"><rect x="145" y="240" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="255.0" text-anchor="middle" dominant-baseline="central">ツールの実行</text></g>
+<line class="fig-arr" x1="230" y1="270" x2="230" y2="284"/><path class="fig-head" d="M225 281 L230 289 L235 281"/>
+<g class="fig-teal"><rect x="145" y="290" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="305.0" text-anchor="middle" dominant-baseline="central">PostToolUse</text></g>
+<line class="fig-arr" x1="230" y1="320" x2="230" y2="360"/><path class="fig-head" d="M225 357 L230 365 L235 357"/>
+<g class="fig-teal"><rect x="145" y="366" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="381.0" text-anchor="middle" dominant-baseline="central">Stop</text></g>
+<line class="fig-arr" x1="230" y1="396" x2="230" y2="430"/><path class="fig-head" d="M225 427 L230 435 L235 427"/>
+<g class="fig-teal"><rect x="145" y="436" width="170" height="30" rx="8"/><text class="fig-th" x="230" y="451.0" text-anchor="middle" dominant-baseline="central">SessionEnd</text></g>
+<g class="fig-gray"><rect x="470" y="100" width="200" height="122" rx="10"/><text class="fig-ts" x="484" y="117" dominant-baseline="central">サブエージェントごと</text></g>
+<g class="fig-teal"><rect x="485" y="132" width="170" height="30" rx="8"/><text class="fig-th" x="570" y="147" text-anchor="middle" dominant-baseline="central">SubagentStart</text></g>
+<line class="fig-arr" x1="570" y1="162" x2="570" y2="176"/><path class="fig-head" d="M565 173 L570 181 L575 173"/>
+<g class="fig-teal"><rect x="485" y="182" width="170" height="30" rx="8"/><text class="fig-th" x="570" y="197" text-anchor="middle" dominant-baseline="central">SubagentStop</text></g>
+<g class="fig-gray"><rect x="470" y="250" width="200" height="78" rx="10"/><text class="fig-ts" x="484" y="267" dominant-baseline="central">会話の圧縮の前</text></g>
+<g class="fig-teal"><rect x="485" y="284" width="170" height="30" rx="8"/><text class="fig-th" x="570" y="299" text-anchor="middle" dominant-baseline="central">PreCompact</text></g>
+</svg>
+<figcaption>図 1　フックが動く時点。枠は、くり返す範囲。緑がフックのイベント。</figcaption>
+</figure>
+
+| 動く回数 | イベント | 時点 | できること |
+|---|---|---|---|
+| セッションごと | `SessionStart` | 始まり、再開など | 情報を足す。**止められない** |
+| | `SessionEnd` | セッションの終わり | 記録、後始末だけ |
+| メッセージごと | `UserPromptSubmit` | 依頼が Claude に届く前 | 情報を足す、依頼を止める |
+| | `Stop` | Claude が応答を終えるたび | 条件を確かめ、足りなければ続けさせる |
+| ツールの呼び出しごと | `PreToolUse` | 実行の**前** | 拒否、入力の変更、許可 |
+| | `PostToolUse` | 実行が成功した**後** | 記録、結果の調整、情報を足す。起きたことは取り消せない |
+| サブエージェントごと | `SubagentStart` | 始まるとき | サブエージェントに情報を足す。止められない |
+| | `SubagentStop` | 終わるとき | 結果を集める、足りなければ続けさせる |
+| 圧縮のとき | `PreCompact` | 会話の圧縮の直前 | 記録を保存する、圧縮を止める |
+
+**`Stop` と `SessionEnd` は、名前が似ていますが、時点が違います。** `Stop` は、応答を終えるたびに動きます。10 回やりとりすれば、10 回動きます。会話が終わったときの後始末は、`SessionEnd` に書きます。なお、利用者が途中で中断したときは、`Stop` は動きません。
+
+#### 情報を足す：`additionalContext` の届く先
+
+フックが [`additionalContext`](./developer-glossary#additional-context) を返すと、その文字列が Claude のコンテキストに入ります。入る場所は、イベントで違います。
+
+| イベント | 入る場所 |
+|---|---|
+| `SessionStart` | 会話の始まり。最初のプロンプトの前 |
+| `UserPromptSubmit` | 送ったプロンプトと一緒 |
+| `PostToolUse` | ツールの結果と一緒 |
+| `SubagentStart` | **サブエージェント**のコンテキストの始まり。親には入らない |
+
+会話の間ずっと変わらない情報なら、`SessionStart` で一度だけ足します。`UserPromptSubmit` で足すと、同じ文字列がメッセージのたびに増えます。反対に、毎回変わる情報は、`UserPromptSubmit` で足します。いつも同じ決まりなら、フックを使わず `CLAUDE.md` に書きます。
+
+#### `SessionStart` は、始まり方で絞る
+
+`SessionStart` は、新しい会話のほかに、再開や圧縮のあとにも動きます。どれで動いたかは、入力の `source` に入ります。[`matcher`](./developer-glossary#matcher) にも、同じ値を書きます。
+
+| 値 | 動くとき |
+|---|---|
+| `startup` | 新しいセッション |
+| `resume` | 前のセッションの再開 |
+| `clear` | `/clear` で会話を消したとき |
+| `compact` | 会話の圧縮のとき |
+| `fork` | 前のセッションから枝分かれした、新しいセッション |
+
+開始と再開だけに絞るなら、`matcher` を `"startup|resume"` にします。省くと、`clear`、`compact`、`fork` でも動きます。足した情報を圧縮のあとにも入れ直したいなら、`compact` も加えます。
+
+次は、植物園の案内をするエージェントに、今日開いている温室を教える例です（TypeScript）。`loadOpenGreenhouses` は、自分で書く関数です。
+
+```typescript
+import {
+  query,
+  HookCallback,
+  SessionStartHookInput,
+} from "@anthropic-ai/claude-agent-sdk";
+
+const addOpenGreenhouses: HookCallback = async (input) => {
+  const { source } = input as SessionStartHookInput;
+  console.log("始まり方:", source); // "startup" か "resume"
+
+  const names = await loadOpenGreenhouses();
+  return {
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext: `今日開いている温室は、${names.join("、")}です。`,
+    },
+  };
+};
+
+for await (const message of query({
+  prompt: "雨の日に回れる順路を考えてください。",
+  options: {
+    hooks: {
+      SessionStart: [{ matcher: "startup|resume", hooks: [addOpenGreenhouses] }],
+    },
+  },
+})) {
+  if (message.type === "result") console.log(message);
+}
+```
+
+#### Python では、`SessionStart` と `SessionEnd` を関数で書けない
+
+この 2 つをコールバック関数として登録できるのは、**TypeScript の SDK だけ**です。Python では、設定ファイルに、シェルコマンドのフックとして書きます。
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/open_greenhouses.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+これを `.claude/settings.json` に置き、Python の側で、その設定ファイルを読み込みます。
+
+```python
+options = ClaudeAgentOptions(
+    setting_sources=["project"],  # .claude/settings.json を読み込む
+)
+```
+
+- `setting_sources` を省くと、設定ファイルは読み込まれます。`[]` にすると、このフックは動きません。
+- `SessionStart` のコマンドが標準出力に書いた文字は、そのままコンテキストに入ります。
+- 表のほかの 7 つは、Python でも関数で書けます。
+
+#### フックを直すとき
+
+次を確かめます。
 
 1. **マッチャーの範囲。** `Write|Edit` だけだと、`Bash` でファイルに書く道が残ります。
 2. **時点。** 防ぎたいなら `PreToolUse`。
@@ -475,7 +611,7 @@ report.md はあるか: True
 <line class="fig-arr" x1="530" y1="200" x2="414" y2="200"/><path class="fig-head" d="M419 195 L410 200 L419 205"/>
 <text class="fig-ts" x="469" y="214" text-anchor="middle" dominant-baseline="central">結果</text>
 </svg>
-<figcaption>図 1　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
+<figcaption>図 2　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -501,7 +637,7 @@ report.md はあるか: True
 <line class="fig-arr" x1="260" y1="394" x2="86" y2="394"/><path class="fig-head" d="M91 389 L82 394 L91 399"/>
 <text class="fig-ts" x="170" y="380" text-anchor="middle" dominant-baseline="central">⑧ 結果を渡す</text>
 </svg>
-<figcaption>図 2　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
+<figcaption>図 3　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
 </figure>
 
 #### 引数は 3 つ、指示は戻り値で伝える
@@ -625,11 +761,13 @@ Messages API でループを書くなら、次をすべて自分で行います�
 1. 「必ず」「毎回」「例外なく」→ フックかコード。プロンプトの強調は外す。
 2. 「実行を防ぐ」→ `PreToolUse`。「記録する」→ `PostToolUse`。
 3. 「サブエージェントが、前の話を知らない」→ 正常な動き。任せる文章に書く。
-4. 「CLI では動くのに、SDK では動きが違う」→ システムプロンプトの既定の違いを疑う。
+4. 「会話の始まりに一度だけ」→ `SessionStart`。「サブエージェントにも伝えたい」→ `SubagentStart`。
+5. 「CLI では動くのに、SDK では動きが違う」→ システムプロンプトの既定の違いを疑う。
 
 ### 紛らわしいもの
 
 - **`tools` と `allowed_tools`**：前者は、あるかどうか。後者は、聞かずに通すかどうか。
+- **`Stop` と `SessionEnd`**：前者は、応答を終えるたび。後者は、セッションの終わり。
 - **`canUseTool` と `PreToolUse`**：`canUseTool` は、先に許可された呼び出しでは動きません。すべての呼び出しを調べるのは、フックです。
 
 ## 1.3 エージェントパターンの診断
@@ -774,12 +912,28 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="天体観測の記録を整理するエージェントを、Python の Agent SDK で作りました。日時を協定世界時で書かせるため、UserPromptSubmit のフックで、書き方の決まりを additionalContext として返しています。親のエージェントは守りますが、親が起動したサブエージェントの報告だけ、日時が現地の時刻になっています。フックで直す方法として、最も適切なものはどれですか。"
+  :choices="['SessionStart のコールバック関数を登録し、会話の始まりに同じ決まりを返す', 'Stop のフックで、親が応答を終えるたびに同じ決まりを返す', 'SubagentStart のフックで、同じ決まりを additionalContext として返す', 'UserPromptSubmit のフックで返す文を、もっと強い言い方に変える']"
+  answer="C"
+>
+
+サブエージェントには、親の会話が届きません。親のコンテキストに足した決まりも、届きません。
+
+- **A（誤り）**：入る先は、親のコンテキストです。また、Python では `SessionStart` をコールバック関数で書けません。
+- **B（誤り）**：届く先は親で、サブエージェントが報告したあとです。
+- **C（正解）**：サブエージェントのコンテキストの始まりに入ります。
+- **D（誤り）**：言い方を変えても、届く先は親のままです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
 - 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
-- 必ず起きてほしいことは、フックに書く。防ぐなら `PreToolUse`。
+- 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
 
@@ -791,10 +945,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」と「フックを足して、`input_data` を見る」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた |
-| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
+| 最終確認日 | 2026 年 12 月 28 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」と「フックを足して、`input_data` を見る」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
+| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |

@@ -1635,6 +1635,8 @@ options = ClaudeAgentOptions(
 
 **書き方**：Agent SDK では、次に説明するコールバック関数で書きます。
 
+ほかのイベントと、動く時点の図は、[分野 1 の「フックは、いつ動くか」](./developer-1-agents#when-hooks-run)にあります。
+
 ### コールバック関数（callback function） {#callback}
 
 **意味**：**SDK に渡しておき、決まった時点で SDK が呼ぶ関数**です。
@@ -1721,10 +1723,33 @@ options = ClaudeAgentOptions(
 ```
 
 - `"PreToolUse"`：イベントの名前です。
-- `matcher`：対象のツールの名前です。`"Write|Edit"` のように、`|` で複数を書けます。省くと、そのイベントのすべてで動きます。
+- `matcher`：対象を絞る条件です。次に説明します。
 - `hooks`：呼ぶ関数の一覧です。`my_hook()` と書くと、その場で呼んでしまいます。`()` を付けずに、関数そのものを渡します。
 - `timeout`：関数を待つ時間の上限（**秒**）です。省くと、`PreToolUse` では 600 秒です。Bash の入力の `timeout`（ミリ秒）とは別のものです。
 - `on_failure`：関数が失敗したときの動きです。`"block"` にすると、操作を止めます。省くと、`PreToolUse` では操作が先へ進みます。Agent SDK 0.2.177 以降で使えます。
+
+### `matcher` {#matcher}
+
+**意味**：**フックを動かす対象を絞る条件**です。条件に合うときだけ、関数が呼ばれます。
+
+**何と比べるか**は、イベントで違います。いつもツールの名前と比べるのではありません。
+
+| イベント | 比べるもの | 値の例 |
+|---|---|---|
+| `PreToolUse`、`PostToolUse` | ツールの名前 | `Bash`、`Write` |
+| `SessionStart` | セッションの始まり方 | `startup`、`resume` |
+| `SubagentStart`、`SubagentStop` | サブエージェントの種類 | `Explore`、自分で付けた名前 |
+| `PreCompact` | 圧縮のきっかけ | `manual`、`auto` |
+| `UserPromptSubmit`、`Stop` | なし（絞れない） | いつも動く |
+
+**何のためにあるか**：関係のないときに、フックを動かさないためです。
+
+**書き方**：
+
+- `"Write"`：`Write` だけに合います。
+- `"Write|Edit"`：`|` で区切ると、どちらかに合います。
+- `"^mcp__"`：文字、数字、`_`、`-`、空白、`,`、`|` のほかの記号が入ると、正規表現（文字の並びの型を書く記法）として扱われます。この例は、`mcp__` で始まる名前に合います。
+- 省くと、そのイベントのすべてで動きます。
 
 ### `hookSpecificOutput` {#hook-specific-output}
 
@@ -1819,6 +1844,45 @@ async def set_timeout(input_data, tool_use_id, context):
 - `permissionDecision` を書かなくても、書き換えは有効です。`"defer"` と組み合わせると、捨てられます。
 
 図と、誤った書き方の例は、[分野 1 の「PreToolUse のフックで、入力を書き換える」](./developer-1-agents#rewrite-tool-input)で説明します。
+
+### `additionalContext` {#additional-context}
+
+**意味**：`hookSpecificOutput` に書く項目で、**Claude のコンテキストに足す文字列**です。additional は「追加の」という意味です。
+
+**`systemMessage` との違い**：`systemMessage` は、利用者に見せるメッセージで、Claude には届きません。`additionalContext` は、Claude が読む文字列で、画面の会話には表示されません。
+
+**何のためにあるか**：今の状態や、直前の操作についての情報を、Claude に知らせるためです。
+
+**書き方**：
+
+```python
+async def add_unit_rule(input_data, tool_use_id, context):
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "SubagentStart",
+            "additionalContext": "この記録の日時は、協定世界時で書かれています。",
+        }
+    }
+```
+
+- `hookEventName`：イベントの名前です。どこに足されるかは、イベントで決まります。`SubagentStart` なら、サブエージェントのコンテキストに入ります。
+- `additionalContext`：命令の形より、事実の形で書きます。システムの命令のように見える文は、Claude が不正な指示とみなし、利用者に知らせることがあります。
+- 長さの上限は、10,000 文字です。
+
+### `SessionStart` の `source` {#session-start-source}
+
+**意味**：`SessionStart` の `input_data` に入る項目で、**セッションがどう始まったか**を示します。値は、`startup`（新しく始めた）、`resume`（再開した）、`clear`（会話を消した）、`compact`（会話を圧縮した）、`fork`（枝分かれさせた）の 5 つです。
+
+**日常の言葉との違い**：source は「情報の出どころ」や「ソースコード」の意味でも使いますが、ここでは、始まり方の種類です。
+
+**何のためにあるか**：始まり方によって、することを変えるためです。
+
+**書き方**：`matcher` にも、同じ値を書きます。
+
+- `matcher` を `"startup|resume"` にする：新しく始めたときと、再開したときだけ、フックが動きます。
+- `matcher` を省き、関数の中で `source` を見る：いつも動き、始まり方ごとに処理を分けられます。
+
+Agent SDK で `SessionStart` をコールバック関数として書けるのは、TypeScript だけです。
 
 ## コードからのツール呼び出し
 
@@ -2159,7 +2223,7 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 
 **フックの用語**
 
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値、`HookMatcher`、`updatedInput`）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)（`permissionDecision` の 4 つの値、`tool_input` の項目）、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)（型の定義）
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値、`HookMatcher`、`updatedInput`、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)（`permissionDecision` の 4 つの値、`tool_input` の項目、`matcher` の決まり、`additionalContext`、`SessionStart` の `source`）、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)（型の定義）
 
 **コードからのツール呼び出しの用語**
 
@@ -2179,6 +2243,6 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 27 日 |
+| 最終確認日 | 2026 年 12 月 28 日 |
 | 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例は、Python 3.13 で動かした |
 | 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理の説明は、一般的な知識で書いている。「統合レイヤー」と「評価のハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している。「ハーネス」の元の意味（馬具）は、一般的な知識で書いている |
