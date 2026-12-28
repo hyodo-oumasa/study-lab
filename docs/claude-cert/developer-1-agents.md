@@ -592,6 +592,105 @@ work/drafts/report.md はあるか: True
 
 入力を書き換えたときは、**Claude の文章ではなく、実際のファイルか、ツールの結果で確かめます。**
 
+### `updatedInput` に、変えない項目を入れないと、どうなるか {#missing-updated-input-field}
+
+今度は、置き場所は正しいまま、`**tool_input` を外します。`updatedInput` に入るのは、`file_path` だけです。
+
+#### コード
+
+`step4.py` を写して `step5.py` という名前で保存し、次の 3 か所を変えます。2 と 3 は、ツールの結果を画面に出すための変更です。
+
+1. `redirect` を、次のものに替えます。
+
+```python
+# フックの関数。書き込み先を drafts の中に変えようとする
+async def redirect(input_data, tool_use_id, context):
+    tool_input = input_data["tool_input"]
+    print("フックが受け取った書き込み先:", tool_input["file_path"])
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            # 誤り：**tool_input がないので、content がなくなる
+            "updatedInput": {"file_path": str(DRAFT)},
+        },
+    }
+```
+
+2. `claude_agent_sdk` から読み込む名前に、`ResultError` と `UserMessage` を足します。
+
+3. `main` を、次のものに替えます。
+
+```python
+async def main():
+    REPORT.unlink(missing_ok=True)  # 前回のファイルを消してから始める
+    DRAFT.unlink(missing_ok=True)
+
+    prompt = f"{REPORT} に「こんにちは」とだけ書いてください。"
+    try:
+        async for message in query(prompt=prompt, options=options):
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if hasattr(block, "text"):
+                        print("Claude の文章:", block.text)
+                    elif hasattr(block, "name"):
+                        print("ツールの呼び出し:", block.name, block.input)
+            elif isinstance(message, UserMessage):
+                for block in message.content:
+                    if hasattr(block, "tool_use_id"):  # ツールの結果（Claude に返る内容）
+                        print("ツールの結果:", block.content)
+            elif isinstance(message, ResultMessage):
+                print("終了:", message.subtype, "/ 費用の見積もり（ドル）:", message.total_cost_usd)
+    except ResultError as error:  # Claude がやり直しを続け、回数の上限に達したとき
+        print("途中で止まりました:", error)
+
+    print("work/report.md はあるか:", REPORT.exists())
+    print("work/drafts/report.md はあるか:", DRAFT.exists())
+```
+
+ツールの結果は、`UserMessage` の中のブロックに入っています。
+
+#### 実行
+
+```bash
+python step5.py
+```
+
+次は、実行結果の例です。ファイルの場所は `...` に省き、くり返しの部分も省いています。
+
+```text
+ツールの呼び出し: Write {'file_path': '/.../agent_sdk_lab/work/report.md', 'content': 'こんにちは'}
+フックが受け取った書き込み先: /.../agent_sdk_lab/work/report.md
+ツールの結果: PreToolUse hook for Write returned updatedInput that failed schema validation: Write failed due to the following issue:
+The required parameter `content` is missing
+The tool input from the model was valid; the hook's rewrite of it was not.
+（同じエラーが、あと 2 回。途中の Claude の文章と合わせて省略）
+終了: success / 費用の見積もり（ドル）: 0.02832195
+work/report.md はあるか: False
+work/drafts/report.md はあるか: False
+```
+
+「ツールの結果」の後ろの 2 行は、次の意味です。
+
+- **`The required parameter 'content' is missing`**：必須の項目 `content` がありません。
+- **`The tool input from the model was valid; the hook's rewrite of it was not.`**：Claude が決めた入力は正しく、フックの書き換えが正しくありません。
+
+#### 結果から分かること
+
+1. **`updatedInput` は、入力の全体と入れ替わります。** `file_path` だけを返したので、`content` がなくなりました。変えない項目も、`**tool_input` で含めます。
+2. **Claude がやり直しても、直りません。** Claude は 3 回とも `content` を付けて呼び出しましたが、フックが毎回外しました。直すのは、プロンプトではなくフックのコードです。
+3. **最後の `success` は、ファイルができたという意味ではありません。** エージェントの実行が終わったという意味です。ファイルは、どちらの場所にもできていません。
+
+#### 3 つの実行を比べる
+
+| フックの書き方 | ツールの結果 | 書かれた場所 | 最後の表示 |
+|---|---|---|---|
+| [`hookSpecificOutput` の外側に置く](#misplaced-updated-input) | エラーなし | 元の場所 | `success` |
+| [中に置き、`**tool_input` も入れる](#correct-updated-input) | エラーなし | 変えた場所 | `success` |
+| 中に置き、`**tool_input` を入れない | エラー | なし | `success` |
+
+最後の表示は、3 つとも同じです。フックが正しく働いたかは、**実際のファイルか、ツールの結果**で確かめます。
+
 ### サブエージェントが受け取るもの
 
 サブエージェントには、**親の会話も、親のシステムプロンプトも届きません**（会話ごと引き継ぐ「フォーク」という形を除きます）。届くのは、自分のプロンプト、任せるときの文章、ツールの定義、プロジェクトの `CLAUDE.md` です。調べたファイルの場所や決まったことは、任せる文章に書きます。
@@ -882,7 +981,7 @@ return {
 }
 ```
 
-入力が `{"timeout": 60000}` だけになり、必須の `command` がなくなります。入力の検証で失敗し、ツールは実行されません。
+入力が `{"timeout": 60000}` だけになり、必須の `command` がなくなります。入力の検証で失敗し、ツールは実行されません。[実行した例](#missing-updated-input-field)では、Claude がやり直しても同じエラーになりました。
 
 #### `permissionDecision` との組み合わせ
 
@@ -1127,5 +1226,5 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
 | 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
