@@ -122,7 +122,7 @@ outline: [2, 4]
 
 - **`allOf` の制限**：並べたスキーマどうしが矛盾するとき（`type` が違うなど）と、2 つ以上並べた中のどれかが `$ref`、`anyOf`、`allOf` を直接含むときは、400 になります。
 - **守らせない決まりは、エラーにならないので気づきにくい。** `maxLength: 20` と書いても、21 文字以上が返ることがあります。長さは、自分のコードで確かめます。
-- **`oneOf` は、JSON Schema の文法の誤りではありません。** JSON Schema としては正しくても、構造化出力が受け付けないので 400 になります。ほかのソフトウェアのために作ったスキーマを送るときは、使えない書き方がないかを確かめます。`anyOf` と `oneOf` の違いは、[用語集](./developer-glossary#any-one-all)で例を使って説明しています。
+- **`oneOf` は、JSON Schema の文法の誤りではありません。** JSON Schema としては正しくても、構造化出力が受け付けないので 400 になります（[実際のエラー](#run-oneof-example)）。ほかのソフトウェアのために作ったスキーマを送るときは、使えない書き方がないかを確かめます。`anyOf` と `oneOf` の違いは、[用語集](./developer-glossary#any-one-all)で例を使って説明しています。
 
 ##### 倍数や範囲の条件は、スキーマの外で守る
 
@@ -178,7 +178,7 @@ outline: [2, 4]
 | `required` に入れ、`null` を許さない | 「ない」と書けないので、番号を作ってしまうことがある |
 | `required` から外す | 項目ごと無くなることがある。**番号が書かれているのに、省かれることもある** |
 
-`required` から外すと、項目がないときに、「書かれていなかった」のか「Claude が省いた」のかを区別できません。`null` を許した場合の動きは、[動かして確かめる例](#run-null-example)があります。
+`required` から外すと、項目がないときに、「書かれていなかった」のか「Claude が省いた」のかを区別できません。動かした例が、[`null` を許した場合](#run-null-example)と、[`required` から外した場合](#run-optional-example)にあります。
 
 `null` を許しても、`null` と実際の値のどちらを選ぶかは、Claude の判断です。選び方の伝え方は、[Architect 4.3 の「書かれていない情報を、作らせない」](./architect-4-prompt-output#_4-3-書かれていない情報を、作らせない)にあります。
 
@@ -364,6 +364,158 @@ phone の値: None
 ```
 
 受け取ってから使うまでの、残りの確かめ方は、[分野 6 の「受け取ってから使うまでの順番」](./developer-6-prompt-context#受け取ってから使うまでの順番)にあります。
+
+#### `phone` を `required` から外すと、どうなるか {#run-optional-example}
+
+今度は、`phone` を `required` から外し、型を文字列だけにします。文章は同じで、電話番号は書かれていません。
+
+##### コード
+
+`json1.py` を写して `json2.py` という名前で保存し、2 か所を変えます。1 つ目は、スキーマです。
+
+```python
+schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},   # 文字列
+        "phone": {"type": "string"},  # 文字列だけ。null は使えない
+    },
+    "required": ["name"],           # 必ず入れるのは name だけ
+    "additionalProperties": False,  # ほかの項目は入れない
+}
+```
+
+2 つ目は、`phone` の値を表示する行です。項目がないときのエラーを受け止めます。
+
+```python
+    try:
+        print("phone の値:", data["phone"])
+    except KeyError as error:  # 辞書に、その名前の項目がないときのエラー
+        print("KeyError が起きました。無い項目:", error)
+```
+
+- `KeyError`：辞書に、その名前の項目がないときに起きるエラーです。
+
+##### 実行
+
+```bash
+python json2.py
+```
+
+実行結果の例です。
+
+```text
+停止理由: end_turn
+返ってきた文字列: {"name": "山田"}
+phone という項目はあるか: False
+KeyError が起きました。無い項目: 'phone'
+トークン数: 入力 202 / 出力 10
+```
+
+##### 結果から分かること
+
+1. **`phone` は、項目ごと無くなりました。** 「値が `null`」と「項目そのものがない」は、別の状態です。
+2. **API の呼び出しは成功しています。** 停止理由は `end_turn` で、返ってきた JSON もスキーマに合っています。失敗したのは、そのあとで `data["phone"]` を読んだ、自分のコードです。
+3. **`required` と `type` は、別のことを決めます。** `required` は、項目を必ず入れるかどうかです。`type` は、どんな値を入れてよいかです。
+
+| | `json1.py` | `json2.py` |
+|---|---|---|
+| `required` に `phone` が | ある | ない |
+| `phone` の `type` | `["string", "null"]` | `"string"` |
+| 返ってきた `phone` | 項目があり、値は `null` | 項目がない |
+| `data["phone"]` | `None` | `KeyError` |
+
+必須でない項目を入れるかどうかは、Claude が決めます。いつも無くなるとは限りません。反対に、文章に値が書かれていても、項目が抜けることがあります。値を失わないためには、`json1.py` のように、必須にして `null` を許します。
+
+#### 使えない書き方を送ると、どうなるか {#run-oneof-example}
+
+`phone` を、`oneOf` を使って「文字列か `null`」と書きます。JSON Schema としては正しい書き方ですが、構造化出力では使えません。
+
+##### コード
+
+`json1.py` を写して `json3.py` という名前で保存し、2 か所を変えます。1 つ目は、スキーマです。
+
+```python
+schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        # 誤り：oneOf は、構造化出力では使えない
+        "phone": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+    },
+    "required": ["name", "phone"],  # どちらの項目も、必ず入れる
+    "additionalProperties": False,  # ほかの項目は入れない
+}
+```
+
+2 つ目は、いちばん下の `if __name__ == "__main__":` からの部分です。400 エラーを受け止めて、表示します。
+
+```python
+if __name__ == "__main__":
+    try:
+        main()
+    except anthropic.BadRequestError as error:  # 400 エラー
+        print("エラーの番号:", error.status_code)
+        print("エラーの内容:", error.message)
+```
+
+- `anthropic.BadRequestError`：400 エラーのときに、SDK が出す例外です。
+
+##### 実行
+
+```bash
+python json3.py
+```
+
+実行結果の例です。`request_id` の値は省いています。
+
+```text
+エラーの番号: 400
+エラーの内容: 400 output_config.format.schema: Schema type 'oneOf' is not supported (request_id: ..., path: /v1/messages, type: invalid_request_error)
+```
+
+##### エラーの読み方
+
+番号、場所、内容の順に読みます。
+
+| 順 | 書かれていること | 意味 |
+|---|---|---|
+| 1. 番号 | `400`、`invalid_request_error` | 送った内容に誤りがある |
+| 2. 場所 | `output_config.format.schema` | リクエストの中の、スキーマの部分 |
+| 3. 内容 | `Schema type 'oneOf' is not supported` | `oneOf` には対応していない |
+
+**同じ内容を送り直しても、直りません。** スキーマを直します。公式ドキュメントは、`oneOf` の代わりに `anyOf` を使うように案内しています。
+
+```python
+"phone": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+```
+
+この `anyOf` の形は、公式の説明をもとにした例で、実行した結果ではありません。「文字列か `null`」だけなら、`json1.py` の `["string", "null"]` でも書けます。
+
+##### 2 つの失敗は、場所が違う
+
+<figure class="fig" id="fig-null-failures" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 452" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-null-failures-title">
+<title id="fig-null-failures-title">失敗した場所。json3.py は、API がスキーマを確かめるところで 400 エラーになり、Claude は動かない。json2.py は、API の呼び出しが成功し、JSON を辞書に変えたあと、data の phone を読むところで KeyError になる</title>
+<line class="fig-arr" x1="32" y1="318" x2="32" y2="332"/><path class="fig-head" d="M27 329 L32 337 L37 329"/>
+<line class="fig-arr" x1="32" y1="250" x2="32" y2="264"/><path class="fig-head" d="M27 261 L32 269 L37 261"/>
+<line class="fig-arr" x1="32" y1="124" x2="32" y2="196"/><path class="fig-head" d="M27 193 L32 201 L37 193"/>
+<line class="fig-arr" x1="32" y1="56" x2="32" y2="70"/><path class="fig-head" d="M27 67 L32 75 L37 67"/>
+<g class="fig-purple"><rect x="14" y="8" width="332" height="48" rx="8"/><text class="fig-th" x="180" y="24" text-anchor="middle" dominant-baseline="central">スキーマと文章を送る</text><text class="fig-ts" x="180" y="42" text-anchor="middle" dominant-baseline="central">自分のコードと SDK</text></g>
+<g class="fig-teal"><rect x="14" y="76" width="332" height="48" rx="8"/><text class="fig-th" x="180" y="92" text-anchor="middle" dominant-baseline="central">スキーマを確かめる</text><text class="fig-ts" x="180" y="110" text-anchor="middle" dominant-baseline="central">API</text></g>
+<g class="fig-amber"><rect x="70" y="134" width="276" height="48" rx="8"/><text class="fig-th" x="208" y="150" text-anchor="middle" dominant-baseline="central">json3.py は、ここで失敗</text><text class="fig-ts" x="208" y="168" text-anchor="middle" dominant-baseline="central">400 エラー。Claude は動かない</text></g>
+<line class="fig-arr" x1="50" y1="124" x2="50" y2="158"/><line class="fig-arr" x1="50" y1="158" x2="64" y2="158"/><path class="fig-head" d="M61 153 L69 158 L61 163"/>
+<g class="fig-teal"><rect x="14" y="202" width="332" height="48" rx="8"/><text class="fig-th" x="180" y="218" text-anchor="middle" dominant-baseline="central">返答を作る</text><text class="fig-ts" x="180" y="236" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<g class="fig-purple"><rect x="14" y="270" width="332" height="48" rx="8"/><text class="fig-th" x="180" y="286" text-anchor="middle" dominant-baseline="central">json.loads で、辞書に変える</text><text class="fig-ts" x="180" y="304" text-anchor="middle" dominant-baseline="central">自分のコード</text></g>
+<g class="fig-purple"><rect x="14" y="338" width="332" height="48" rx="8"/><text class="fig-th" x="180" y="354" text-anchor="middle" dominant-baseline="central">data["phone"] を読む</text><text class="fig-ts" x="180" y="372" text-anchor="middle" dominant-baseline="central">自分のコード</text></g>
+<g class="fig-amber"><rect x="70" y="396" width="276" height="48" rx="8"/><text class="fig-th" x="208" y="412" text-anchor="middle" dominant-baseline="central">json2.py は、ここで失敗</text><text class="fig-ts" x="208" y="430" text-anchor="middle" dominant-baseline="central">KeyError。API の呼び出しは成功している</text></g>
+<line class="fig-arr" x1="50" y1="386" x2="50" y2="420"/><line class="fig-arr" x1="50" y1="420" x2="64" y2="420"/><path class="fig-head" d="M61 415 L69 420 L61 425"/>
+</svg>
+<figcaption>図 3　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
+</figure>
+
+- **`json3.py`**：API が、リクエストを受け付けませんでした。Claude は返答を作っていません。直すのは、送ったスキーマです。
+- **`json2.py`**：API は成功し、スキーマに合った JSON を返しました。直すのは、スキーマの決め方か、項目がないときの自分のコードです。
 
 ### 今のモデルでは使えない、古い方法
 
@@ -585,7 +737,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
 <line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
 </svg>
-<figcaption>図 3　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+<figcaption>図 4　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
 </figure>
 
 ##### 1 つの断片は、JSON として読めない
@@ -759,7 +911,7 @@ if message.stop_reason == "tool_use":
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 4　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 5　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -885,7 +1037,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 5　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 6　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -918,10 +1070,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 6　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 7　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 6 と同じ流れのコードです。
+次は、図 7 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -1341,5 +1493,5 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
-| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
+| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
