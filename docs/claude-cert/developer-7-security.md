@@ -1,3 +1,9 @@
+---
+pageClass: sectioned-doc
+sectionNumbers: true
+outline: [2, 4]
+---
+
 # Developer 分野 7：セキュリティと安全性
 
 [Claude Certified Developer – Foundations](./developer) の出題分野 7「セキュリティと安全性」の解説です。比重は 8%（採点される 60 問のうち約 5 問）です。

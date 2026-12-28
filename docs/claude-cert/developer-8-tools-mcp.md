@@ -1,3 +1,9 @@
+---
+pageClass: sectioned-doc
+sectionNumbers: true
+outline: [2, 4]
+---
+
 # Developer 分野 8：ツールと MCP
 
 [Claude Certified Developer – Foundations](./developer) の出題分野 8「ツールと MCP」の解説です。比重は 10%（採点される 60 問のうち約 6 問）です。

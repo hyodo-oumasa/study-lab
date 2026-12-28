@@ -345,3 +345,35 @@
 .dark .fig .fig-purple > .fig-ts {
   fill: #cecbf6;
 }
+
+/* 節の多いページ（sectioned-doc、glossary-doc）の見出しと、右の「このページの内容」 */
+.sectioned-doc .section-number {
+  margin-right: 0.25em;
+  color: var(--vp-c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sectioned-doc .vp-doc h5 {
+  margin: 24px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--vp-c-divider);
+  line-height: 24px;
+  font-size: 16px;
+}
+
+.sectioned-doc .outline-link,
+.glossary-doc .outline-link {
+  padding: 4px 0;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+/* 2.1.1.1 の段は、今読んでいる 2.1 などの中だけ開く */
+.sectioned-doc .VPDocAsideOutline .root > li:not(:has(.active)) > ul ul {
+  display: none;
+}
+
+/* 用語集は用語が多いので、今読んでいる分類の中だけ開く */
+.glossary-doc .VPDocAsideOutline .root > li:not(:has(.active)) > ul {
+  display: none;
+}

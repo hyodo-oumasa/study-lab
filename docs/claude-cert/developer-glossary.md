@@ -1,3 +1,8 @@
+---
+pageClass: glossary-doc
+outline: [2, 3]
+---
+
 # Developer 用語集
 
 [Claude Certified Developer – Foundations](./developer) のページを読むときに出てくる用語の説明です。分野ごとのページより先に読むページとして作っています。

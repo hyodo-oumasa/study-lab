@@ -9,6 +9,40 @@ export default defineConfig({
   description: '個人の勉強で得た知見をまとめる学習ナレッジサイト',
   lastUpdated: true,
 
+  markdown: {
+    config(md) {
+      // frontmatter に sectionNumbers: true があるページで、「## 2.1 …」の下の見出しに
+      // 2.1.1、2.1.1.1 の番号を付ける。見出しの ID を決めたあとに足すので、URL は変わらない
+      md.core.ruler.push('section_numbers', (state) => {
+        if (!state.env.frontmatter?.sectionNumbers) return
+        let base = ''
+        let h3 = 0
+        let h4 = 0
+        state.tokens.forEach((token, i) => {
+          if (token.type !== 'heading_open' || token.level !== 0) return
+          const inline = state.tokens[i + 1]
+          if (token.tag === 'h2') {
+            base = inline.content.match(/^\d+\.\d+(?=\s)/)?.[0] ?? ''
+            h3 = h4 = 0
+            return
+          }
+          if (!base) return
+          let number = ''
+          if (token.tag === 'h3') {
+            number = `${base}.${++h3}`
+            h4 = 0
+          } else if (token.tag === 'h4' && h3 > 0) {
+            number = `${base}.${h3}.${++h4}`
+          }
+          if (!number) return
+          const label = new state.Token('html_inline', '', 0)
+          label.content = `<span class="section-number">${number}</span> `
+          inline.children?.unshift(label)
+        })
+      })
+    },
+  },
+
   // トップページの「ノートの棚」で使う書体（本文：BIZ UDPゴシック、見出し：Klee One）
   head: [
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],

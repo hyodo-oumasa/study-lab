@@ -1,3 +1,9 @@
+---
+pageClass: sectioned-doc
+sectionNumbers: true
+outline: [2, 4]
+---
+
 # Developer 分野 6：プロンプトとコンテキストのエンジニアリング
 
 [Claude Certified Developer – Foundations](./developer) の出題分野 6「プロンプトとコンテキストのエンジニアリング」の解説です。比重は 15%（採点される 60 問のうち約 9 問）です。

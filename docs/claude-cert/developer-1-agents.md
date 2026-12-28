@@ -1,3 +1,9 @@
+---
+pageClass: sectioned-doc
+sectionNumbers: true
+outline: [2, 4]
+---
+
 # Developer 分野 1：エージェントとワークフロー
 
 [Claude Certified Developer – Foundations](./developer) の出題分野 1「エージェントとワークフロー」の解説です。比重は 17%（採点される 60 問のうち約 10 問）です。
@@ -160,11 +166,15 @@ options = ClaudeAgentOptions(
 | `setting_sources` | 読み込む設定ファイルの範囲 | 書かないと、フォルダーの `CLAUDE.md`、設定、フックも読み込む |
 | `max_turns`、`max_budget_usd` | 上限 | 既定では、上限がない |
 
-### 最小のエージェントを動かす {#run-minimal-agent}
+### 演習：エージェントとフックを動かす {#agent-sdk-practice}
+
+小さなエージェントを作り、フックを足して、`updatedInput` の正しい書き方と誤った書き方を比べます。前の演習のコードを、順に書き換えます。
+
+#### 最小のエージェントを動かす {#run-minimal-agent}
 
 フックを付けない、いちばん小さな例です。Claude に、ファイルを 1 つ書かせます。使えるツールは、ファイルを書く `Write` だけにします。
 
-#### 準備
+##### 準備
 
 Python 3.10 以上と、Claude Console の API キーが要ります。実行すると、API の利用料がかかります。次は、macOS と Linux での手順です。
 
@@ -198,7 +208,7 @@ API キーは、環境変数 `ANTHROPIC_API_KEY` で渡します。`your-api-key
 export ANTHROPIC_API_KEY=your-api-key
 ```
 
-#### コード
+##### コード
 
 次の内容を、`agent_sdk_lab` の中に `step1.py` という名前で保存します。
 
@@ -253,7 +263,7 @@ if __name__ == "__main__":
 
 `async def` は、待ち時間のある処理を扱える関数の書き方です。`asyncio.run(main())` は、その関数を最後まで動かします。くわしくは、[用語集の「非同期処理」](./developer-glossary#async)で説明しています。
 
-#### 実行
+##### 実行
 
 ```bash
 python step1.py
@@ -270,7 +280,7 @@ report.md はあるか: True
 
 最初に「claude.ai connectors are disabled」で始まる案内が出ることがあります。API キーで動かすときは、claude.ai へのログインが要る機能を使えないためで、エラーではありません。
 
-#### 結果から分かること
+##### 結果から分かること
 
 1. **Claude が決めたのは、ツールの名前と入力です。** `file_path` と `content` は、依頼の文章をもとに Claude が作りました。
 2. **ファイルを書いたのは、Agent SDK です。** Messages API でループを自作するときと違い、`Write` を実行するコードも、`tool_result` を返すコードも書いていません。
@@ -281,13 +291,13 @@ report.md はあるか: True
 
 `Write` とだけ書いた `allowed_tools` は、**どこに書くかを限りません**。書く場所や内容を、実行の前に調べたり直したりするには、`PreToolUse` のフックを使います（[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)）。
 
-### フックを足して、`input_data` を見る {#see-input-data}
+#### フックを足して、`input_data` を見る {#see-input-data}
 
 前の節のエージェントに、`PreToolUse` のフックを 1 つ足します。このフックは、操作を止めも直しもしません。**いつ呼ばれ、何が渡されるか**を表示するだけです。
 
 フックの関数は、**コールバック関数**です。自分のコードでは呼ばず、SDK に登録しておき、ツールを実行する直前に SDK が呼びます。
 
-#### コード
+##### コード
 
 前の節と同じ `agent_sdk_lab` の中に、`step2.py` という名前で保存します。仮想環境と API キーの準備も、前の節と同じです。
 
@@ -362,7 +372,7 @@ if __name__ == "__main__":
 
 `show_input` を呼ぶ行は、このファイルのどこにもありません。
 
-#### 実行
+##### 実行
 
 ```bash
 python step2.py
@@ -398,7 +408,7 @@ Claude の文章: 完了しました！`/.../agent_sdk_lab/work/report.md` に�
 report.md はあるか: True
 ```
 
-#### 結果から分かること
+##### 結果から分かること
 
 1. **フックは、ツールの実行の前に動きます。** フックの中では `report.md` がまだなく（`False`）、最後にはあります（`True`）。
 2. **`tool_name` と `tool_input` で、これから起きることが分かります。** `tool_name` はツールの名前です。`tool_input` は Claude が決めた入力で、`Write` では `file_path` と `content` が入ります。項目は、ツールごとに違います。
@@ -415,11 +425,11 @@ report.md はあるか: True
 
 用語の 1 つずつの説明は、[用語集の「フックの入力と出力」](./developer-glossary#hook-io)にあります。`{}` の代わりに指示を返して、操作を止めたり直したりする方法は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
 
-### `updatedInput` の置き場所を間違えると、どうなるか {#misplaced-updated-input}
+#### `updatedInput` の置き場所を間違えると、どうなるか {#misplaced-updated-input}
 
 フックでツールの入力を変えるには、[`updatedInput`](./developer-glossary#updated-input) を返します。正しい置き場所は、`hookSpecificOutput` の**中**です。ここでは、わざと**外側**に置いて、何が起きるかを見ます。
 
-#### コード
+##### コード
 
 `agent_sdk_lab` の中に、`step3.py` という名前で保存します。フックは、書き込み先を `work/report.md` から `work/drafts/report.md` に変えようとします。
 
@@ -493,7 +503,7 @@ if __name__ == "__main__":
 
 `{**tool_input, "file_path": …}` は、元の入力をすべて写し、`file_path` だけを変えた辞書です。この部分は正しく、誤りは**置き場所だけ**です。
 
-#### 実行
+##### 実行
 
 ```bash
 python step3.py
@@ -510,13 +520,13 @@ work/report.md はあるか: True
 work/drafts/report.md はあるか: False
 ```
 
-#### 結果から分かること
+##### 結果から分かること
 
 1. **書き込み先は、変わりませんでした。** 元の `work/report.md` に書かれ、`work/drafts/report.md` はできていません。
 2. **エラーは出ません。** フックは呼ばれ、最後は `success` です。この出力のどこにも、書き換えが効かなかったとは書かれていません。
 3. **`success` は、フックが思いどおりに働いた証拠になりません。** 書き換えを確かめるには、実際にどこに書かれたかを見ます。
 
-#### コードのどこを見るか
+##### コードのどこを見るか
 
 `updatedInput` が、**どのかっこの中にあるか**を見ます。
 
@@ -542,11 +552,11 @@ return {
 
 正しい形を実行した結果は、[次の節](#correct-updated-input)にあります。戻り値の 2 つの層と、ほかの間違え方は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
 
-### `updatedInput` を正しい場所に置いて、確かめる {#correct-updated-input}
+#### `updatedInput` を正しい場所に置いて、確かめる {#correct-updated-input}
 
 前の節のフックで、`updatedInput` を `hookSpecificOutput` の**中**に移します。変える処理は、これだけです。
 
-#### コード
+##### コード
 
 `step3.py` を写して `step4.py` という名前で保存し、`redirect` を次のものに替えます。ほかの部分は同じです。
 
@@ -567,7 +577,7 @@ async def redirect(input_data, tool_use_id, context):
 
 `{**tool_input, …}` で、書き込む中身（`content`）など、変えない項目も含めています。`updatedInput` は、入力の全体を置き換えるからです。
 
-#### 実行
+##### 実行
 
 ```bash
 python step4.py
@@ -584,7 +594,7 @@ work/report.md はあるか: False
 work/drafts/report.md はあるか: True
 ```
 
-#### 結果から分かること
+##### 結果から分かること
 
 1. **書き込み先が、変わりました。** `work/report.md` はなく、`work/drafts/report.md` ができました。前の節とは、結果が逆です。
 2. **はじめの 2 行に出るのは、置き換える前の入力です。** Claude が決めた入力と、フックが受け取った入力なので、`work/report.md` のままです。
@@ -592,11 +602,11 @@ work/drafts/report.md はあるか: True
 
 入力を書き換えたときは、**Claude の文章ではなく、実際のファイルか、ツールの結果で確かめます。**
 
-### `updatedInput` に、変えない項目を入れないと、どうなるか {#missing-updated-input-field}
+#### `updatedInput` に、変えない項目を入れないと、どうなるか {#missing-updated-input-field}
 
 今度は、置き場所は正しいまま、`**tool_input` を外します。`updatedInput` に入るのは、`file_path` だけです。
 
-#### コード
+##### コード
 
 `step4.py` を写して `step5.py` という名前で保存し、次の 3 か所を変えます。2 と 3 は、ツールの結果を画面に出すための変更です。
 
@@ -650,7 +660,7 @@ async def main():
 
 ツールの結果は、`UserMessage` の中のブロックに入っています。
 
-#### 実行
+##### 実行
 
 ```bash
 python step5.py
@@ -675,13 +685,13 @@ work/drafts/report.md はあるか: False
 - **`The required parameter 'content' is missing`**：必須の項目 `content` がありません。
 - **`The tool input from the model was valid; the hook's rewrite of it was not.`**：Claude が決めた入力は正しく、フックの書き換えが正しくありません。
 
-#### 結果から分かること
+##### 結果から分かること
 
 1. **`updatedInput` は、入力の全体と入れ替わります。** `file_path` だけを返したので、`content` がなくなりました。変えない項目も、`**tool_input` で含めます。
 2. **Claude がやり直しても、直りません。** Claude は 3 回とも `content` を付けて呼び出しましたが、フックが毎回外しました。直すのは、プロンプトではなくフックのコードです。
 3. **最後の `success` は、ファイルができたという意味ではありません。** エージェントの実行が終わったという意味です。ファイルは、どちらの場所にもできていません。
 
-#### 3 つの実行を比べる
+##### 3 つの実行を比べる
 
 | フックの書き方 | ツールの結果 | 書かれた場所 | 最後の表示 |
 |---|---|---|---|
@@ -705,7 +715,11 @@ work/drafts/report.md はあるか: False
 - 失敗したときは、例外で止めず、`isError` を付けて、直し方の分かる文を返します。Claude が読んで、次の手を考えられます。
 - 読むだけのツールには `readOnlyHint` を付けると、並列に呼べます。これは**目印**で、書き込みを防ぐ力はありません。
 
-### フックは、いつ動くか {#when-hooks-run}
+### フックのしくみ {#hook-mechanism}
+
+フックが動く時点と、入力を書き換えるときの戻り値の形です。
+
+#### フックは、いつ動くか {#when-hooks-run}
 
 フックは、2 段で選びます。
 
@@ -755,7 +769,7 @@ work/drafts/report.md はあるか: False
 
 **`Stop` と `SessionEnd` は、名前が似ていますが、時点が違います。** `Stop` は、応答を終えるたびに動きます。10 回やりとりすれば、10 回動きます。会話が終わったときの後始末は、`SessionEnd` に書きます。なお、利用者が途中で中断したときは、`Stop` は動きません。
 
-#### 情報を足す：`additionalContext` の届く先
+##### 情報を足す：`additionalContext` の届く先
 
 フックが [`additionalContext`](./developer-glossary#additional-context) を返すと、その文字列が Claude のコンテキストに入ります。入る場所は、イベントで違います。
 
@@ -768,7 +782,7 @@ work/drafts/report.md はあるか: False
 
 会話の間ずっと変わらない情報なら、`SessionStart` で一度だけ足します。`UserPromptSubmit` で足すと、同じ文字列がメッセージのたびに増えます。反対に、毎回変わる情報は、`UserPromptSubmit` で足します。いつも同じ決まりなら、フックを使わず `CLAUDE.md` に書きます。
 
-#### `SessionStart` は、始まり方で絞る
+##### `SessionStart` は、始まり方で絞る
 
 `SessionStart` は、新しい会話のほかに、再開や圧縮のあとにも動きます。どれで動いたかは、入力の `source` に入ります。[`matcher`](./developer-glossary#matcher) にも、同じ値を書きます。
 
@@ -816,7 +830,7 @@ for await (const message of query({
 }
 ```
 
-#### Python では、`SessionStart` と `SessionEnd` を関数で書けない
+##### Python では、`SessionStart` と `SessionEnd` を関数で書けない
 
 この 2 つをコールバック関数として登録できるのは、**TypeScript の SDK だけ**です。Python では、設定ファイルに、シェルコマンドのフックとして書きます。
 
@@ -850,7 +864,7 @@ options = ClaudeAgentOptions(
 - `SessionStart` のコマンドが標準出力に書いた文字は、そのままコンテキストに入ります。
 - 表のほかの 7 つは、Python でも関数で書けます。
 
-#### フックを直すとき
+##### フックを直すとき
 
 次を確かめます。
 
@@ -861,7 +875,7 @@ options = ClaudeAgentOptions(
 
 例は [フックで止めて、理由を Claude に返す](./architect-1-agents#フックで止めて、理由を-claude-に返す) と [数える決まりはフックで守る](./architect-1-agents#委任の回数のように、数える決まりはフックで守る-権限の確認の順番) にあります。
 
-### PreToolUse のフックで、入力を書き換える {#rewrite-tool-input}
+#### PreToolUse のフックで、入力を書き換える {#rewrite-tool-input}
 
 フックは、操作を止めるだけでなく、ツールに渡る**入力を直してから実行させる**こともできます。使う言葉（コールバック関数、`input_data`、`updatedInput` など）は、[用語集の「フックの入力と出力」](./developer-glossary#hook-io)で 1 つずつ説明しています。
 
@@ -916,7 +930,7 @@ options = ClaudeAgentOptions(
 <figcaption>図 3　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
 </figure>
 
-#### 引数は 3 つ、指示は戻り値で伝える
+##### 引数は 3 つ、指示は戻り値で伝える
 
 | 引数 | 中身 |
 |---|---|
@@ -926,7 +940,7 @@ options = ClaudeAgentOptions(
 
 SDK への指示は、**戻り値**で伝えます。`input_data` の中身を関数の中で書き換えるのではなく、新しい入力を作って返します。何も指示しないときは `{}` を返します。`{}` は「許可」ではなく「**判断なし**」で、通常の[権限の判定](./architect-1-agents#委任の回数のように、数える決まりはフックで守る-権限の確認の順番)に進みます。
 
-#### 戻り値は 2 層
+##### 戻り値は 2 層
 
 | 層 | 入れるもの | はたらき |
 |---|---|---|
@@ -935,7 +949,7 @@ SDK への指示は、**戻り値**で伝えます。`input_data` の中身を�
 
 `continue_` の末尾の `_` は、Python に `continue` という予約語（名前に使えない語）があるために付いています。SDK が `continue` に直して送ります。
 
-#### 書き方
+##### 書き方
 
 Bash ツールの入力は、`{"command": "npm test", "timeout": 600000}` のような形です。`timeout` は、コマンドを打ち切るまでの時間（ミリ秒）です。次のフックは、`timeout` だけを 60 秒に決め、ほかの項目はそのまま残します。
 
@@ -983,7 +997,7 @@ return {
 
 入力が `{"timeout": 60000}` だけになり、必須の `command` がなくなります。入力の検証で失敗し、ツールは実行されません。[実行した例](#missing-updated-input-field)では、Claude がやり直しても同じエラーになりました。
 
-#### `permissionDecision` との組み合わせ
+##### `permissionDecision` との組み合わせ
 
 | `permissionDecision` | 書き換えた入力の扱い |
 |---|---|
@@ -996,7 +1010,7 @@ return {
 - `"allow"` を返しても、設定にある拒否と確認のルールは調べられます。調べる対象は、書き換えたあとの入力です。
 - 自動モード（操作の安全を分類器が判定する許可モード）では、`permissionDecision` を書かずに入力を変えると、呼び出しが拒否されることがあります。
 
-#### 関数が失敗したとき
+##### 関数が失敗したとき
 
 フックの関数が例外で止まると、`PreToolUse` では、**既定では操作が先へ進み**、通常の権限の判定に渡ります。`return` を書き忘れて何も返さないときも、失敗と同じ扱いです。
 
@@ -1010,7 +1024,7 @@ HookMatcher(matcher="Bash", hooks=[check_command], on_failure="block")
 - 関数の中で例外を受け止めて `{}` を返すと、失敗とみなされず、操作は先へ進みます。守りのフックでは、例外をそのまま外へ出します。
 - 時間切れは別の扱いで、`PreToolUse` では、`on_failure` を書かなくても、そのツールの呼び出しは止まります。
 
-#### 場面から見分ける
+##### 場面から見分ける
 
 | 問題文の手がかり | 見るところ、選ぶもの |
 |---|---|
