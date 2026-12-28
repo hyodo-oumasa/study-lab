@@ -222,10 +222,77 @@ zipped = [
 - **1（誤り）**：結果を全部集めた**あとに**、並び順を頼りに `id` を付けます。
 - **3（正しい）**：`run_with_id` が、**実行するその場で**、同じ `call` の `id` と結果を組にします。
 
+##### 直す前と後のコード {#fix-id-pairing}
+
+`calls`、`SECONDS`、`WATER` は、上のコードと同じです。
+
+直す前：
+
 ```python
-async def run_with_id(call):
-    return to_result(call["id"], await get_water_temp(call["beach"]))
+async def get_water_temp(beach):  # ツールを実行する関数
+    await asyncio.sleep(SECONDS[beach])  # 通信の代わり
+    return WATER[beach]
+
+
+def to_result(call_id, content):
+    return {"type": "tool_result", "tool_use_id": call_id, "content": content}
+
+
+async def run_all(calls):
+    ids = [c["id"] for c in calls]
+    finished = []
+    for done in asyncio.as_completed([get_water_temp(c["beach"]) for c in calls]):
+        finished.append(await done)
+    return [to_result(i, content) for i, content in zip(ids, finished)]
 ```
+
+直した後：
+
+```python
+async def get_water_temp(beach):  # 変えない
+    await asyncio.sleep(SECONDS[beach])  # 通信の代わり
+    return WATER[beach]
+
+
+def to_result(call_id, content):
+    return {"type": "tool_result", "tool_use_id": call_id, "content": content}
+
+
+async def run_with_id(call):  # 変更 1：id と結果を組にする関数を足す
+    content = await get_water_temp(call["beach"])
+    return to_result(call["id"], content)
+
+
+async def run_all(calls):
+    results = []
+    for done in asyncio.as_completed([run_with_id(c) for c in calls]):  # 変更 2：足した関数を呼ぶ
+        results.append(await done)
+    return results  # 変更 3：zip の行を消す
+```
+
+変わるのは 3 か所です。
+
+1. `id` と結果を組にする関数 `run_with_id` を足す。
+2. `as_completed` に渡すところで、`get_water_temp` の代わりに `run_with_id` を呼ぶ。
+3. `zip` の行を消す。`id` は結果に付いているので、`ids` の一覧も要らなくなる。
+
+**ツールを実行する関数 `get_water_temp` は、変えません。**
+
+##### `call_A` だけを、順に追う {#trace-one-call}
+
+`call_A` は、北の浜の水温を調べる呼び出しです。正しい結果は「14 度」で、3 つの中で最後に終わります。
+
+直す前：
+
+1. `get_water_temp("北の浜")` を始めます。渡すのは浜の名前だけで、`call_A` は渡しません。
+2. 最後に「14 度」が返り、`finished` の 3 番目に入ります。
+3. `zip` が、`ids` の 1 番目の `call_A` と、`finished` の 1 番目の「18 度」を組にします。**「18 度」は、中の浜の水温です。**
+
+直した後：
+
+1. `run_with_id(call)` を始めます。`call` には、`call_A` と「北の浜」の両方が入っています。
+2. 最後に「14 度」が返ります。同じ `call` の `id` を使い、その場で `call_A` と「14 度」を組にします。
+3. 組になった結果が、`results` の 3 番目に入ります。**3 番目でも、`call_A` の結果は「14 度」のままです。**
 
 ##### エラーになる誤りと、ならない誤り
 
