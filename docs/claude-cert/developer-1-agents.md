@@ -415,6 +415,133 @@ report.md はあるか: True
 
 用語の 1 つずつの説明は、[用語集の「フックの入力と出力」](./developer-glossary#hook-io)にあります。`{}` の代わりに指示を返して、操作を止めたり直したりする方法は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
 
+### `updatedInput` の置き場所を間違えると、どうなるか {#misplaced-updated-input}
+
+フックでツールの入力を変えるには、[`updatedInput`](./developer-glossary#updated-input) を返します。正しい置き場所は、`hookSpecificOutput` の**中**です。ここでは、わざと**外側**に置いて、何が起きるかを見ます。
+
+#### コード
+
+`agent_sdk_lab` の中に、`step3.py` という名前で保存します。フックは、書き込み先を `work/report.md` から `work/drafts/report.md` に変えようとします。
+
+```python
+import asyncio
+from pathlib import Path
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    HookMatcher,
+    ResultMessage,
+    query,
+)
+
+WORK = Path(__file__).parent / "work"
+REPORT = WORK / "report.md"            # Claude に頼む書き込み先
+DRAFT = WORK / "drafts" / "report.md"  # フックで変えたい書き込み先
+
+
+# フックの関数。書き込み先を drafts の中に変えようとする
+async def redirect(input_data, tool_use_id, context):
+    tool_input = input_data["tool_input"]
+    print("フックが受け取った書き込み先:", tool_input["file_path"])
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+        },
+        # 誤り：hookSpecificOutput の外側に置いている
+        "updatedInput": {**tool_input, "file_path": str(DRAFT)},
+    }
+
+
+options = ClaudeAgentOptions(
+    model="claude-haiku-4-5",
+    cwd=WORK,                 # エージェントの作業フォルダー
+    tools=["Write"],          # 使える組み込みのツールは Write だけ
+    allowed_tools=["Write"],  # Write は確認なしで実行してよい
+    max_turns=4,              # くり返しの回数の上限
+    max_budget_usd=0.05,      # 費用の上限の目安（ドル）
+    setting_sources=[],       # ふだんの Claude Code の設定とフックを読み込まない
+    strict_mcp_config=True,   # ふだんの MCP サーバーを読み込まない
+    # Write を実行する直前に redirect を呼ぶよう、SDK に登録する
+    hooks={"PreToolUse": [HookMatcher(matcher="Write", hooks=[redirect])]},
+)
+
+
+async def main():
+    REPORT.unlink(missing_ok=True)  # 前回のファイルを消してから始める
+    DRAFT.unlink(missing_ok=True)
+
+    prompt = f"{REPORT} に「こんにちは」とだけ書いてください。"
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if hasattr(block, "text"):
+                    print("Claude の文章:", block.text)
+                elif hasattr(block, "name"):
+                    print("ツールの呼び出し:", block.name, block.input)
+        elif isinstance(message, ResultMessage):
+            print("終了:", message.subtype, "/ 費用の見積もり（ドル）:", message.total_cost_usd)
+
+    print("work/report.md はあるか:", REPORT.exists())
+    print("work/drafts/report.md はあるか:", DRAFT.exists())
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`{**tool_input, "file_path": …}` は、元の入力をすべて写し、`file_path` だけを変えた辞書です。この部分は正しく、誤りは**置き場所だけ**です。
+
+#### 実行
+
+```bash
+python step3.py
+```
+
+次は、実行結果の例です。ファイルの場所は、`...` に省いています。
+
+```text
+ツールの呼び出し: Write {'file_path': '/.../agent_sdk_lab/work/report.md', 'content': 'こんにちは'}
+フックが受け取った書き込み先: /.../agent_sdk_lab/work/report.md
+Claude の文章: 完了しました！ファイル `/.../agent_sdk_lab/work/report.md` に「こんにちは」と書き込みました。
+終了: success / 費用の見積もり（ドル）: 0.0047347
+work/report.md はあるか: True
+work/drafts/report.md はあるか: False
+```
+
+#### 結果から分かること
+
+1. **書き込み先は、変わりませんでした。** 元の `work/report.md` に書かれ、`work/drafts/report.md` はできていません。
+2. **エラーは出ません。** フックは呼ばれ、最後は `success` です。この出力のどこにも、書き換えが効かなかったとは書かれていません。
+3. **`success` は、フックが思いどおりに働いた証拠になりません。** 書き換えを確かめるには、実際にどこに書かれたかを見ます。
+
+#### コードのどこを見るか
+
+`updatedInput` が、**どのかっこの中にあるか**を見ます。
+
+```python
+# 誤り：hookSpecificOutput のかっこが閉じたあとにある
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+    },
+    "updatedInput": {**tool_input, "file_path": str(DRAFT)},
+}
+
+# 正しい形：hookSpecificOutput のかっこの中にある
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {**tool_input, "file_path": str(DRAFT)},
+    },
+}
+```
+
+正しい形は、公式ドキュメントの説明によるものです。戻り値の 2 つの層と、ほかの間違え方は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
+
 ### サブエージェントが受け取るもの
 
 サブエージェントには、**親の会話も、親のシステムプロンプトも届きません**（会話ごと引き継ぐ「フォーク」という形を除きます）。届くのは、自分のプロンプト、任せるときの文章、ツールの定義、プロジェクトの `CLAUDE.md` です。調べたファイルの場所や決まったことは、任せる文章に書きます。
@@ -693,7 +820,7 @@ return {
 }
 ```
 
-書き換えは反映されません。`updatedInput` は、`hookSpecificOutput` の中に置きます。
+書き換えは反映されません。`updatedInput` は、`hookSpecificOutput` の中に置きます。エラーも出ないことは、[実行した例](#misplaced-updated-input)で確かめられます。
 
 ```python
 # 誤り 2：変える項目だけを返している
@@ -945,10 +1072,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」と「フックを足して、`input_data` を見る」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている（最後の例の「正しい形」は、実行していない）。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
 | 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
