@@ -320,6 +320,33 @@
   fill: #534ab7;
 }
 
+.fig .fig-amber > rect {
+  fill: #fdf1d8;
+  stroke: #9a6700;
+  stroke-width: 0.5;
+}
+
+.fig .fig-amber > .fig-th {
+  fill: #5c3d00;
+}
+
+.fig .fig-amber > .fig-ts {
+  fill: #7a5200;
+}
+
+.dark .fig .fig-amber > rect {
+  fill: #4a3305;
+  stroke: #e3b341;
+}
+
+.dark .fig .fig-amber > .fig-th {
+  fill: #fdf1d8;
+}
+
+.dark .fig .fig-amber > .fig-ts {
+  fill: #f0cf85;
+}
+
 .dark .fig .fig-teal > rect {
   fill: #085041;
   stroke: #5dcaa5;
