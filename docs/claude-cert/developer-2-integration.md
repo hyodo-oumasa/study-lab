@@ -86,7 +86,7 @@ outline: [2, 4]
 
 <figure class="fig" id="fig-match-results" style="scroll-margin-top:140px">
 <svg viewBox="0 0 360 344" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-match-results-title">
-<title id="fig-match-results-title">呼び出しは、call_A が北の浜、call_B が中の浜、call_C が南の浜の順。結果は、中の浜の 18 度、南の浜の 23 度、北の浜の 14 度の順に返る。zip すると、call_A に 18 度、call_B に 23 度、call_C に 14 度が付き、すべて違う。id を持たせると、call_B に 18 度、call_C に 23 度、call_A に 14 度が付き、すべて正しい</title>
+<title id="fig-match-results-title">呼び出しは、call_A が北の浜、call_B が中の浜、call_C が南の浜の順。結果は、中の浜の 18 度、南の浜の 23 度、北の浜の 14 度の順に返る。zip すると、call_A に 18 度、call_B に 23 度、call_C に 14 度が付き、すべて違う。実行するその場で id と組にすると、call_B に 18 度、call_C に 23 度、call_A に 14 度が付き、すべて正しい</title>
 <text class="fig-ts" x="14" y="16" dominant-baseline="central">呼び出しの順</text>
 <g class="fig-purple"><rect x="14" y="30" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="46" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="66" y="64" text-anchor="middle" dominant-baseline="central">北の浜</text></g>
 <g class="fig-purple"><rect x="128" y="30" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="46" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="180" y="64" text-anchor="middle" dominant-baseline="central">中の浜</text></g>
@@ -99,7 +99,7 @@ outline: [2, 4]
 <g class="fig-amber"><rect x="14" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="218" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="66" y="236" text-anchor="middle" dominant-baseline="central">18 度</text></g>
 <g class="fig-amber"><rect x="128" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="218" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="180" y="236" text-anchor="middle" dominant-baseline="central">23 度</text></g>
 <g class="fig-amber"><rect x="242" y="202" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="218" text-anchor="middle" dominant-baseline="central">call_C</text><text class="fig-ts" x="294" y="236" text-anchor="middle" dominant-baseline="central">14 度</text></g>
-<text class="fig-ts" x="14" y="274" dominant-baseline="central">id を持たせた組：順番は違っても、正しい</text>
+<text class="fig-ts" x="14" y="274" dominant-baseline="central">実行するその場で組にした：順番は違っても、正しい</text>
 <g class="fig-teal"><rect x="14" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="66" y="304" text-anchor="middle" dominant-baseline="central">call_B</text><text class="fig-ts" x="66" y="322" text-anchor="middle" dominant-baseline="central">18 度</text></g>
 <g class="fig-teal"><rect x="128" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="180" y="304" text-anchor="middle" dominant-baseline="central">call_C</text><text class="fig-ts" x="180" y="322" text-anchor="middle" dominant-baseline="central">23 度</text></g>
 <g class="fig-teal"><rect x="242" y="288" width="104" height="48" rx="8"/><text class="fig-th" x="294" y="304" text-anchor="middle" dominant-baseline="central">call_A</text><text class="fig-ts" x="294" y="322" text-anchor="middle" dominant-baseline="central">14 度</text></g>
@@ -167,7 +167,7 @@ async def main():
     paired = []
     for done in asyncio.as_completed([run_with_id(c) for c in calls]):
         paired.append(await done)
-    show("3. id を持たせる", paired)
+    show("3. その場で id と組にする", paired)
 
     # 4. gather は、渡した順に結果を返す
     ordered = await asyncio.gather(*[get_water_temp(c["beach"]) for c in calls])
@@ -186,7 +186,7 @@ asyncio.run(main())
   call_A（北の浜）: 18 度 … 違う
   call_B（中の浜）: 23 度 … 違う
   call_C（南の浜）: 14 度 … 違う
-3. id を持たせる
+3. その場で id と組にする
   call_B（中の浜）: 18 度 … 正しい
   call_C（南の浜）: 23 度 … 正しい
   call_A（北の浜）: 14 度 … 正しい
@@ -198,8 +198,34 @@ asyncio.run(main())
 
 - **1 は、すべて取り違えています。** `id` は 3 つともそろっているので、形の上では正しい `tool_result` です。
 - **2 も、直っていません。** 並べ替えると、`id` と中身が、違う組のまま一緒に動きます。
-- **3 は、終わった順のままでも正しい組です。** 実行する関数の中で、`id` と結果を一緒にしているので、順番に左右されません。
+- **3 は、終わった順のままでも正しい組です。** 実行する関数の中で、同じ呼び出しの `id` と結果を組にしているので、順番に左右されません。
 - **4 も、正しい組です。** `gather` の結果は渡した順なので、`zip` で組み合わせられます。
+
+##### `id` があるのに、なぜ取り違えるのか {#why-id-mismatch}
+
+1 のコードも、`tool_use_id` に `id` を入れています。誤りは、`id` の欄がないことではありません。**その `id` に、別の呼び出しの結果を組み合わせていること**です。1 の `zip` の行を、分けて見ます。
+
+```python
+zipped = [
+    to_result(i, content)
+    for i, content in zip(
+        ids,       # 呼び出した順の id：call_A、call_B、call_C
+        finished,  # 終わった順の中身：18 度、23 度、14 度
+    )
+]
+```
+
+`finished` に入っているのは、中身だけです。「18 度」が、どの呼び出しの結果かという情報はありません。そのため、あとから正しい `id` を選ぶことができません。
+
+違いは、`id` と結果を組にする時点です。
+
+- **1（誤り）**：結果を全部集めた**あとに**、並び順を頼りに `id` を付けます。
+- **3（正しい）**：`run_with_id` が、**実行するその場で**、同じ `call` の `id` と結果を組にします。
+
+```python
+async def run_with_id(call):
+    return to_result(call["id"], await get_water_temp(call["beach"]))
+```
 
 ##### エラーになる誤りと、ならない誤り
 
