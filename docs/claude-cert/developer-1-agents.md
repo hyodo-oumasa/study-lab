@@ -540,7 +540,57 @@ return {
 }
 ```
 
-正しい形は、公式ドキュメントの説明によるものです。戻り値の 2 つの層と、ほかの間違え方は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
+正しい形を実行した結果は、[次の節](#correct-updated-input)にあります。戻り値の 2 つの層と、ほかの間違え方は、[PreToolUse のフックで、入力を書き換える](#rewrite-tool-input)で説明します。
+
+### `updatedInput` を正しい場所に置いて、確かめる {#correct-updated-input}
+
+前の節のフックで、`updatedInput` を `hookSpecificOutput` の**中**に移します。変える処理は、これだけです。
+
+#### コード
+
+`step3.py` を写して `step4.py` という名前で保存し、`redirect` を次のものに替えます。ほかの部分は同じです。
+
+```python
+# フックの関数。書き込み先を drafts の中に変えようとする
+async def redirect(input_data, tool_use_id, context):
+    tool_input = input_data["tool_input"]
+    print("フックが受け取った書き込み先:", tool_input["file_path"])
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            # 正しい：hookSpecificOutput の中に置いている
+            "updatedInput": {**tool_input, "file_path": str(DRAFT)},
+        },
+    }
+```
+
+`{**tool_input, …}` で、書き込む中身（`content`）など、変えない項目も含めています。`updatedInput` は、入力の全体を置き換えるからです。
+
+#### 実行
+
+```bash
+python step4.py
+```
+
+次は、実行結果の例です。ファイルの場所は、`...` に省いています。
+
+```text
+ツールの呼び出し: Write {'file_path': '/.../agent_sdk_lab/work/report.md', 'content': 'こんにちは'}
+フックが受け取った書き込み先: /.../agent_sdk_lab/work/report.md
+Claude の文章: 完了しました。ファイル `/.../agent_sdk_lab/work/report.md` に「こんにちは」と書き込みました。
+終了: success / 費用の見積もり（ドル）: 0.0047752
+work/report.md はあるか: False
+work/drafts/report.md はあるか: True
+```
+
+#### 結果から分かること
+
+1. **書き込み先が、変わりました。** `work/report.md` はなく、`work/drafts/report.md` ができました。前の節とは、結果が逆です。
+2. **はじめの 2 行に出るのは、置き換える前の入力です。** Claude が決めた入力と、フックが受け取った入力なので、`work/report.md` のままです。
+3. **Claude の文章は、実際の書き込み先と違いました。** ツールの結果には `work/drafts/report.md` に作ったと書かれていましたが、Claude は `work/report.md` に書き込んだと答えました。これは 1 回の実行での結果で、いつもこうなるとは限りません。
+
+入力を書き換えたときは、**Claude の文章ではなく、実際のファイルか、ツールの結果で確かめます。**
 
 ### サブエージェントが受け取るもの
 
@@ -820,7 +870,7 @@ return {
 }
 ```
 
-書き換えは反映されません。`updatedInput` は、`hookSpecificOutput` の中に置きます。エラーも出ないことは、[実行した例](#misplaced-updated-input)で確かめられます。
+書き換えは反映されません。`updatedInput` は、`hookSpecificOutput` の中に置きます。実行すると、[エラーも出ません](#misplaced-updated-input)。
 
 ```python
 # 誤り 2：変える項目だけを返している
@@ -1077,5 +1127,5 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている（最後の例の「正しい形」は、実行していない）。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
 | 確かめていない内容 | 条件で選ぶ表、分ける理由の表、症状の表、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
