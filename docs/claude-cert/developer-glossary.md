@@ -669,6 +669,126 @@ except anthropic.APIStatusError as e:
 
 **範囲の狭いものから、先に書きます。** 上から順に調べられ、最初に当てはまった 1 つだけが動くからです。`RateLimitError` を先に書くと、利用額の上限の 429 も、そこで処理されます。
 
+## ストリーミング {#streaming}
+
+### ストリーミング（streaming） {#streaming-term}
+
+**意味**：**応答が全部できあがるのを待たずに、できた部分から順に受け取る方法**です。
+
+**日常の言葉との違い**：動画や音楽の配信のことではありません。Claude の応答を、少しずつ受け取ることを指します。
+
+**何のためにあるか**：長い応答でも、書き始めの部分から画面に出せるためです。また、長い応答を待つ間に、時間切れで接続が切れるのを防げます。
+
+**書き方**：Messages API のリクエストに、`stream=True` を付けます。
+
+```python
+stream = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "トマトの育て方を教えてください。"}],
+    stream=True,
+)
+
+for event in stream:
+    print(event.type)
+```
+
+- `stream=True`：ストリーミングで受け取る指定です。
+- `for event in stream`：届いたものを、1 つずつ取り出します。1 つ 1 つを、次に説明するイベントと呼びます。
+
+### ストリーミングのイベント（event） {#stream-event}
+
+**意味**：ストリーミングで届く、**1 つ 1 つの知らせ**です。何の知らせかは、`type` に書かれています。
+
+**日常の言葉との違い**：催しのことではありません。「応答が始まった」「文章の一部が届いた」といった、出来事の知らせです。
+
+**何のためにあるか**：受け取る側が、今どこまで進んだかを知るためです。
+
+| `type` | 知らせる内容 |
+|---|---|
+| `message_start` | 応答が始まった |
+| `content_block_start` | [コンテンツブロック](#コンテンツブロック-content-block)が 1 つ始まった |
+| `content_block_delta` | そのブロックの中身の一部 |
+| `content_block_stop` | そのブロックが終わった |
+| `message_delta` | 停止理由（`stop_reason`）と、累計のトークン数 |
+| `message_stop` | 応答の全体が終わった |
+
+`content_block_` で始まる 3 つには、`index` が入ります。何番目のブロックの知らせかを示す番号で、0 から始まります。
+
+### デルタ（delta） {#delta}
+
+**意味**：**前に届いた分に足す、新しい部分**です。`content_block_delta` のイベントの、`delta` という項目に入ります。
+
+**日常の言葉との違い**：川の三角州のことではありません。数学や技術の文章で、差や変化の分を delta と呼ぶ使い方です。
+
+**何のためにあるか**：それまでの全文を毎回送り直さずに、増えた分だけを送るためです。
+
+**書き方**：`delta` の `type` で、中身の種類が分かります。
+
+| `delta` の `type` | 中身が入る項目 | 中身 |
+|---|---|---|
+| `text_delta` | `text` | 文章の一部 |
+| `input_json_delta` | `partial_json` | ツールの入力の一部 |
+
+### `partial_json` {#partial-json}
+
+**意味**：`input_json_delta` に入る項目で、**ツールの入力の JSON を、途中で区切った文字列**です。partial は「一部の」という意味です。
+
+**名前の注意**：名前に json とありますが、1 つだけでは JSON として読めません。`{"plant": "トマ` のように、値の途中で切れていることがあります。
+
+**何のためにあるか**：入力が全部できあがる前から、届けるためです。
+
+**書き方**：同じ `index` の断片を、届いた順につなげます。
+
+```python
+text = ""
+text += '{"plant": "トマ'
+text += 'ト"}'
+# text は '{"plant": "トマト"}'。ここで初めて、JSON として読める
+```
+
+### 解析（パース、parse） {#parse}
+
+**意味**：**決まった書き方の文字列を読み取り、プログラムで扱えるデータに変えること**です。JSON の解析では、文字列が辞書や一覧になります。
+
+**日常の言葉との違い**：原因や傾向を調べる「分析」のことではありません。書き方の規則に沿って、読み取るだけです。
+
+**何のためにあるか**：文字列のままでは、項目を名前で取り出せないためです。
+
+**書き方**：Python では、`json.loads` を使います。
+
+```python
+import json
+
+data = json.loads('{"plant": "トマト", "minutes": 5}')
+data["minutes"]  # 5
+```
+
+- `json.loads(…)`：JSON の文字列を受け取り、辞書などを返します。
+
+### `JSONDecodeError` {#json-decode-error}
+
+**意味**：`json.loads` に渡した文字列が、**JSON として正しくないときに起きる[例外](#exception)**です。
+
+**何のためにあるか**：読み取れなかったことと、その位置を知らせるためです。
+
+**書き方**：
+
+```python
+import json
+
+try:
+    json.loads('{"plant": "トマ')
+except json.JSONDecodeError as error:
+    print(error)
+# Unterminated string starting at: line 1 column 11 (char 10)
+```
+
+- `Unterminated string`：文字列を閉じる `"` がありません。
+- `line 1 column 11`：1 行目の 11 文字目から始まる文字列だ、という位置です。
+
+ストリーミングでこのエラーが出たら、断片のまま解析していないか、別のブロックの断片を混ぜていないかを確かめます。受け取り方の全体は、[分野 2 の「ストリーミングで届く、ツールの入力」](./developer-2-integration#streaming-tool-input)で説明します。
+
 ## ベータ機能とページ送り
 
 ### API の版と `anthropic-version` {#anthropic-version}
@@ -2217,6 +2337,10 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 - [Skills（Claude Code Docs）](https://code.claude.com/docs/en/skills)（フロントマター、補助ファイル、本文が残ること、`context: fork`）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）と [Skill authoring best practices（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（`description` の書き方、500 行の目安）
 
+**ストリーミングの用語**
+
+- [Streaming messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/streaming)（イベントの種類、デルタの種類、`partial_json`）と [json（Python のドキュメント）](https://docs.python.org/ja/3/library/json.html)（`json.loads`、`JSONDecodeError`）
+
 **非同期処理の用語**：すべて Python のドキュメントです。
 
 - [コルーチンとタスク](https://docs.python.org/ja/3/library/asyncio-task.html)（コルーチン、`await`、`create_task`、`gather`、`TaskGroup`）、[ランナー](https://docs.python.org/ja/3/library/asyncio-runner.html)（`asyncio.run`）、[イベントループ](https://docs.python.org/ja/3/library/asyncio-eventloop.html)
@@ -2244,5 +2368,5 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例は、Python 3.13 で動かした |
-| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理の説明は、一般的な知識で書いている。「統合レイヤー」と「評価のハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している。「ハーネス」の元の意味（馬具）は、一般的な知識で書いている |
+| 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例と、JSON の解析の例は、Python 3.13 で動かした |
+| 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理、デルタという言葉、解析の説明は、一般的な知識で書いている。「統合レイヤー」と「評価のハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している。「ハーネス」の元の意味（馬具）は、一般的な知識で書いている |

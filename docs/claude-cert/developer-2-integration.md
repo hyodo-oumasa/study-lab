@@ -390,11 +390,151 @@ message_stop           … 応答の終わり
 | `content_block_stop` を応答の終わりとみなす | 2 つ目以降のブロックが消える | `message_stop` で終える |
 | `stop_reason` を読まない | 上限で切れた応答を、完成として見せる | `message_delta` で読み、切れていれば知らせるか続ける |
 | `message_start` で `stop_reason` を読む | いつも `null` | `message_delta` で読む |
-| ツールの引数を、届くたびに JSON として読む | 途中の文字列なので、読み取りに失敗する | つなげて、`content_block_stop` のあとに読む |
+| ツールの引数を、届くたびに JSON として読む | 途中の文字列なので、読み取りに失敗する | つなげて、`content_block_stop` のあとに読む（[次の節](#streaming-tool-input)） |
 | `message_delta` のトークン数を足し合わせる | 使用量が多く出る | 累計なので、最後の値を使う |
 | `message_stop` の前に切れたのに、完成とみなす | 途中の文章を保存する | `message_stop` が届いたかを確かめる |
 
 SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの完成したメッセージにまとめます。
+
+### ストリーミングで届く、ツールの入力 {#streaming-tool-input}
+
+ツールの呼び出しをストリーミングで受け取ると、ツールの入力（JSON）は、**途中で区切られた文字列**として届きます。使う言葉（デルタ、`partial_json`、解析など）は、[用語集の「ストリーミング」](./developer-glossary#streaming)で 1 つずつ説明しています。
+
+<figure class="fig">
+<svg viewBox="0 0 680 356" role="img" aria-labelledby="fig-streamtool-title">
+<title id="fig-streamtool-title">ツールの入力がストリーミングで届く順番と、自分のコードがすること。message_start で応答が始まる。ブロックごとに、content_block_start で空の文字列を用意し、content_block_delta で partial_json をつなげ、content_block_stop でつなげた文字列を解析する。そのあと message_delta で stop_reason を読み、message_stop のあとにツールを実行する</title>
+<g class="fig-gray"><rect x="20" y="62" width="650" height="180" rx="10"/><text class="fig-ts" x="285" y="79" dominant-baseline="central">ブロックごとに、くり返す</text></g>
+<g class="fig-purple"><rect x="45" y="10" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="26" text-anchor="middle" dominant-baseline="central">message_start</text></g>
+<g class="fig-gray"><rect x="285" y="10" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="26" text-anchor="middle" dominant-baseline="central">応答の始まり</text></g>
+<g class="fig-purple"><rect x="45" y="96" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="112" text-anchor="middle" dominant-baseline="central">content_block_start</text></g>
+<g class="fig-teal"><rect x="285" y="96" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="112" text-anchor="middle" dominant-baseline="central">空の文字列を用意する。id と name が分かる</text></g>
+<g class="fig-purple"><rect x="45" y="146" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="162" text-anchor="middle" dominant-baseline="central">content_block_delta</text></g>
+<g class="fig-teal"><rect x="285" y="146" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="162" text-anchor="middle" dominant-baseline="central">partial_json をつなげる。何度も届く</text></g>
+<g class="fig-purple"><rect x="45" y="196" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="212" text-anchor="middle" dominant-baseline="central">content_block_stop</text></g>
+<g class="fig-teal"><rect x="285" y="196" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="212" text-anchor="middle" dominant-baseline="central">ブロック 1 つの終わり。つなげた文字列を解析する</text></g>
+<g class="fig-purple"><rect x="45" y="262" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="278" text-anchor="middle" dominant-baseline="central">message_delta</text></g>
+<g class="fig-teal"><rect x="285" y="262" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="278" text-anchor="middle" dominant-baseline="central">stop_reason を読む</text></g>
+<g class="fig-purple"><rect x="45" y="312" width="200" height="32" rx="8"/><text class="fig-th" x="145" y="328" text-anchor="middle" dominant-baseline="central">message_stop</text></g>
+<g class="fig-teal"><rect x="285" y="312" width="375" height="32" rx="8"/><text class="fig-ts" x="472.5" y="328" text-anchor="middle" dominant-baseline="central">応答全体の終わり。このあと、ツールを実行する</text></g>
+<line class="fig-arr" x1="145" y1="42" x2="145" y2="90"/><path class="fig-head" d="M140 87 L145 95 L150 87"/>
+<line class="fig-arr" x1="145" y1="128" x2="145" y2="140"/><path class="fig-head" d="M140 137 L145 145 L150 137"/>
+<line class="fig-arr" x1="145" y1="178" x2="145" y2="190"/><path class="fig-head" d="M140 187 L145 195 L150 187"/>
+<line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
+<line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
+</svg>
+<figcaption>図 1　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+</figure>
+
+#### 1 つの断片は、JSON として読めない
+
+次は、入力 `{"plant": "トマト", "minutes": 5}` が、3 つの断片で届いた場合です。区切りの位置と値は、説明のための例です。
+
+```python
+import json
+
+pieces = ['{"plant": "トマ', 'ト", "min', 'utes": 5}']
+
+for piece in pieces:
+    try:
+        json.loads(piece)
+    except json.JSONDecodeError as error:
+        print("失敗:", error)
+
+print("成功:", json.loads("".join(pieces)))
+```
+
+実行した結果です。断片は 3 つとも失敗し、全部をつなげると読めます。
+
+```text
+失敗: Unterminated string starting at: line 1 column 11 (char 10)
+失敗: Expecting value: line 1 column 1 (char 0)
+失敗: Expecting value: line 1 column 1 (char 0)
+成功: {'plant': 'トマト', 'minutes': 5}
+```
+
+#### つなげてから解析し、応答が終わってから実行する
+
+`run_tool` は、自分で書く、ツールを実行する関数です。`client`、`tools`、`messages` は、用意してあるものとします。
+
+```python
+import json
+
+blocks = {}         # index ごとに、ツールのブロックを入れる
+stop_reason = None
+finished = False
+
+stream = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    tools=tools,
+    messages=messages,
+    stream=True,
+)
+
+for event in stream:
+    if event.type == "content_block_start":
+        if event.content_block.type == "tool_use":
+            blocks[event.index] = {
+                "id": event.content_block.id,
+                "name": event.content_block.name,
+                "text": "",      # 断片をつなげる場所
+                "input": None,   # 解析した入力を入れる場所
+            }
+
+    elif event.type == "content_block_delta":
+        if event.delta.type == "input_json_delta" and event.index in blocks:
+            blocks[event.index]["text"] += event.delta.partial_json
+
+    elif event.type == "content_block_stop":
+        if event.index in blocks:
+            block = blocks[event.index]
+            block["input"] = json.loads(block["text"] or "{}")
+
+    elif event.type == "message_delta":
+        stop_reason = event.delta.stop_reason
+
+    elif event.type == "message_stop":
+        finished = True
+
+# 解析と実行は、分ける
+if finished and stop_reason == "tool_use":
+    for block in blocks.values():
+        run_tool(block["name"], block["input"])
+```
+
+- **`id` と `name` は、`content_block_start` で分かります。** このとき `input` は空の `{}` です。`id` は、結果を返すときの `tool_use_id` に使います。
+- **`index` で分けるのは、1 つの応答に、ブロックが複数入ることがあるからです。** 文章のブロックや、別のツールのブロックと混ぜると、正しい JSON になりません。
+- **`or "{}"`** は、引数のないツールのためです。断片が空の文字列だけなら、空の入力として扱います。
+- **解析できても、まだ実行しません。** 公式ドキュメントは、停止理由が `tool_use` のときだけツールを実行するように求めています。停止理由は、`content_block_stop` のあとの `message_delta` で届きます。
+- 長さの上限（`max_tokens`）で切れた応答では、入力が途中までのことがあります。そのときは解析に失敗することもあるので、本番では `JSONDecodeError` も受け止め、ツールは実行しません。
+
+#### 2 つの「終わり」
+
+| イベント | 終わったもの | この時点でしてよいこと |
+|---|---|---|
+| `content_block_stop` | ブロック 1 つ | そのブロックの入力を解析する |
+| `message_stop` | 応答全体 | `stop_reason` が `tool_use` なら、ツールを実行する |
+
+#### SDK に任せる
+
+届くたびに画面に出す必要がなければ、つなげる処理を自分で書かずに済みます。
+
+```python
+with client.messages.stream(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    tools=tools,
+    messages=messages,
+) as stream:
+    message = stream.get_final_message()
+
+if message.stop_reason == "tool_use":
+    for block in message.content:
+        if block.type == "tool_use":
+            run_tool(block.name, block.input)
+```
+
+`get_final_message()` は、最後まで受け取り、完成したメッセージを返します。`block.input` は、解析が済んだ辞書です。停止理由は、この場合も自分で確かめます。
 
 ### エラーの種類と対処
 
@@ -446,7 +586,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 1　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 2　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -574,7 +714,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 2　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 3　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -607,10 +747,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 3　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 4　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 3 と同じ流れのコードです。
+次は、図 4 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -828,12 +968,14 @@ while True:
 2. 「すべての例外を捕まえて 5 回やり直す」→ 400 や 401 までやり直しているのが欠陥。
 3. 「429 が続く」に、すぐ送り直す選択肢 → 外す。`retry-after` を守る選択肢を選ぶ。
 4. 「途中で切れるが、エラーは出ていない」→ 終わりの判定か、`stop_reason` の読み忘れ。上限を上げるだけの選択肢は、気づけない問題が残る。
-5. 「画像のファイルを保存できたのに、質問で 400 になる」→ ファイルの種類とブロックの種類を照らす。「404」なら、ID とワークスペースを確かめる。
+5. 「ストリーミングのとき、ツールの入力の読み取りに失敗する」→ 断片のまま読んでいるか、別のブロックの断片と混ぜている。
+6. 「画像のファイルを保存できたのに、質問で 400 になる」→ ファイルの種類とブロックの種類を照らす。「404」なら、ID とワークスペースを確かめる。
 
 ### 紛らわしいもの
 
 - **429 と 529 は、混んでいる相手が違う。** 429 は自分の組織の上限、529 は API の全体です。429 なら自分の送り方を変えれば減りますが、529 は待つか、切り替えるしかありません。
 - **`timeout_error` と `max_tokens` は別。** 前者は時間切れで応答がなく、後者は長さの上限で、途中までの応答があります。
+- **`content_block_stop` と `message_stop` は、終わるものが違う。** 前者はブロック 1 つ、後者は応答の全体です。
 - **切断は、`error` イベントとも違う。** 何も届かずに終わるので、`message_stop` の有無で見分けます。
 - **保存の成功と、質問での利用の成功は別。** Files API に保存できても、ブロックの種類やトークン数が合わなければ、Messages API の側でエラーになります。
 - **`anthropic-version` と `anthropic-beta` は別。** 前者は API の版で、すべてのリクエストに付けます。版を新しくしても、ベータ機能は有効になりません。
@@ -967,6 +1109,22 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="9"
+  question="家庭菜園の水やりを設定するエージェントを、ストリーミングで作りました。input_json_delta の断片を、届いた順に 1 つの文字列につなげ、message_stop のあとに JSON として解析しています。Claude がツールを 1 つ呼ぶときは動きますが、1 つの応答で 2 つ呼ぶと、JSONDecodeError: Extra data になります。直し方として、最も適切なものはどれですか。"
+  :choices="['max_tokens を大きくして、応答が途中で切れないようにする', '断片が届くたびに解析し、成功した分だけを使う', 'エラーが出たら、同じリクエストをもう一度送る', 'index ごとに別の文字列につなげ、それぞれを content_block_stop で解析する']"
+  answer="D"
+>
+
+2 つのツールの入力が 1 つの文字列につながり、`{…}{…}` という形になっています。`Extra data` は、1 つ目の JSON が終わったあとに、まだ文字があるという意味です。
+
+- **A（誤り）**：途中で切れたのではなく、余分な文字があることが原因です。
+- **B（誤り）**：断片は、JSON の途中の文字列です。1 つずつでは読めません。
+- **C（誤り）**：ツールを 2 つ呼ぶたびに、同じエラーになります。
+- **D（正解）**：ブロックごとに、1 つの完成した JSON になります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -976,6 +1134,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
+- ストリーミングのツールの入力は、`index` ごとに断片をつなげ、`content_block_stop` で解析する。実行は、`stop_reason` が `tool_use` だと確かめてから。
 - Files API は保存の窓口、質問は Messages API。`file_id` は何度も使えるが、中身は使うたびに入力トークンになる。
 - （補足）`anthropic-version` はすべてのリクエストに、`anthropic-beta` はベータ機能を使うときに付ける。ベータのヘッダーを外すと、レスポンスの形が変わることがある。
 - （補足）一覧は、最後のページまで読む。`next_page` を使うか `has_more` を使うかは、エンドポイントごとに確かめる。
@@ -985,7 +1144,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 2 の出題目標
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（状態を持たないこと、プリフィル、`temperature` など、途中のシステムメッセージ）
 - [Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（停止理由、空の応答、ストリーミングでの `stop_reason`）
-- [Streaming messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/streaming)（イベントの順番、累計のトークン数、途中のエラー、続きからの再開）
+- [Streaming messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/streaming)（イベントの順番、入力の JSON のデルタ、`get_final_message`、累計のトークン数、途中のエラー、続きからの再開）
 - [Claude API errors（Claude API Docs）](https://platform.claude.com/docs/en/api/errors) と [Handle errors（Claude API Docs）](https://platform.claude.com/docs/en/api/handle-errors)（エラーの種類、SDK の再試行、大きさの上限）
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（`retry-after`、利用額の上限、急な増加の上限）
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
@@ -1006,6 +1165,6 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないことも、同じ方法で確かめた |
+| 最終確認日 | 2026 年 12 月 28 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーは、Python 3.13 で動かした出力 |
 | 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試してはいない。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
