@@ -251,7 +251,7 @@ if __name__ == "__main__":
 | `AssistantMessage` | Claude の応答。文章か、ツールの呼び出しが入る |
 | `ResultMessage` | 最後に届く結果。終わり方と、費用の見積もりが入る |
 
-`async def` は、待ち時間のある処理を扱える関数の書き方です。`asyncio.run(main())` は、その関数を最後まで動かします。
+`async def` は、待ち時間のある処理を扱える関数の書き方です。`asyncio.run(main())` は、その関数を最後まで動かします。くわしくは、[用語集の「非同期処理」](./developer-glossary#async)で説明しています。
 
 #### 実行
 

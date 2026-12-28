@@ -438,12 +438,90 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 
 **組み合わせる**こともよくあります。MCP サーバーが売上のデータを渡し、Skill が「四半期の報告書は、この順番と計算で作る」を教えます。
 
+### スキルとコード実行ツールの関係 {#skill-and-code-execution}
+
+この 2 つは、どちらかを選ぶものではなく、**役割が違います**。
+
+| | 中身 | 実行する場所 |
+|---|---|---|
+| スキル | 手順（`SKILL.md`）と、スクリプトなどのファイル | **持たない** |
+| [コード実行ツール](./developer-glossary#code-execution-tool) | コードやコマンドを実行する、Anthropic の側のツール | Anthropic の側のコンテナ |
+
+<figure class="fig">
+<svg viewBox="0 0 680 262" role="img" aria-labelledby="fig-skillexec-title">
+<title id="fig-skillexec-title">スキルとコード実行ツールの関係。左のスキルは、SKILL.md とスクリプトのファイルで、コンテナに写される。右のデータのファイルは、Files API で上げ、container_upload でコンテナに渡す。中央の、コード実行ツールのコンテナが、Anthropic の側でコードを実行する。下に、計算の結果と、作ったファイルが出る</title>
+<g class="fig-purple"><rect x="10" y="30" width="170" height="110" rx="8"/><text class="fig-th" x="95" y="56" text-anchor="middle" dominant-baseline="central">スキル</text><text class="fig-ts" x="95" y="86" text-anchor="middle" dominant-baseline="central">SKILL.md（手順）</text><text class="fig-ts" x="95" y="108" text-anchor="middle" dominant-baseline="central">スクリプト</text></g>
+<g class="fig-teal"><rect x="250" y="16" width="180" height="138" rx="8"/><text class="fig-th" x="340" y="42" text-anchor="middle" dominant-baseline="central">コンテナ</text><text class="fig-ts" x="340" y="68" text-anchor="middle" dominant-baseline="central">コード実行ツール</text><text class="fig-ts" x="340" y="90" text-anchor="middle" dominant-baseline="central">Anthropic の側で実行</text><text class="fig-ts" x="340" y="114" text-anchor="middle" dominant-baseline="central">インターネットには</text><text class="fig-ts" x="340" y="132" text-anchor="middle" dominant-baseline="central">つながらない</text></g>
+<g class="fig-gray"><rect x="500" y="30" width="170" height="110" rx="8"/><text class="fig-th" x="585" y="56" text-anchor="middle" dominant-baseline="central">データのファイル</text><text class="fig-ts" x="585" y="86" text-anchor="middle" dominant-baseline="central">Files API で上げる</text><text class="fig-ts" x="585" y="108" text-anchor="middle" dominant-baseline="central">CSV、Excel など</text></g>
+<line class="fig-arr" x1="180" y1="85" x2="244" y2="85"/><path class="fig-head" d="M239 80 L248 85 L239 90"/>
+<text class="fig-ts" x="215" y="71" text-anchor="middle" dominant-baseline="central">写す</text>
+<line class="fig-arr" x1="500" y1="85" x2="436" y2="85"/><path class="fig-head" d="M441 80 L432 85 L441 90"/>
+<text class="fig-ts" x="465" y="71" text-anchor="middle" dominant-baseline="central">渡す</text>
+<line class="fig-arr" x1="340" y1="154" x2="340" y2="196"/><path class="fig-head" d="M335 191 L340 200 L345 191"/>
+<g class="fig-gray"><rect x="235" y="202" width="210" height="44" rx="8"/><text class="fig-ts" x="340" y="224" text-anchor="middle" dominant-baseline="central">計算の結果、作ったファイル</text></g>
+</svg>
+<figcaption>図 4　スキルは、手順とスクリプトのファイル。実行するのは、コード実行ツールのコンテナ。</figcaption>
+</figure>
+
+**Messages API でスキルを使うには、コード実行ツールが必須です。** `container` でスキルを、`tools` でコード実行ツールを、同じリクエストに指定します。次は、川の水位の記録（CSV）から、決まった形の月報を作らせる例です。
+
+```python
+uploaded = client.files.upload(file=Path("water_level.csv"))
+
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=4096,
+    container={
+        "skills": [
+            {
+                "type": "custom",
+                "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+                "version": "latest",
+            }
+        ]
+    },
+    tools=[{"type": "code_execution_20250825", "name": "code_execution"}],
+    messages=[
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "この記録から、水位の月報を作ってください。"},
+                {"type": "container_upload", "file_id": uploaded.id},
+            ],
+        }
+    ],
+)
+```
+
+| 書くもの | 意味 |
+|---|---|
+| `"type": "custom"` | 自分で登録したスキル。Anthropic が用意したスキル（`xlsx`、`pptx` など）なら `"anthropic"` |
+| `skill_id` | 使うスキルの ID |
+| `version` | スキルの版。`"latest"` は最新。本番では、版の ID を書いて固定すると、スキルの更新で動きが変わらない |
+| `container_upload` | Files API で上げたファイルを、コンテナに渡すブロック |
+
+- コンテナは、インターネットにつながりません。外の API は呼べず、ライブラリも追加できないので、**初めから入っているもの**（pandas、matplotlib、openpyxl など）だけを使います。
+- コンテナで作られたファイルは、結果に入る `file_id` を使い、Files API で取り出します。
+
+#### 要件から選ぶ
+
+| 要件 | 選ぶもの |
+|---|---|
+| 正確な計算、グラフやファイルの作成 | コード実行ツール |
+| 毎回同じ手順や書式を守らせる | スキル |
+| 計算も、同じ手順や書式も要る | **両方**。スクリプトを入れたスキルと、コード実行ツール |
+| 計算を、自分のサーバーの中で行いたい | 独自のツール（自分のアプリが実行する関数） |
+| 複数のクライアントで共有する、外のシステムにつなぐ | MCP サーバー |
+
+手順を文章で書いただけのスキルでは、計算を実行する場所がありません。反対に、コード実行ツールだけでも計算はできますが、毎回同じ手順で行うとは限りません。
+
 ### 試験での見分け方
 
 1. 「手順書を何度も貼り付けている」→ Skills。
 2. 「3 つのアプリに、同じ接続のコードがある」→ MCP サーバー。
 3. 「1 つのアプリの中の、1 つの関数」に、MCP サーバーを立てるのは大がかりすぎる。
 4. 「専門のチームが、一か所で更新したい」→ HTTP の MCP サーバー。
+5. 「正確に計算したい」「グラフやファイルを作りたい」→ コードの実行。スキルだけの選択肢は、実行する場所があるかを確かめる。
 
 ### 紛らわしいもの
 
@@ -551,6 +629,22 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="市民農園の収穫量をまとめる機能を、Messages API で作ります。利用者が Excel のファイルを上げると、区画ごとの平均と前年との差を正確に計算し、決まった並び順と色のグラフを付けた報告書を、毎回同じ形で返します。計算を行う場所に条件はなく、外のシステムにはつなぎません。最も適切な構成はどれですか。"
+  :choices="['計算の手順をシステムプロンプトに詳しく書き、Claude に暗算で答えさせる', '計算と書式の手順を書いたスキルだけを指定し、tools は空にする', '計算を行う MCP サーバーを作り、インターネットに公開する', 'スクリプトを入れたスキルとコード実行ツールを一緒に指定し、ファイルは container_upload で渡す']"
+  answer="D"
+>
+
+要件は 2 つあります。正確な計算とグラフ（コードの実行）と、毎回同じ形（手順）です。
+
+- **A（誤り）**：コードを実行しないので、正確な計算もグラフのファイルも保証できません。
+- **B（誤り）**：Messages API のスキルには、コード実行ツールが必須です。スキルは、実行する場所を持ちません。
+- **C（誤り）**：動かせますが、共有も接続も要らないので、作って保守する手間だけが増えます。
+- **D（正解）**：コンテナがコードを実行し、スキルが手順と書式をそろえます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
@@ -559,12 +653,13 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
+- スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
 
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 8 の出題目標
 - [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
-- [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、向く場面、制限）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
+- [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、向く場面、制限）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
 - [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
@@ -574,5 +669,5 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。プログラムによるツール呼び出しのアプリの側のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
-| 確かめていない内容 | 「似た方法との見分け方」の表は、公式の説明をもとにこのサイトで整理したもの。Claude が書くコードの例は、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。プログラムによるツール呼び出しのアプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
+| 確かめていない内容 | 「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。Claude が書くコードの例は、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
