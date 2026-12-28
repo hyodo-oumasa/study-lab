@@ -232,6 +232,183 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <figcaption>図 1　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
 </figure>
 
+#### 同じ文章を 2 回送り、使用量を比べる {#run-cache-example}
+
+300 冊の本の置き場所の一覧を、質問だけを変えて 2 回送ります。一覧の終わりにブレークポイントを置いたので、保存されるのは一覧の部分です。
+
+<figure class="fig" id="fig-cache-run" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 300" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-cache-run-title">
+<title id="fig-cache-run-title">2 回のリクエストは、どちらも一覧 6,600 トークンと、質問など 41 トークンでできていて、一覧の終わりにブレークポイントがある。1 回目は一覧をキャッシュに書き込み、費用は 0.008331 ドル。2 回目は一覧をキャッシュから読み、費用は 0.000741 ドル</title>
+<text class="fig-ts" x="14" y="16" dominant-baseline="central">1 回目</text>
+<g class="fig-amber"><rect x="14" y="30" width="216" height="54" rx="8"/><text class="fig-th" x="122" y="48" text-anchor="middle" dominant-baseline="central">一覧 6,600 トークン</text><text class="fig-ts" x="122" y="68" text-anchor="middle" dominant-baseline="central">キャッシュに書き込む（1.25 倍）</text></g>
+<g class="fig-gray"><rect x="238" y="30" width="108" height="54" rx="8"/><text class="fig-th" x="292" y="48" text-anchor="middle" dominant-baseline="central">質問など 41</text><text class="fig-ts" x="292" y="68" text-anchor="middle" dominant-baseline="central">ふつうの入力</text></g>
+<line class="fig-arr" x1="234" y1="104" x2="234" y2="88"/>
+<text class="fig-ts" x="234" y="114" text-anchor="middle" dominant-baseline="central">ブレークポイント（cache_control）</text>
+<text class="fig-ts" x="14" y="134" dominant-baseline="central">費用：0.008331 ドル</text>
+<text class="fig-ts" x="14" y="170" dominant-baseline="central">2 回目：質問だけが違う</text>
+<g class="fig-teal"><rect x="14" y="184" width="216" height="54" rx="8"/><text class="fig-th" x="122" y="202" text-anchor="middle" dominant-baseline="central">一覧 6,600 トークン</text><text class="fig-ts" x="122" y="222" text-anchor="middle" dominant-baseline="central">キャッシュから読む（0.1 倍）</text></g>
+<g class="fig-gray"><rect x="238" y="184" width="108" height="54" rx="8"/><text class="fig-th" x="292" y="202" text-anchor="middle" dominant-baseline="central">質問など 41</text><text class="fig-ts" x="292" y="222" text-anchor="middle" dominant-baseline="central">ふつうの入力</text></g>
+<line class="fig-arr" x1="234" y1="258" x2="234" y2="242"/>
+<text class="fig-ts" x="234" y="268" text-anchor="middle" dominant-baseline="central">ブレークポイント（cache_control）</text>
+<text class="fig-ts" x="14" y="288" dominant-baseline="central">費用：0.000741 ドル</text>
+</svg>
+<figcaption>図 2　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+</figure>
+
+##### コード {#cache-run-code}
+
+Python の `anthropic` パッケージと、環境変数 `ANTHROPIC_API_KEY` に入れた API キーが必要です。
+
+```python
+# プロンプトキャッシュ 1：同じ長い文章を 2 回送り、使用量を比べる
+import anthropic
+
+# 長い文章：300 冊の本の置き場所の一覧
+BOOKS = "\n".join(
+    f"商品番号 {1000 + i} の本は、棚 {i % 40 + 1} にあります。" for i in range(1, 301)
+)
+
+client = anthropic.Anthropic()
+
+
+def ask(question):
+    response = client.messages.create(
+        model="claude-haiku-4-5",
+        max_tokens=50,
+        system=[
+            {
+                "type": "text",
+                "text": BOOKS,
+                "cache_control": {"type": "ephemeral"},  # ここまでをキャッシュに保存する
+            }
+        ],
+        messages=[{"role": "user", "content": question}],
+    )
+    usage = response.usage
+    write = usage.cache_creation_input_tokens  # キャッシュに書き込んだ量
+    read = usage.cache_read_input_tokens       # キャッシュから読んだ量
+    # Haiku 4.5 の料金（100 万トークンあたり）：入力 1、書き込み 1.25、読み取り 0.1、出力 5 ドル
+    cost = (usage.input_tokens + write * 1.25 + read * 0.1 + usage.output_tokens * 5) / 1_000_000
+
+    print("質問:", question)
+    print("答え:", response.content[0].text)
+    print("  キャッシュへの書き込み:", write)
+    print("  キャッシュからの読み取り:", read)
+    print("  キャッシュ以外の入力:", usage.input_tokens)
+    print("  出力:", usage.output_tokens)
+    print(f"  費用の計算（ドル）: {cost:.6f}")
+
+
+if __name__ == "__main__":
+    ask("商品番号 1005 の本は、どの棚にありますか。棚の番号だけ答えてください。")
+    ask("商品番号 1120 の本は、どの棚にありますか。棚の番号だけ答えてください。")
+```
+
+##### 実行結果 {#cache-run-output}
+
+```text
+質問: 商品番号 1005 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 棚 6
+  キャッシュへの書き込み: 6600
+  キャッシュからの読み取り: 0
+  キャッシュ以外の入力: 41
+  出力: 8
+  費用の計算（ドル）: 0.008331
+質問: 商品番号 1120 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 棚 1
+  キャッシュへの書き込み: 0
+  キャッシュからの読み取り: 6600
+  キャッシュ以外の入力: 41
+  出力: 8
+  費用の計算（ドル）: 0.000741
+```
+
+##### 結果から分かること {#cache-run-findings}
+
+- **1 回目は書き込み、2 回目は読み取りになりました。** 質問は違いますが、保存する範囲より後ろにあります。一覧の部分は 1 文字も変わっていないので、保存したものを使えます。
+- **`input_tokens` の 41 は、入力の全体ではありません。** キャッシュを使わなかった分だけです。入力の全体は、書き込み、読み取り、`input_tokens` の合計で、2 回とも 6,641 トークンです。
+
+##### 費用を比べる {#cache-run-cost}
+
+「使う」は、実行した使用量に単価を掛けた金額です。「使わない」は、同じトークン数で計算しただけで、実行はしていません。
+
+| | 使う（ドル） | 使わない（ドル） |
+|---|---|---|
+| 1 回目 | 0.008331 | 0.006681 |
+| 2 回目 | 0.000741 | 0.006681 |
+| 合計 | **0.009072** | 0.013362 |
+
+- **1 回だけなら、キャッシュを使うほうが高くなります。** 書き込みは、ふつうの入力の 1.25 倍だからです。
+- **2 回の合計では、約 32% 安くなります。** 2 回目の一覧が、0.1 倍で済むからです。
+
+##### 自分で動かすときの注意 {#cache-run-notes}
+
+- 前の実行から 5 分以内にもう一度動かすと、1 回目も読み取りになります。
+- 一覧を短くすると、キャッシュに保存されないことがあります。Haiku 4.5 で保存できるのは、4,096 トークンからです。
+
+#### 先頭に時刻を入れると、どうなるか {#run-cache-miss}
+
+[1 つ前の例](#run-cache-example)で、一覧の前に「現在の時刻」を 1 行足します。ほかは同じです。
+
+##### 変えた行 {#cache-miss-code}
+
+ファイルの先頭に、読み込みを 1 行足します。
+
+```python
+from datetime import datetime
+```
+
+`system` の `text` を、次のように変えます。
+
+```python
+# 変える前
+"text": BOOKS,
+
+# 変えた後
+"text": f"現在の時刻: {datetime.now()}\n{BOOKS}",  # 先頭が毎回変わる
+```
+
+##### 実行結果 {#cache-miss-output}
+
+```text
+質問: 商品番号 1005 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 棚 6
+  キャッシュへの書き込み: 6624
+  キャッシュからの読み取り: 0
+  キャッシュ以外の入力: 41
+  出力: 8
+  費用の計算（ドル）: 0.008361
+質問: 商品番号 1120 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 棚 1
+  キャッシュへの書き込み: 6624
+  キャッシュからの読み取り: 0
+  キャッシュ以外の入力: 41
+  出力: 8
+  費用の計算（ドル）: 0.008361
+```
+
+##### 結果から分かること {#cache-miss-findings}
+
+- **2 回目も、読み取りは 0 でした。** 保存したものを使えるのは、先頭から `cache_control` の場所までが、すべて同じときだけです。後ろの一覧が同じでも、先頭の時刻が違うので使えません。
+- **書き込みは、6,600 から 6,624 に増えました。** 時刻の行も、保存する範囲に入ったからです。
+- **エラーは出ず、答えも 2 回とも正しいままです。** 効いていないことは、`usage` で見つけます。読み取りが 0 のまま、毎回書き込んでいるのが目印です。
+
+##### 費用を比べる {#cache-miss-cost}
+
+2 回の合計です。
+
+| | 2 回の合計（ドル） |
+|---|---|
+| 時刻なし（1 つ前の例） | 0.009072 |
+| キャッシュを使わない | 0.013410 |
+| 先頭に時刻あり | **0.016722** |
+
+「キャッシュを使わない」は、時刻ありと同じトークン数で計算しただけで、実行はしていません。
+
+**先頭に時刻を入れると、使わない場合より約 25% 高くなりました。** 読み取りの割引がないまま、書き込みの 1.25 倍を毎回払うからです。
+
+時刻が必要なら、`cache_control` の場所より後ろ、たとえば質問と一緒に入れます。この直し方は、公式ドキュメントの説明に沿ったもので、ここでは実行していません。ほかの原因は、[キャッシュが効かないときに見るところ](#キャッシュが効かないときに見るところ)にまとめています。
+
 #### ブレークポイントの置き方 3 種類
 
 | 置き方 | 形 | 合う場面 |
@@ -414,6 +591,6 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。費用の例は、公式の単価からこのサイトで計算したもので、実際には流していない |
+| 最終確認日 | 2026 年 12 月 28 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。その費用は、使用量と公式の単価から計算した。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
