@@ -249,6 +249,109 @@ description: 売上の CSV を集計して、月ごとの報告を作る。売�
 
 **`context: fork` は、本文を短くする方法ではありません。** 本文の全部が、サブエージェントへの依頼として渡されます。メインの会話には入りませんが、サブエージェントが受け取る本文の量は同じです。本文が長いことが原因なら、補助ファイルに分けます。
 
+### スキルが自動で使われないとき {#skill-not-triggering}
+
+スキルが使われ始めるきっかけは、2 つあります。人が `/名前` で呼ぶか、Claude が依頼を読んで選ぶかです。Claude が選ぶときに見るのは、[段階 1](#skill-loading) で入る**一覧**です。一覧には、名前と `description` が載ります。`when_to_use`（使う場面の補足）を書いていれば、`description` の後ろに続きます。**本文は、まだ読まれていません。**
+
+#### `/名前` で呼んで、切り分ける {#skill-trigger-steps}
+
+`/名前` で呼び、期待どおりに動くかを確かめます。
+
+- **期待どおりに動く**：本文は原因ではありません。次の順に調べます。
+  1. `disable-model-invocation: true` が書かれていないか。書かれていれば、Claude は自分では使いません。
+  2. フロントマターの書き方に誤りがないか。YAML として読めないと、本文だけが読み込まれます。`/名前` では動きますが、`description` は使われません。`claude plugin validate .claude/skills` で、誤りのあるファイルを探せます。
+  3. `description` に、用途と使う場面が、依頼で使われる言葉で書かれているか。
+  4. その文が、一覧で切られたり、落とされたりしていないか。
+- **呼べるが、結果が違う**：本文の手順を直します。
+- **名前が見つからない**：置き場所と、フォルダーの名前を調べます。
+
+#### 説明が一覧から欠ける、2 つの原因 {#skill-listing-limits}
+
+| | 1 件ごとの上限 | 一覧全体の予算 |
+|---|---|---|
+| 決まり | `description` と `when_to_use` を合わせて 1,536 文字 | コンテキストウィンドウの 1% に当たる文字数 |
+| 超えたとき | その説明の、後ろが切られる | 呼び出しが少ないスキルから、説明が落とされる。名前は残る |
+| 起きやすい場合 | 1 つの説明が長い | スキルの数が多い |
+| 直し方 | 用途と使う場面を、先頭に書く | 使わないスキルを減らす。説明を短くする |
+
+- 数値は既定の値で、どちらも設定で変えられます。
+- `/doctor` で、一覧が使うコンテキストの量の見積もりと、その量が大きいスキルを確かめられます。
+
+#### 用途の文が、上限の中に残るかを調べる {#check-description-limit}
+
+説明の文字列を 1,536 文字で切り、用途の文が残るかを調べます。Claude Code の実際の処理ではなく、**文の位置を確かめるだけの例**です。
+
+```python
+LIMIT = 1536  # 一覧に載る、1 件の説明の上限（文字）
+
+PURPOSE = "野鳥の観察メモを、種名、場所、時刻の表にまとめる。観察メモの整理を頼まれたときに使う。"
+HISTORY = "この手順は、観察記録の書き方を見直したときに作られた。" * 60  # 長い経緯の代わり
+
+
+def check(label, description):
+    listed = description[:LIMIT]  # 先頭から 1,536 文字だけを残す
+    result = "残る" if PURPOSE in listed else "切られる"
+    print(f"{label}: 全体 {len(description)} 文字、用途の文は{result}")
+
+
+check("経緯が先", HISTORY + PURPOSE)
+check("用途が先", PURPOSE + HISTORY)
+check("用途だけ", PURPOSE)
+```
+
+```text
+経緯が先: 全体 1663 文字、用途の文は切られる
+用途が先: 全体 1663 文字、用途の文は残る
+用途だけ: 全体 43 文字、用途の文は残る
+```
+
+用途の文は、どれも同じです。経緯を先に書いた説明では、用途の文が 1,536 文字より後ろにあるので、一覧に残りません。
+
+#### 直す前と、直したあとの SKILL.md {#fix-skill-description}
+
+直す前：
+
+```markdown
+---
+name: bird-log
+description: この手順は、観察記録の書き方を見直したときに作られた。（経緯が 1,600 文字ほど続く）野鳥の観察メモを、種名、場所、時刻の表にまとめる。観察メモの整理を頼まれたときに使う。
+---
+
+1. メモから、種名、場所、時刻を取り出す
+2. 時刻の順に並べて、表にする
+```
+
+直したあと：
+
+```markdown
+---
+name: bird-log
+description: 野鳥の観察メモを、種名、場所、時刻の表にまとめる。観察メモの整理を頼まれたときに使う。
+---
+
+1. メモから、種名、場所、時刻を取り出す
+2. 時刻の順に並べて、表にする
+
+手順を見直した経緯を調べるとき：[history.md](history.md)
+```
+
+経緯は、スキルを選ぶためには要りません。補助ファイルに移し、いつ読むかを本文に書きます。
+
+#### 原因に届かない直し方 {#skill-trigger-non-fixes}
+
+| 直し方 | 直らない理由 |
+|---|---|
+| 本文の先頭に、用途を書く | `description` があれば、一覧に載るのは `description`。本文は、選ばれたあとに読まれる |
+| スキルを、`~/.claude/skills/` に移す | 使えるプロジェクトの範囲が変わるだけ。説明は同じところで切られる |
+| `CLAUDE.md` に「このスキルを使う」と書く | 助けになることはある。ただし、使わない会話でも毎回読み込まれ、原因の `description` は直らない |
+
+#### 直したあとの確かめ方 {#check-skill-trigger}
+
+スキルの名前を書かずに、2 種類の依頼を試します。
+
+- **使ってほしい依頼**：「昨日の観察メモを、表に整理して」のように、言い方を変えて何通りか試す。
+- **使ってほしくない依頼**：「野鳥の写真の撮り方を教えて」のように、言葉は近いが、用途が違うものを試す。ここで使われるなら、説明を具体的にする。
+
 ### フックで、必ず起こす
 
 | タイミング | できること | 例 |
@@ -310,6 +413,7 @@ my-plugin/
 2. 「いくつものリポジトリへ、更新も届けたい」→ プラグイン。ファイルの写しは外す。
 3. 「たまにしか使わない長い手順で、`CLAUDE.md` が膨らんだ」→ スキルへ移す。
 4. 「人が指示したときだけ動く」→ `disable-model-invocation: true`。
+5. 「`/名前` では動くが、自動では使われない」→ 本文ではなく、`description` と呼び出しの設定。用途を `description` の先頭に書く選択肢を選ぶ。
 
 ### 紛らわしいもの
 
@@ -404,6 +508,22 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="楽譜の誤りを調べるスキルがあります。/score-check と打つと期待どおりに動きますが、「この楽譜の間違いを探して」と頼んでも使われません。description は 2,400 文字あり、前半は作られた経緯で、用途は最後の 1 文にだけ書かれています。disable-model-invocation は書かれておらず、入れているスキルは 3 つだけです。最も適切な直し方はどれですか。"
+  :choices="['SKILL.md の本文の先頭に、用途と使う場面を書く', '用途と使う場面を description の先頭に書き、経緯は補助ファイルに移す', 'スキルを ~/.claude/skills/ に移し、すべてのプロジェクトで使えるようにする', '使っていないスキルを減らし、一覧全体の予算を空ける']"
+  answer="B"
+>
+
+`/score-check` では動くので、本文は原因ではありません。用途の文は 1,536 文字より後ろにあり、一覧では切られています。
+
+- **A（誤り）**：Claude が選ぶ時点では、本文は読まれていません。
+- **B（正解）**：用途が、一覧に載る範囲に入ります。
+- **C（誤り）**：使える範囲が変わるだけで、説明は同じところで切られます。
+- **D（誤り）**：スキルが多すぎて説明が落とされる場合の直し方です。1 件ごとの上限は、スキルを減らしても変わりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
@@ -411,6 +531,7 @@ my-plugin/
 - 対話なしでは、`dontAsk` と `--allowedTools`。読み取り方に合わせて、`json` か `stream-json`。
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
 - いくつものリポジトリに配るなら、プラグイン。
+- スキルが `/名前` では動くのに自動では使われないなら、`description` を調べる。用途と使う場面を、先頭に書く。
 
 ## 確認の記録
 
@@ -419,12 +540,12 @@ my-plugin/
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
 - [Memory](https://code.claude.com/docs/en/memory)、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)、[CLI reference](https://code.claude.com/docs/en/cli-reference)
-- [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
+- [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
 - [Agent Skills](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（読み込みの 3 段階）と [Skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（500 行の目安、リンクを 1 段にする理由、分け方）。この 2 つは、Claude API Docs
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、このページのためには動かしていない |
-| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表は、公式の説明をもとにこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 28 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、このページのためには動かしていない。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果 |
+| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの |
