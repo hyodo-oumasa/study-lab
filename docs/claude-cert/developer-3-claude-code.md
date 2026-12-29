@@ -184,7 +184,7 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 | `disable-model-invocation: true` | できる | できない | 公開、送信など、人が時機を決めるもの |
 | `user-invocable: false` | できない | できる | 背景の知識 |
 
-- `context: fork` を付けると、サブエージェントの中で動き、元の会話を汚しません。
+- `context: fork` を付けると、サブエージェントの中で動き、元の会話を汚しません。書き方は、[スキルを、別のコンテキストで動かす](#skill-fork)にあります。
 - `$ARGUMENTS` は、呼ぶときに渡した文字に置き換わります。
 - `allowed-tools` は、確認なしで使えるツールを**足す**項目です。ほかのツールを禁じるものではありません。
 
@@ -239,7 +239,7 @@ description: 売上の CSV を集計して、月ごとの報告を作る。売�
 - **リンクは、`SKILL.md` から直接にする。** `SKILL.md` → `a.md` → `b.md` のように、補助ファイルから別の補助ファイルへ案内すると、Claude が `b.md` の一部だけを読んで、情報が欠けることがあります。
 - **必要な単位で分ける。** 分けたファイルも、読めば、その中身は入ります。1 つの大きな資料をそのまま別のファイルに移しただけでは、読んだときに全部が入ります。上の例のように、表ごとに分ければ、使う分だけで済みます。
 
-#### 量が多いときの、直し方の見分け方
+#### 量が多いときの、直し方の見分け方 {#skill-size-fixes}
 
 | 困りごと | 直し方 | 理由 |
 |---|---|---|
@@ -247,7 +247,114 @@ description: 売上の CSV を集計して、月ごとの報告を作る。売�
 | スキルを**使わない会話**でも、多く入る | `CLAUDE.md` にある手順を、スキルへ移す | `CLAUDE.md` は、毎回全部が入る |
 | スキルの**途中の作業**で、メインの会話が埋まる | `context: fork` で、サブエージェントに任せる | 途中で読んだ内容は、サブエージェントの側に入り、メインには結果だけが返る |
 
-**`context: fork` は、本文を短くする方法ではありません。** 本文の全部が、サブエージェントへの依頼として渡されます。メインの会話には入りませんが、サブエージェントが受け取る本文の量は同じです。本文が長いことが原因なら、補助ファイルに分けます。
+**`context: fork` は、本文を短くする方法ではありません。** 本文の全部が、サブエージェントへの依頼として渡されます。メインの会話には入りませんが、サブエージェントが受け取る本文の量は同じです。本文が長いことが原因なら、補助ファイルに分けます。実装の例は、[次の節](#skill-fork)にあります。
+
+### スキルを、別のコンテキストで動かす {#skill-fork}
+
+[上の表](#skill-size-fixes)の 3 行目、`context: fork` の書き方と、確かめ方です。
+
+#### しくみ {#skill-fork-mechanism}
+
+フロントマターに `context: fork` と書くと、スキルを呼んだときに、新しいサブエージェントが起動します。
+
+1. `SKILL.md` の本文が、そのまま**サブエージェントへの依頼**になります。
+2. サブエージェントが、ファイルを読み、作業をします。読んだ中身は、サブエージェントの側に入ります。
+3. メインの会話には、**結果だけ**が返ります。
+
+どのサブエージェントを使うかは、`agent` で選びます。省くと `general-purpose` です。`Explore` と `Plan` は、`CLAUDE.md` を読まずに始まります。
+
+#### 実装する {#skill-fork-example}
+
+点検の報告書を全部読み、記入の不備を数えるスキルです。
+
+```text
+.claude/skills/report-audit/
+└── SKILL.md
+reports/
+├── r01.md
+├── …
+└── r06.md
+```
+
+`SKILL.md` の全文です。
+
+```markdown
+---
+name: report-audit
+description: 点検の報告書をまとめて調べ、不備の傾向を報告する。報告書の不備の集計を頼まれたときに使う。
+context: fork
+allowed-tools: Read Glob
+---
+
+`reports/` フォルダーの報告書を調べ、不備の傾向をまとめる。
+
+1. `reports/*.md` を Glob で探す
+2. 1 件ずつ Read で読み、「記入の確認結果」の行を見る
+3. 不備の種類ごとに件数を数える
+4. 次の形だけを返す。報告書の本文は写さない
+
+- 調べた件数
+- 不備の種類と件数（多い順）
+- いちばん多い不備のファイル名
+```
+
+`/report-audit` と打つと動きます。`description` に合う依頼をしたときに、Claude が自分で使うこともあります。
+
+#### 書くときの決まり {#skill-fork-rules}
+
+- **必要なことを、本文に全部書く。** サブエージェントには、これまでの会話が見えません。対象の場所、手順、返す形を書きます。
+- **返す形を決める。** メインの会話に入るのは、返ってきた文章です。読んだ本文を写して返すと、そのぶんメインの会話に入ります。上の例では「報告書の本文は写さない」と書いています。
+- **作業の指示がないスキルには、付けない。** 「この命名の決まりを使う」のような方針だけでは、サブエージェントは何をすればよいか分からず、意味のある結果が返りません。
+
+#### 結果を待つか、待たないか {#skill-fork-background}
+
+既定では、サブエージェントは裏で動きます。その間も会話を続けられ、終わると結果が届きます。その場で結果を待つなら、フロントマターに `background: false` を足します。`claude -p` で動かすときは、書かなくても結果を待ちます。
+
+#### 読んだ中身が、どちらに入ったかを確かめる {#skill-fork-check}
+
+`context: fork` の行がないスキル `report-audit-main` も作り、`claude -p` で 1 回ずつ動かしました。
+
+```bash
+claude -p "/report-audit" --output-format stream-json --verbose > fork.jsonl
+```
+
+出力は、1 行が 1 つの出来事です。`parent_tool_use_id` に値がある行は、サブエージェントの側の出来事です。メインの会話の行では `null` です。6 つの報告書には、`MARK-01` から `MARK-06` の目印を 1 つずつ書いておき、どちらの側に現れたかを数えました。
+
+```python
+import json
+import re
+import sys
+
+main, sub = set(), set()
+for line in open(sys.argv[1], encoding="utf-8"):
+    event = json.loads(line)
+    if event.get("type") not in ("assistant", "user"):
+        continue
+    found = re.findall(r"MARK-\d+", json.dumps(event))  # ファイルごとの目印
+    if event.get("parent_tool_use_id"):
+        sub.update(found)  # サブエージェントの側
+    else:
+        main.update(found)  # メインの会話
+
+print("メインの会話に入ったファイル:", len(main))
+print("サブエージェントの側に入ったファイル:", len(sub))
+```
+
+| | メインの会話に入ったファイル | サブエージェントの側に入ったファイル |
+|---|---|---|
+| `context: fork` なし | 6 件 | 0 件 |
+| `context: fork` あり | **0 件** | 6 件 |
+
+集計は、どちらも同じでした（日付がない 3 件、担当者名がない 1 件、写真がない 1 件。残りの 1 件は不備なし）。**読んだファイルの数は同じで、中身が入る場所だけが変わりました。**
+
+#### 名前や働きが似ているもの {#skill-fork-lookalikes}
+
+- **現在の会話のフォーク（`/subtask`）**：今の会話を**引き継いだ**サブエージェントを動かします。`context: fork` は、名前は似ていますが、これまでの会話を引き継ぎません。
+- **補助ファイルに分ける**：要る資料だけを読むようにして、**読む量**を減らします。`context: fork` は、**読む場所**を分けます。
+- **`allowed-tools`**：確認なしで使えるツールを足します。読む量も、読む場所も変わりません。
+- **`/compact`**：今ある会話を要約して短くします。先に短くするだけなので、そのあとスキルが読んだ中身は、またメインの会話に入ります。
+
+これまでの会話の内容が要る作業なら、`context: fork` ではなく、現在の会話のフォークを使います。
 
 ### スキルが自動で使われないとき {#skill-not-triggering}
 
@@ -524,6 +631,22 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="気象の観測日誌を 50 件読み、記録が抜けている日を一覧にするスキルがあります。SKILL.md の本文は 20 行です。結果は正しいのですが、使ったあとは日誌の中身でメインの会話が埋まり、続きの作業がしにくくなります。これまでの会話の内容は、集計には要りません。最も適切な直し方はどれですか。"
+  :choices="['フロントマターに allowed-tools: Read Glob を足す', 'SKILL.md の手順を、補助ファイルに分ける', 'フロントマターに context: fork を足し、返す形を本文に書く', 'スキルを使う前に、毎回 /compact を実行する']"
+  answer="C"
+>
+
+埋まる原因は、途中で読む 50 件の日誌です。サブエージェントに読ませれば、メインの会話には一覧だけが返ります。
+
+- **A（誤り）**：確認なしで使えるツールが増えるだけです。読んだ中身は、メインの会話に入ります。
+- **B（誤り）**：本文は 20 行で、長くありません。日誌を読む量も変わりません。
+- **C（正解）**：日誌の中身は、サブエージェントの側に入ります。
+- **D（誤り）**：先に短くしても、そのあと読む 50 件が、またメインの会話に入ります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
@@ -532,6 +655,7 @@ my-plugin/
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
 - いくつものリポジトリに配るなら、プラグイン。
 - スキルが `/名前` では動くのに自動では使われないなら、`description` を調べる。用途と使う場面を、先頭に書く。
+- 途中で大量に読むスキルは、`context: fork` でサブエージェントに任せる。会話の履歴は見えないので、場所、手順、返す形を本文に書く。
 
 ## 確認の記録
 
@@ -539,13 +663,13 @@ my-plugin/
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
 - [Memory](https://code.claude.com/docs/en/memory)、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
-- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)、[CLI reference](https://code.claude.com/docs/en/cli-reference)
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
 - [Agent Skills](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（読み込みの 3 段階）と [Skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)（500 行の目安、リンクを 1 段にする理由、分け方）。この 2 つは、Claude API Docs
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、このページのためには動かしていない。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果 |
+| 最終確認日 | 2026 年 12 月 29 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` を除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果 |
 | 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの |
