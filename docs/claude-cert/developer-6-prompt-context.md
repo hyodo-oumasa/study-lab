@@ -656,9 +656,215 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 | 引用された文の料金 | 出力のトークンには数えない |
 | 引用できないもの | 画像。`title` と `context` に書いた内容 |
 
-検索で見つけた文章は、`search_result` のブロックで渡すと、`source` と `title` が付いた出典になります。
+検索で見つけた文章は、`search_result` のブロックで渡すと、[`source` と `title` が付いた出典](#search-result-citations)になります。
 
 引用の機能が保証するのは、**出典の場所が実際にあること**です。その文が、主張を本当に支えているかは、別に確かめます。
+
+### 検索した記事に、URL と題名の付いた引用を付ける {#search-result-citations}
+
+検索した記事をもとに答え、文ごとに記事の URL と題名を示したいときは、記事を **`search_result`** のブロックで渡します。`search_result` は、検索の結果を 1 件ずつ、出どころと一緒に渡すためのコンテンツブロックです。アプリが渡した URL と題名が、引用の欄に入って返ります。
+
+#### 渡す形と、返る形 {#search-result-shape}
+
+渡すブロック：
+
+```json
+{
+  "type": "search_result",
+  "source": "https://example.com/violin-strings",
+  "title": "バイオリンの弦の替え方",
+  "content": [
+    { "type": "text", "text": "弦は 1 本ずつ替えます。全部を一度に外すと、駒が倒れることがあります。" },
+    { "type": "text", "text": "新しい弦は伸びるので、張ってから数日は、こまめに音を合わせます。" }
+  ],
+  "citations": { "enabled": true }
+}
+```
+
+- **`source`**（必須）：出どころ。URL のほか、`kb://article-1234` のような自分で決めた番号も使えます。
+- **`title`**（必須）：題名。
+- **`content`**（必須）：本文。テキストのブロックだけを並べます。画像は入れられません。
+- **`citations.enabled`**：`true` で[引用を有効にします](#enable-citations)。**書かなければ、無効です。**
+
+応答の `content` に入るテキストのブロック：
+
+```json
+{
+  "type": "text",
+  "text": "弦は 1 本ずつ替えます。",
+  "citations": [
+    {
+      "type": "search_result_location",
+      "source": "https://example.com/violin-strings",
+      "title": "バイオリンの弦の替え方",
+      "cited_text": "弦は 1 本ずつ替えます。全部を一度に外すと、駒が倒れることがあります。",
+      "search_result_index": 0,
+      "start_block_index": 0,
+      "end_block_index": 1
+    }
+  ]
+}
+```
+
+- **`source` と `title`**：渡した値です。
+- **`cited_text`**：引用したブロックの全文です。
+- **`search_result_index`**：リクエストの中で何番目の `search_result` か。0 から数えます。
+- **`start_block_index` と `end_block_index`**：`content` の何番目のブロックか。終わりの番号は、範囲に含みません。
+
+#### 引用を有効にするとは、何を書くことか {#enable-citations}
+
+「引用を有効にする」と「`citations` を有効にする」は、同じ意味です。渡すブロックに、次の 1 行を書きます（Python の場合）。
+
+```python
+"citations": {"enabled": True}
+```
+
+- **`search_result` で渡すだけでは、有効になりません。** この 1 行が要ります。
+- **ブロックごとに書きます。** 記事が 3 件なら、3 つの `search_result` のそれぞれに書き、値を全部そろえます。`True` と `False` を混ぜると、エラーになります。
+- **`citations` という同じ名前が、2 つのものを指します。** リクエストでは、引用を付けるかどうかの**設定**です。応答では、付いた**引用のリスト**です。
+
+決めるものも、2 つに分かれます。
+
+- **引用を付けるかどうか**：`citations` の設定が決めます。
+- **引用に入る情報**：ブロックの種類と分け方が決めます。`search_result` なら URL と題名、`document` なら文書の題名と位置が入ります。
+
+`document` で引用を有効にしても、URL の欄は増えません（[ほかの方法との違い](#search-result-compare)）。
+
+#### 渡し方は 2 つ {#search-result-placement}
+
+- **`user` のメッセージに、直接入れる**：アプリが先に検索を済ませているときに使います。Claude との往復は増えません。
+- **ツールの結果として返す**：いつ、何を検索するかを Claude に決めさせるときに使います。検索のたびに、往復が増えます。
+
+ツールの結果では、`tool_result` の `content` に `search_result` を並べます。ほかの種類のブロックと混ぜると、エラーになります。1 件も見つからなかったときは、「見つかりませんでした」のようなテキストのブロックだけを返します。
+
+#### 直す前と、直した後のコード {#search-result-code}
+
+アプリが先に検索を済ませている場合の例です。検索の結果は、`articles.py` に置きます。
+
+```python
+articles = [
+    {
+        "url": "https://example.com/violin-strings",
+        "title": "バイオリンの弦の替え方",
+        "paragraphs": [
+            "弦は 1 本ずつ替えます。全部を一度に外すと、駒が倒れることがあります。",
+            "新しい弦は伸びるので、張ってから数日は、こまめに音を合わせます。",
+        ],
+    },
+    {
+        "url": "https://example.com/violin-storage",
+        "title": "バイオリンのしまい方",
+        "paragraphs": [
+            "弾いたあとは、弓の毛をゆるめてからケースに入れます。",
+        ],
+    },
+]
+question = "弦を替えるときの注意と、しまうときの注意を教えてください。"
+```
+
+**直す前**は、全部の記事を 1 つの文章につなぎ、URL を書くようにプロンプトで頼みます。
+
+```python
+import anthropic
+from articles import articles, question
+
+client = anthropic.Anthropic()
+
+# 全部の記事を、1 つの文章につなぐ
+joined = "\n\n".join(
+    f"{a['title']}\n{a['url']}\n" + "\n".join(a["paragraphs"]) for a in articles
+)
+
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[
+        {
+            "role": "user",
+            "content": f"{joined}\n\n{question}\n出典の URL も書いてください。",
+        }
+    ],
+)
+
+for block in response.content:
+    if block.type == "text":
+        print(block.text)
+```
+
+**直した後**は、記事ごとに 1 つの `search_result` を作り、最後に質問を置きます。画面に出すところでは、`block.citations` を読みます。
+
+```python
+import anthropic
+from articles import articles, question
+
+client = anthropic.Anthropic()
+
+# 記事ごとに、1 つの search_result を作る
+content = [
+    {
+        "type": "search_result",
+        "source": a["url"],
+        "title": a["title"],
+        "content": [{"type": "text", "text": p} for p in a["paragraphs"]],
+        "citations": {"enabled": True},
+    }
+    for a in articles
+]
+content.append({"type": "text", "text": question})  # 質問は最後
+
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": content}],
+)
+
+# 答えの文のあとに番号を付け、最後に出典の一覧を出す
+sources = []  # (URL, 題名)。出てきた順
+for block in response.content:
+    if block.type != "text":
+        continue
+    print(block.text, end="")
+    numbers = []
+    for c in block.citations or []:
+        if c.type != "search_result_location":
+            continue
+        key = (c.source, c.title)
+        if key not in sources:
+            sources.append(key)
+        number = sources.index(key) + 1
+        if number not in numbers:
+            numbers.append(number)
+    print("".join(f"[{n}]" for n in numbers), end="")
+
+print("\n")
+for n, (url, title) in enumerate(sources, 1):
+    print(f"[{n}] {title} {url}")
+```
+
+[返る形](#search-result-shape)のような引用が、2 つの記事から 1 つずつ付いたとき、画面には次のように出ます。
+
+```text
+弦は 1 本ずつ替えます。[1]
+しまう前に、弓の毛をゆるめます。[2]
+
+[1] バイオリンの弦の替え方 https://example.com/violin-strings
+[2] バイオリンのしまい方 https://example.com/violin-storage
+```
+
+これは、引用の付いた応答の見本をコードに読ませた出力です。Claude の答えではありません。
+
+#### ほかの方法と、何が違うか {#search-result-compare}
+
+- **プロンプトで URL を書かせる**：答えの中の URL は、Claude が生成した文字列です。書き忘れや、書き誤りがありえます。どの文がどの記事に基づくかも、文章から読み取ることになります。
+- **`document` で渡す**：引用に入るのは、`document_index`（何番目の資料か）、`document_title`、位置です。**URL の欄はありません。** 記事ごとに `document` を分ければ、番号から URL を引く処理を、アプリで足せます。複数の記事を 1 つの `document` にまとめると、引用の欄だけでは、どの記事か分かりません。
+- **`search_result` で渡す**：渡した `source` と `title` が、そのまま引用の欄に入ります。
+
+#### 使うときの注意 {#search-result-notes}
+
+- **`output_config.format` とは、一緒に使えません。** 引用を有効にして指定すると、400 エラーになります。
+- **「JSON だけを返して」と指示すると、引用が少なくなるか、付かないことがあります。** リクエストは成功するので、エラーでは気づけません。項目ごとに引用が要るなら、「項目名: 値」を 1 行ずつ書かせ、アプリで読み取ります。
+- **引用のいちばん小さな単位は、`content` の中のテキストのブロックです。** 長い記事を 1 つのブロックに入れると、`cited_text` は毎回その全文になります。段落などで分けます。
+- **引用があっても、主張が正しいとは限りません。** 記事の内容が古い、記事の一部だけを取り上げている、ということがあります。
 
 ### 全文を渡すか、検索するか
 
@@ -688,6 +894,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 1. 「小さくて変わらない資料に、何度も質問」→ 全文とキャッシュ。「大量で、毎日変わる」→ 検索。
 2. 「答えがないのに、もっともらしく答える」→ `not found` の道を用意する。温度や、モデルの大きさではない。
 3. 「出典を付けて、とプロンプトに書く」より、引用の機能を選ぶ。ただし、JSON の形が必要なら、組み合わせられないことに注意する。
+4. 「検索した記事の URL と題名を、文ごとに示す」→ 記事ごとに `search_result` を作り、引用を有効にする。`document` の引用には、URL の欄がない。
 
 ### 紛らわしいもの
 
@@ -846,6 +1053,22 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="盆栽の育て方を答えるアプリがあります。アプリが先に記事を 5 件検索し、本文をつないで 1 つの document として渡し、引用を有効にしています。答えの文ごとに、元の記事の URL へのリンクを付けたいのですが、引用からは、どの記事か分かりません。往復は増やしたくありません。最も適切な直し方はどれですか。"
+  :choices="['答えの最後に、使った記事の URL を書くように、プロンプトで指示する', '記事ごとに search_result を作って source に URL を入れ、全部で引用を有効にして、質問と一緒に user のメッセージで渡す', '検索のツールを作り、記事を探すところから Claude に任せる', 'output_config.format で、文と URL の組を返すスキーマを指定する']"
+  answer="B"
+>
+
+記事を 1 つにつないだので、記事の境目と URL が、引用の欄に残っていません。
+
+- **A（誤り）**：URL は Claude が生成した文字列になり、誤りがありえます。文ごとの対応も分かりません。
+- **B（正解）**：引用の `source` に、渡した URL が入ります。検索は済んでいるので、往復も増えません。
+- **C（誤り）**：ツールの呼び出しで、往復が増えます。`search_result` で返さなければ、URL の付いた引用にもなりません。
+- **D（誤り）**：引用を有効にしたまま指定すると、400 エラーになります。引用を無効にすると、URL は Claude が書いた文字列になります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
@@ -856,6 +1079,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - 入力は、閉じタグで範囲を破られないように、エスケープするか JSON の文字列にする。範囲の中の指示は残るので、権限の制限などと重ねる。
 - 構造化出力でも、停止理由、形、意味の順に確かめる。読めなかったものを、推測で埋めない。
 - 資料だけを根拠にさせ、「見つからない」を正しい答えとして用意する。
+- 検索した記事の URL と題名を示すなら、記事ごとに `search_result` で渡し、引用を有効にする。
 - 小さくて変わらない資料は全文とキャッシュ、大きくて変わる資料は検索。
 
 ## 確認の記録
@@ -867,12 +1091,12 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（コンテキスト認識に対応するモデル、上限を超えたときの動き）
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）
-- [Citations（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/citations) と [Search results（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/search-results)
+- [Citations（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/citations)（引用の形、プロンプトで書かせる方法との比較、構造化出力と一緒に使えないこと、項目ごとの引用）と [Search results（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/search-results)（ブロックの形、2 つの渡し方、引用の欄、設定をそろえること、引用の最小の単位）
 - [Contextual retrieval（Anthropic）](https://www.anthropic.com/research/contextual-retrieval)（20 万トークンの目安、BM25、リランク）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations)（「分からない」を許すこと、資料だけを使わせること）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果 |
-| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない |
+| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、ほかの方法との比較も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
