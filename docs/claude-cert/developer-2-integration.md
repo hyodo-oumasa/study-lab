@@ -934,9 +934,38 @@ CI の列は、「CI の機械には、リポジトリを取り出したもの�
 
 新しい版を使うときは、新しい ID を評価してから、自分で切り替えます。進め方は、分野 5 の[モデルの更新に備える計画](./developer-5-models-optimization#モデルの更新に備える計画)にあります。
 
+この対応は、公式の説明をもとに、このサイトで整理したものです。
+
+#### `model` と `anthropic-version` の違い {#model-vs-api-version}
+
+1 つのリクエストの中で、別の場所に書きます。SDK を使わずに送る例です。
+
+```bash
+curl https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $ANTHROPIC_API_KEY" \
+  -H "anthropic-version: 2026-10-21" \
+  -H "content-type: application/json" \
+  -d '{
+    "model": "claude-opus-4-6",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "こんにちは。"}]
+  }'
+```
+
+- **`model`（本文の中）**：**どの Claude が答えるか**を決めます。変えると、答えの内容や質が変わります。
+- **`anthropic-version`（ヘッダー）**：**リクエストとレスポンスの形の決まり**を選びます。変えると、使える項目や、エラーになる条件が変わります。
+
+たとえば、`2026-10-21` の版では、`temperature`、`top_p`、`top_k` が削除されました。この版を指定して 3 つのどれかを送ると、**どのモデルでも** 400 エラーになります。
+
+**片方を固定しても、もう片方は固定されません。** `anthropic-version` を同じ値のままにしても、`model` を書き換えれば、答えるモデルは変わります。逆も同じです。
+
+混同しやすい理由は、2 つあります。
+
+- `anthropic-version` の値は、日付の形です。`claude-haiku-4-5-20251001` のような、モデルの ID の日付と似ています。
+- SDK を使うと、このヘッダーは自動で付きます。ふだんのコードには出てきません。どの版が付くかは、[用語集](./developer-glossary#anthropic-version)にあります。
+
 #### ID を固定しても、残ること {#pin-limits}
 
-- **`anthropic-version` は、モデルの版ではない。** リクエストとレスポンスの形など、API の決まりの版です。日付が入っていますが、モデルは固定しません。モデルを決めるのは、`model` に書く ID です。
 - **ID ごとに、廃止の予定がある。** 固定した ID も、ずっと使えるわけではありません。
 - **回帰評価は続ける。** 周りの仕組みの更新で、わずかな違いが出ることがあるからです。次の ID へ移るときの比較にも使えます。
 
@@ -1821,7 +1850,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
-- [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定）
+- [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定、`temperature` などの削除）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
@@ -1831,4 +1860,4 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を、実際の API に送ってはいない |
-| 確かめていない内容 | 「日付付きの ID に変えて、固定してほしい」と頼まれたときの対応は、公式の説明をもとにこのサイトで整理したもの。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことと、原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことと、原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
