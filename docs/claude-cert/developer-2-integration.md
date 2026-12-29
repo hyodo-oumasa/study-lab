@@ -301,7 +301,141 @@ async def run_all(calls):
 | `tool_result` が足りない。すぐ次のメッセージに入っていない | 400 エラー |
 | `id` はそろっているが、中身の組が違う | **エラーにならない。** Claude は、違う中身をもとに答える |
 
-取り違えは、停止理由や状態コードには表れません。送った `tool_result` を記録し、ツールの側の記録と、`id` ごとに比べて確かめます。
+取り違えは、停止理由や状態コードには表れません。送った `tool_result` を記録し、ツールの側の記録と、`id` ごとに比べて確かめます。実際に返した例は、[次の見出し](#run-mismatch-example)にあります。
+
+##### 取り違えた結果を Claude に返すと、どうなるか {#run-mismatch-example}
+
+本の置き場所を調べるツールで、取り違えた結果を、実際に Claude に返します。確かめるのは、API がエラーを返すかどうかと、Claude の答えです。
+
+ファイルは 2 つです。1 つ目の `parallel1.py` は、ツールの本体と、[直す前のコード](#fix-id-pairing)と同じ誤りのある `run_all` です。
+
+```python
+import asyncio
+
+# 本の置き場所と、調べるのにかかる秒数
+SHELVES = {"本A": "棚 10", "本B": "棚 20", "本C": "棚 30"}
+SECONDS = {"本A": 3, "本B": 1, "本C": 2}
+
+
+async def run_tool(tool_input):  # 本の置き場所を 1 件調べる
+    book = tool_input["book"]
+    await asyncio.sleep(SECONDS[book])
+    print("終わった:", book, "→", SHELVES[book])
+    return SHELVES[book]
+
+
+async def run_all(blocks):
+    tasks = [asyncio.create_task(run_tool(b.input)) for b in blocks]
+
+    results = []
+    for finished in asyncio.as_completed(tasks):  # 終わった順に受け取る
+        results.append(await finished)
+
+    return [
+        {"type": "tool_result", "tool_use_id": b.id, "content": r}
+        for b, r in zip(blocks, results)  # 誤り：順番だけで組み合わせている
+    ]
+```
+
+2 つ目の `parallel3.py` は、Claude に質問し、`run_all` の結果を返します。
+
+```python
+import asyncio
+
+import anthropic
+
+from parallel1 import run_all
+
+QUESTION = "本A、本B、本C は、それぞれどの棚にありますか。3 冊を同時に調べて、短く答えてください。"
+
+TOOLS = [
+    {
+        "name": "find_book",
+        "description": "本の置き場所を 1 冊分だけ調べて、棚の番号を返す。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"book": {"type": "string", "enum": ["本A", "本B", "本C"]}},
+            "required": ["book"],
+        },
+    }
+]
+
+client = anthropic.Anthropic()
+
+
+def ask_claude(messages):
+    return client.messages.create(
+        model="claude-haiku-4-5", max_tokens=500, tools=TOOLS, messages=messages
+    )
+
+
+async def main():
+    # 1 回目の送信：質問を送り、ツールの呼び出しを受け取る
+    messages = [{"role": "user", "content": QUESTION}]
+    first = ask_claude(messages)
+    blocks = [b for b in first.content if b.type == "tool_use"]
+    print("Claude が同時に頼んだ件数:", len(blocks))
+    for b in blocks:
+        print(" ", b.id, "→", b.input["book"])
+    if len(blocks) != 3:  # 何件を同時に頼むかは、Claude が決める
+        print("3 件を同時に頼まなかったので、ここで終わります。")
+        return
+
+    # 手元でツールを動かし、返す結果を作る
+    results = await run_all(blocks)
+    print("Claude に返す結果:")
+    for r in results:
+        print(" ", r["tool_use_id"], "→", r["content"])
+
+    # 2 回目の送信：3 件の結果を 1 つの user メッセージで返し、答えを受け取る
+    messages.append({"role": "assistant", "content": first.content})
+    messages.append({"role": "user", "content": results})
+    second = ask_claude(messages)
+    print("stop_reason:", second.stop_reason)
+    print("Claude の答え:")
+    for b in second.content:
+        if b.type == "text":
+            print(b.text)
+
+
+asyncio.run(main())
+```
+
+2 つを同じフォルダーに置き、`python parallel3.py` で動かします。API の利用料がかかります。準備は、[`null` の例](#run-null-example)と同じです。
+
+実行結果の例です。`id` は、短い名前に置き換えています。
+
+```text
+Claude が同時に頼んだ件数: 3
+  toolu_A → 本A
+  toolu_B → 本B
+  toolu_C → 本C
+終わった: 本B → 棚 20
+終わった: 本C → 棚 30
+終わった: 本A → 棚 10
+Claude に返す結果:
+  toolu_A → 棚 20
+  toolu_B → 棚 30
+  toolu_C → 棚 10
+stop_reason: end_turn
+Claude の答え:
+**結果：**
+- 本A：棚20
+- 本B：棚30
+- 本C：棚10
+```
+
+| 本 | 正しい棚 | Claude の答え |
+|---|---|---|
+| 本A | 棚 10 | 棚 20 |
+| 本B | 棚 20 | 棚 30 |
+| 本C | 棚 30 | 棚 10 |
+
+- **API は、エラーを返しませんでした。** `id` は 3 つともそろっています。`stop_reason` も、ふつうに答え終えたときの `end_turn` です。
+- **Claude の答えは、3 冊とも誤りです。** Claude は、受け取った組のとおりに答えています。誤りは、結果を返す側のコードにあります。
+- **この結果には、取り違えに気づく材料がありません。** 返した中身は「棚 20」のような棚の番号だけで、本の名前を含みません。
+
+直すのは、プロンプトやモデルではなく、`run_all` の組み合わせ方です。直し方は、[直す前と後のコード](#fix-id-pairing)と同じです。
 
 ##### 原因に届かない対策
 
@@ -1956,6 +2090,6 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を、実際の API に送ってはいない |
-| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことと、原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 29 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのは 1 回で、載せたコードからは、費用の計算など、確かめるための表示を省いている |
+| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えと、直したコードの結果を返したときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
