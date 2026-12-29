@@ -868,10 +868,107 @@ print("地図のページ:", MAP_PAGE[zone])
 
 #### 渡し方は 2 つ {#search-result-placement}
 
-- **`user` のメッセージに、直接入れる**：アプリが先に検索を済ませているときに使います。Claude との往復は増えません。
-- **ツールの結果として返す**：いつ、何を検索するかを Claude に決めさせるときに使います。検索のたびに、往復が増えます。
+記事を `search_result` で渡す方法は、2 つあります。
 
-ツールの結果では、`tool_result` の `content` に `search_result` を並べます。ほかの種類のブロックと混ぜると、エラーになります。1 件も見つからなかったときは、「見つかりませんでした」のようなテキストのブロックだけを返します。
+- **`user` のメッセージに、直接入れる**：アプリが先に検索し、質問と記事を一緒に送ります。
+- **ツールの結果で返す**：Claude が検索を頼み、アプリが検索して、結果を送り返します。
+
+どちらも、出てくるのは同じ 4 つ（利用者、アプリ、検索システム、Claude）です。違うのは、**順番**です。
+
+##### `user` のメッセージに、直接入れる {#placement-direct}
+
+<figure class="fig" id="fig-direct-search" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 287" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-direct-search-title">
+<title id="fig-direct-search-title">user のメッセージに直接入れる場合。時間は上から下へ進む。1、利用者がアプリに質問する。2、アプリが検索システムで検索する。3、記事がアプリに返る。4、アプリが質問と search_result を Claude に送る。これが 1 回目の送信。5、Claude が引用付きの回答を返す。6、アプリが回答を利用者に表示する</title>
+<line class="fig-life" x1="44" y1="46" x2="44" y2="279"/><line class="fig-life" x1="134" y1="46" x2="134" y2="279"/><line class="fig-life" x1="224" y1="46" x2="224" y2="279"/><line class="fig-life" x1="316" y1="46" x2="316" y2="279"/>
+<g class="fig-gray"><rect x="13" y="10" width="62" height="36" rx="8"/><text class="fig-th" x="44" y="28" text-anchor="middle" dominant-baseline="central">利用者</text></g>
+<g class="fig-teal"><rect x="103" y="10" width="62" height="36" rx="8"/><text class="fig-th" x="134" y="28" text-anchor="middle" dominant-baseline="central">アプリ</text></g>
+<g class="fig-gray"><rect x="176" y="10" width="96" height="36" rx="8"/><text class="fig-th" x="224" y="28" text-anchor="middle" dominant-baseline="central">検索システム</text></g>
+<g class="fig-purple"><rect x="282" y="10" width="68" height="36" rx="8"/><text class="fig-th" x="316" y="28" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="89" y="76" text-anchor="middle" dominant-baseline="central">① 質問</text>
+<line class="fig-arr" x1="44" y1="90" x2="128" y2="90"/><path class="fig-head" d="M123 85 L132 90 L123 95"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="179" y="108" text-anchor="middle" dominant-baseline="central">② 検索する</text>
+<line class="fig-arr" x1="134" y1="122" x2="218" y2="122"/><path class="fig-head" d="M213 117 L222 122 L213 127"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="179" y="140" text-anchor="middle" dominant-baseline="central">③ 記事</text>
+<line class="fig-arr" x1="224" y1="154" x2="140" y2="154"/><path class="fig-head" d="M145 149 L136 154 L145 159"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="172" text-anchor="middle" dominant-baseline="central">④ 1 回目の送信</text>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="189" text-anchor="middle" dominant-baseline="central">質問と search_result</text>
+<line class="fig-arr" x1="134" y1="203" x2="310" y2="203"/><path class="fig-head" d="M305 198 L314 203 L305 208"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="221" text-anchor="middle" dominant-baseline="central">⑤ 引用付きの回答</text>
+<line class="fig-arr" x1="316" y1="235" x2="140" y2="235"/><path class="fig-head" d="M145 230 L136 235 L145 240"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="89" y="253" text-anchor="middle" dominant-baseline="central">⑥ 表示</text>
+<line class="fig-arr" x1="134" y1="267" x2="50" y2="267"/><path class="fig-head" d="M55 262 L46 267 L55 272"/>
+</svg>
+<figcaption>図 2　<code>user</code> のメッセージに直接入れる場合。検索が先で、Claude への送信は 1 回。</figcaption>
+</figure>
+
+Claude に質問が届いたとき、記事はもうそろっています。Claude は、読んで答えるだけです。
+
+##### ツールの結果で返す {#placement-tool}
+
+<figure class="fig" id="fig-tool-search" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 385" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-tool-search-title">
+<title id="fig-tool-search-title">ツールの結果で返す場合。時間は上から下へ進む。1、利用者がアプリに質問する。2、アプリが質問とツールの定義を Claude に送る。これが 1 回目の送信。3、Claude が tool_use で検索を頼む。4、アプリが検索システムで検索する。5、記事がアプリに返る。6、アプリが tool_result の中に search_result を入れて Claude に送る。これが 2 回目の送信。7、Claude が引用付きの回答を返す。8、アプリが回答を利用者に表示する</title>
+<line class="fig-life" x1="44" y1="46" x2="44" y2="377"/><line class="fig-life" x1="134" y1="46" x2="134" y2="377"/><line class="fig-life" x1="224" y1="46" x2="224" y2="377"/><line class="fig-life" x1="316" y1="46" x2="316" y2="377"/>
+<g class="fig-gray"><rect x="13" y="10" width="62" height="36" rx="8"/><text class="fig-th" x="44" y="28" text-anchor="middle" dominant-baseline="central">利用者</text></g>
+<g class="fig-teal"><rect x="103" y="10" width="62" height="36" rx="8"/><text class="fig-th" x="134" y="28" text-anchor="middle" dominant-baseline="central">アプリ</text></g>
+<g class="fig-gray"><rect x="176" y="10" width="96" height="36" rx="8"/><text class="fig-th" x="224" y="28" text-anchor="middle" dominant-baseline="central">検索システム</text></g>
+<g class="fig-purple"><rect x="282" y="10" width="68" height="36" rx="8"/><text class="fig-th" x="316" y="28" text-anchor="middle" dominant-baseline="central">Claude</text></g>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="89" y="76" text-anchor="middle" dominant-baseline="central">① 質問</text>
+<line class="fig-arr" x1="44" y1="90" x2="128" y2="90"/><path class="fig-head" d="M123 85 L132 90 L123 95"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="108" text-anchor="middle" dominant-baseline="central">② 1 回目の送信</text>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="125" text-anchor="middle" dominant-baseline="central">質問とツールの定義</text>
+<line class="fig-arr" x1="134" y1="139" x2="310" y2="139"/><path class="fig-head" d="M305 134 L314 139 L305 144"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="157" text-anchor="middle" dominant-baseline="central">③ tool_use</text>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="174" text-anchor="middle" dominant-baseline="central">「この言葉で検索して」</text>
+<line class="fig-arr" x1="316" y1="188" x2="140" y2="188"/><path class="fig-head" d="M145 183 L136 188 L145 193"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="179" y="206" text-anchor="middle" dominant-baseline="central">④ 検索する</text>
+<line class="fig-arr" x1="134" y1="220" x2="218" y2="220"/><path class="fig-head" d="M213 215 L222 220 L213 225"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="179" y="238" text-anchor="middle" dominant-baseline="central">⑤ 記事</text>
+<line class="fig-arr" x1="224" y1="252" x2="140" y2="252"/><path class="fig-head" d="M145 247 L136 252 L145 257"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="270" text-anchor="middle" dominant-baseline="central">⑥ 2 回目の送信</text>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="287" text-anchor="middle" dominant-baseline="central">tool_result の中に search_result</text>
+<line class="fig-arr" x1="134" y1="301" x2="310" y2="301"/><path class="fig-head" d="M305 296 L314 301 L305 306"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="225" y="319" text-anchor="middle" dominant-baseline="central">⑦ 引用付きの回答</text>
+<line class="fig-arr" x1="316" y1="333" x2="140" y2="333"/><path class="fig-head" d="M145 328 L136 333 L145 338"/>
+<text class="fig-ts" style="paint-order:stroke;stroke:var(--vp-c-bg);stroke-width:5px" x="89" y="351" text-anchor="middle" dominant-baseline="central">⑧ 表示</text>
+<line class="fig-arr" x1="134" y1="365" x2="50" y2="365"/><path class="fig-head" d="M55 360 L46 365 L55 370"/>
+</svg>
+<figcaption>図 3　ツールの結果で返す場合。検索は 1 回目の送信のあとで、Claude への送信は 2 回。</figcaption>
+</figure>
+
+1 回目の送信には、記事がまだありません。入っているのは、質問と、「検索のツールがある」という定義だけです。Claude は、検索が要ると判断すると、検索の言葉を決めて `tool_use` を返します。検索が要らないと判断すれば、頼まずにそのまま答えます。
+
+2 回目の送信には、質問、Claude の `tool_use`、`tool_result` を順に並べます。
+
+##### 違う点と、同じ点 {#placement-compare}
+
+違う点：
+
+- **検索するかどうかと、検索の言葉を決める役**
+  - 直接入れる：アプリ
+  - ツールの結果で返す：Claude
+- **検索の時期**
+  - 直接入れる：Claude に送る前
+  - ツールの結果で返す：1 回目の送信のあと
+- **記事を入れる場所**
+  - 直接入れる：`user` のメッセージの `content` に、質問と並べる
+  - ツールの結果で返す：`tool_result` の `content` の中
+- **Claude への送信の回数**
+  - 直接入れる：1 回
+  - ツールの結果で返す：検索を 1 回頼まれたら 2 回。続けて頼まれると、さらに増える
+
+同じ点：
+
+- **検索システムを動かすのは、どちらもアプリです。** ツールを使う場合も、Claude は頼むだけです。
+- どちらも `search_result` を使います。引用を有効にすれば、付いた引用には、渡した URL と題名が入ります。
+
+##### 向く場面 {#placement-when}
+
+- 検索が済んでいて、送信を増やしたくない → **`user` のメッセージに、直接入れる**
+- 検索が要るかどうかや、何を探すかを、Claude に決めさせたい → **ツールの結果で返す**
+
+ツールの結果で返すときは、`tool_result` の `content` に `search_result` だけを並べます。ほかの種類のブロックと混ぜると、エラーになります。1 件も見つからなかったときは、「見つかりませんでした」のようなテキストのブロックだけを返します。
 
 #### 直す前と、直した後のコード {#search-result-code}
 
@@ -989,6 +1086,215 @@ for n, (url, title) in enumerate(sources, 1):
 
 これは、引用の付いた応答の見本をコードに読ませた出力です。Claude の答えではありません。
 
+#### URL を書かせる場合と、引用の機能を使う場合を、動かして比べる {#run-citations}
+
+上の「直す前と、直した後のコード」と同じ 2 つの方法を、別の題材で、実際の API に送って比べます。図書館の短い記事 3 件（内容も URL も架空）を渡し、本を借りられる日数と、延長の方法を答えさせます。
+
+- **`url_in_prompt.py`**：記事を 1 つの文章につなぎ、URL を書くように指示する
+- **`with_citations.py`**：記事ごとに `search_result` を作り、引用の機能を使う
+
+どちらも、アプリが先に検索を済ませた想定です。ツールは渡さず、Claude に 1 回だけ送ります。
+
+##### 変わる所は、2 つ {#run-cite-diff}
+
+記事、質問、送信、表示は同じです。変わるのは、`ask` に渡す中身だけです。コードには、【違い 1】【違い 2】の印を付けています。
+
+- **【違い 1】記事の渡し方**
+  - `url_in_prompt.py`：3 件を、1 つの文章につなぐ
+  - `with_citations.py`：1 件ずつ `search_result` のブロックにし、引用を有効にする
+- **【違い 2】指示**
+  - `url_in_prompt.py`：「記事の URL を括弧で書いてください」と頼む
+  - `with_citations.py`：質問だけを置く。URL や引用についての指示はない
+
+##### コードの全体 {#run-cite-code}
+
+Python の `anthropic` パッケージと、環境変数 `ANTHROPIC_API_KEY` に入れた API キーが必要です。2 つのファイルは、同じフォルダーに置きます。
+
+`url_in_prompt.py`：
+
+```python
+# url_in_prompt.py：記事を 1 つの文章につなぎ、URL を書くように指示する
+import anthropic
+
+# アプリが先に検索して見つけた記事、という想定（内容と URL は架空）
+ARTICLES = [
+    {
+        "url": "https://kb.example/loan-period",
+        "title": "貸出の期間",
+        "text": "本は 1 人 5 冊まで、14 日間借りられます。雑誌は 7 日間です。",
+    },
+    {
+        "url": "https://kb.example/renewal",
+        "title": "貸出の延長",
+        "text": "延長は 1 回だけできます。返却日の前日までに、窓口か電話で申し込みます。",
+    },
+    {
+        "url": "https://kb.example/lost-book",
+        "title": "本をなくしたとき",
+        "text": "本をなくしたときは、窓口に届け出て、同じ本を買って返します。",
+    },
+]
+
+QUESTION = "本は何日間借りられますか。また、延長するにはどうすればよいですか。短く答えてください。"
+
+client = anthropic.Anthropic()
+
+
+# content を Claude に 1 回送り、返ってきたブロックを順に表示する
+def ask(content):
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=2000,
+        messages=[{"role": "user", "content": content}],
+    )
+    for number, block in enumerate(response.content, 1):
+        if block.type != "text":
+            continue
+        print(f"--- ブロック {number}")
+        print("text:", block.text)
+        if not block.citations:
+            print("citations: なし")
+        for c in block.citations or []:
+            print("citations の title:", c.title)
+            print("citations の source:", c.source)
+            print("citations の cited_text:", c.cited_text)
+
+    usage = response.usage
+    print("stop_reason:", response.stop_reason)
+    print(f"入力 {usage.input_tokens}、出力 {usage.output_tokens}")
+    # Haiku 5.5 の料金（100 万トークンあたり）：入力 0.1、出力 0.5 ドル
+    cost = (usage.input_tokens * 0.1 + usage.output_tokens * 0.5) / 1_000_000
+    print(f"費用の計算（ドル）: {cost:.6f}")
+
+
+if __name__ == "__main__":
+    # 【違い 1】3 つの記事と URL を、1 つの文章につなぐ
+    joined = "\n\n".join(f"題名：{a['title']}\nURL：{a['url']}\n{a['text']}" for a in ARTICLES)
+    # 【違い 2】URL を書く指示を、質問の前に入れる
+    ask(f"{joined}\n\n上の記事をもとに答え、根拠にした記事の URL を括弧で書いてください。\n{QUESTION}")
+```
+
+`with_citations.py`：
+
+```python
+# with_citations.py：記事ごとに search_result のブロックにして、引用の機能を使う
+from url_in_prompt import ARTICLES, QUESTION, ask  # 記事、質問、送信と表示の処理は同じものを使う
+
+if __name__ == "__main__":
+    # 【違い 1】記事を 1 つの文章につながず、1 件ずつ search_result のブロックにする
+    content = [
+        {
+            "type": "search_result",
+            "source": a["url"],
+            "title": a["title"],
+            "content": [{"type": "text", "text": a["text"]}],
+            "citations": {"enabled": True},  # 引用は、指定しないと無効
+        }
+        for a in ARTICLES
+    ]
+    # 【違い 2】最後に質問だけを置く。URL を書く指示は入れない
+    content.append({"type": "text", "text": QUESTION})
+    ask(content)
+```
+
+##### 上から順に読む {#run-cite-walk}
+
+共通の部分（`url_in_prompt.py` に書いてあり、`with_citations.py` は `import` で読み込みます）：
+
+1. `ARTICLES` は、記事のリストです。1 件ごとに、`url`、`title`、`text` を持ちます。
+2. `QUESTION` は、質問の文章です。
+3. `ask(content)` は、受け取った `content` を `user` のメッセージに入れ、Claude に 1 回送ります。
+4. 応答の `content` を、ブロックごとに順に見ます。`text` 以外のブロックは、表示しません。
+5. `block.text` を表示します。`block.citations` が空なら「なし」、あれば 1 件ずつ `title`、`source`、`cited_text` を表示します。`block.citations or []` は、`citations` が空（`None`）でも、`for` がエラーにならないようにする書き方です。
+6. 最後に、トークンの数から費用を計算します。
+
+`url_in_prompt.py` が渡す中身：
+
+1. 記事ごとに「題名、URL、本文」の文章を作り、空の行をはさんで、1 つにつなぎます。
+2. その後ろに、URL を書く指示と質問を足し、1 つの文字列として `ask` に渡します。
+
+`with_citations.py` が渡す中身：
+
+1. 記事ごとに、`type`、`source`（URL）、`title`（題名）、`content`（本文）、`citations`（引用を有効にする設定）を持つブロックを作ります。
+2. リストの最後に、質問のテキストのブロックを足し、`ask` に渡します。
+
+##### 実行した結果 {#run-cite-output}
+
+`claude-haiku-5-5` で、1 回ずつ動かした結果です。
+
+`url_in_prompt.py`：
+
+```text
+--- ブロック 2
+text: 本は **14 日間**借りられます（https://kb.example/loan-period）。
+
+延長は **1 回だけ**可能で、返却日の前日までに**窓口か電話**で申し込みます（https://kb.example/renewal）。
+citations: なし
+stop_reason: end_turn
+入力 250、出力 167
+費用の計算（ドル）: 0.000108
+```
+
+`with_citations.py`：
+
+```text
+--- ブロック 2
+text: 本の貸出期間は14日間です。1人5冊までという上限もあります。
+citations: なし
+--- ブロック 3
+text: 本は 1 人 5 冊まで、14 日間借りられます。
+citations の title: 貸出の期間
+citations の source: https://kb.example/loan-period
+citations の cited_text: 本は 1 人 5 冊まで、14 日間借りられます。雑誌は 7 日間です。
+--- ブロック 4
+text: 
+
+延長は、返却期限の前日までに窓口か電話で依頼すれば、
+citations: なし
+--- ブロック 5
+text: 1 回だけ
+citations の title: 貸出の延長
+citations の source: https://kb.example/renewal
+citations の cited_text: 延長は 1 回だけできます。返却日の前日までに、窓口か電話で申し込みます。
+--- ブロック 6
+text: 受けられます。
+citations: なし
+stop_reason: end_turn
+入力 1243、出力 553
+費用の計算（ドル）: 0.000401
+```
+
+表示が「ブロック 2」から始まるのは、`text` 以外のブロックを飛ばしているからです。ブロック 1 の種類は表示していないので、この結果からは分かりません。
+
+##### URL は、どこから来たか {#run-cite-source}
+
+- **`url_in_prompt.py`**：Claude が、答えの文章の中に URL を書きました。`citations` は「なし」です。この実行では、URL は 2 つとも正しく書かれました。正しくても、`text` の中の文字列であることは変わりません。リンクにするには、アプリが文章から URL を探し、渡した記事と照らし合わせます。
+- **`with_citations.py`**：アプリが `source` と `title` に入れた値が、`citations` に入って返りました。答えの文章に、URL は書かれていません。アプリは、`c.source` と `c.title` を読むだけです。
+
+##### トークンと費用 {#run-cite-cost}
+
+- **`url_in_prompt.py`**：入力 250、出力 167、0.000108 ドル
+- **`with_citations.py`**：入力 1,243、出力 553、0.000401 ドル
+
+費用は、引用の機能を使った方が、約 3.7 倍でした。公式ドキュメントによると、引用を有効にすると、システムプロンプトへの追加と、資料の区切りのために、入力が少し増えます。この例は記事がとても短いので、増えた割合が大きく出ています。**3.7 倍は、この短い記事での結果で、一般の数字ではありません。** `cited_text` は、出力のトークンに数えません。
+
+費用は、トークンの数と料金から計算した値です。請求額で確かめたものではありません。
+
+##### 分かったことと、分からないこと {#run-cite-findings}
+
+分かったこと：
+
+- 引用の機能では、渡した `source` と `title` が、そのまま `citations` に入る。
+- **記事の内容を書いた文にも、引用が付かないことがある。** ブロック 2 と 4 には、記事の内容が書かれているのに、引用がありません。その内容は、すぐあとのブロック 3 と 5 の `cited_text` に含まれていました。
+- `cited_text` は、引用した本文のブロックの全文になる。ブロック 5 の「1 回だけ」への引用にも、記事の本文の全部が入りました。
+
+分からないこと（1 回ずつの実行のため）：
+
+- 引用が付かないことが、どのくらいの頻度で起きるか
+- ほかのモデルでも、同じ結果になるか
+- 出力のトークンが増えた理由の内訳
+- 引用を付けるように指示を足すと、結果が変わるか
+
 #### 引用が付かない文もある {#citation-gaps}
 
 引用を有効にしても、**記事の内容を書いた文の全部に、引用が付くとは限りません。** 付いた引用が実際の場所を指すことと、付け漏れがないことは、別の話です。
@@ -996,7 +1302,7 @@ for n, (url, title) in enumerate(sources, 1):
 - **保証されること**：付いた引用は、渡した資料の中に実際にある場所を指します。
 - **保証されないこと**：引用が要る文の全部に、引用が付くこと。
 
-公式ドキュメントは、項目ごとに値を抜き出す使い方について、「値と 1 つ以上の引用があることを、項目ごとに確かめる。API はどちらも保証しない」という趣旨の説明をしています。これは、構造化データを抜き出すときの説明です。文章で答えさせる場合については、Claude Haiku 5.5 で 1 回動かしたときに、付け漏れがありました。どのくらいの頻度で起きるかは、分かっていません。
+公式ドキュメントは、項目ごとに値を抜き出す使い方について、「値と 1 つ以上の引用があることを、項目ごとに確かめる。API はどちらも保証しない」という趣旨の説明をしています。これは、構造化データを抜き出すときの説明です。文章で答えさせる場合については、[Claude Haiku 5.5 で 1 回動かした結果](#run-cite-findings)に、付け漏れがありました。どのくらいの頻度で起きるかは、分かっていません。
 
 全部の文に出典が要るアプリでは、引用のないテキストのブロックを、コードで見つけます。`response` は、[直した後のコード](#search-result-code)の応答です。
 
@@ -1015,6 +1321,37 @@ for block in response.content:
 - **プロンプトで URL を書かせる**：答えの中の URL は、Claude が生成した文字列です。書き忘れや、書き誤りがありえます。どの文がどの記事に基づくかも、文章から読み取ることになります。
 - **`document` で渡す**：引用に入るのは、`document_index`（何番目の資料か）、`document_title`、位置です。**URL の欄はありません。** 記事ごとに `document` を分ければ、番号から URL を引く処理を、アプリで足せます。複数の記事を 1 つの `document` にまとめると、引用の欄だけでは、どの記事か分かりません。
 - **`search_result` で渡す**：渡した `source` と `title` が、そのまま引用の欄に入ります。
+
+#### 条件から、方法を選ぶ {#search-result-choose}
+
+ここまでに出てきた方法は、4 つです。
+
+- プロンプトで URL を書かせる
+- 記事を 1 つの `document` にまとめる
+- `search_result` を、ツールの結果で返す
+- `search_result` を、`user` のメッセージに直接入れる
+
+次の順に条件を見ると、1 つに絞れます。
+
+1. **引用のデータ（応答の `citations` の欄）が要るか。**
+   - 要らない → **プロンプトで URL を書かせる**方法で足ります。URL は Claude が書いた文字列なので、誤りがありえます。
+   - 要る → 次へ。
+2. **引用の欄に、記事ごとの URL と題名が要るか。**
+   - 要らない。渡した文章のどこに基づくかが分かればよい → **記事を 1 つの `document` にまとめる**方法で足ります。
+   - 要る → `search_result` を使います。次へ。
+3. **検索するかどうかと、検索の言葉を、だれが決めるか。**
+   - アプリが決める → **`search_result` を、`user` のメッセージに直接入れます**。
+   - Claude に決めさせたい → 次へ。
+4. **Claude への送信を増やせるか。**
+   - 増やせる → **`search_result` を、ツールの結果で返します**。
+   - 増やせない → アプリが先に検索し、**`search_result` を、`user` のメッセージに直接入れます**。
+
+同じ順で、例を見ます。
+
+- 答えの下書きを作るだけで、URL は人があとで確かめる → **プロンプトで URL を書かせる**
+- バイオリンの手入れの説明書 1 冊をもとに答え、どの部分に基づくかを示す → **1 つの `document` にまとめる**
+- 質問が来るたびに、アプリが記事を検索してから送る。引用から記事の URL へリンクし、送信は 1 回にする → **`search_result` を、`user` のメッセージに直接入れる**
+- あいさつにも、弦の相談にも答える。検索が要るかどうかは、質問を読んだ Claude に決めさせる → **`search_result` を、ツールの結果で返す**
 
 #### 使うときの注意 {#search-result-notes}
 
@@ -1255,6 +1592,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - `enum` の値は、モデルによって大文字と小文字が変わることがある。小文字で照合し、正式な表記に直してから使う。
 - 資料だけを根拠にさせ、「見つからない」を正しい答えとして用意する。
 - 検索した記事の URL と題名を示すなら、記事ごとに `search_result` で渡し、引用を有効にする。全部の文に引用が付くとは限らないので、必要なら、引用のないブロックをコードで見つける。
+- `search_result` は、検索をアプリが先に済ませるなら `user` のメッセージに直接入れ、検索を Claude に決めさせるならツールの結果で返す。
 - 小さくて変わらない資料は全文とキャッシュ、大きくて変わる資料は検索。
 
 ## 確認の記録
@@ -1273,5 +1611,5 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。引用のないブロックを見つけるコードも同じ。「引用が付かない文もある」の付け漏れは、別のコードを Claude Haiku 5.5 で 1 回動かして確かめたもので、頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない |
-| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、ほかの方法との比較と、「`enum` の値は、大文字と小文字が変わることがある」の直らない対策も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードのうち、バイオリンの記事の例と、引用のないブロックを見つけるコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。図書館の記事の例（`url_in_prompt.py` と `with_citations.py`）は、実際の API（`claude-haiku-5-5`）で 1 回ずつ動かした結果。掲載にあたり、ファイル名とコメントを変えた。引用の付け漏れの頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない |
+| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、2 つの渡し方の図と比較、ほかの方法との比較、条件から方法を選ぶ順番と、「`enum` の値は、大文字と小文字が変わることがある」の直らない対策も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
