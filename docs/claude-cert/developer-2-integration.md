@@ -1052,10 +1052,56 @@ CI の列は、「CI の機械には、リポジトリを取り出したもの�
 
 ### モデルの固定
 
-- **モデルの ID は、固定された 1 つの版を指す。** `claude-opus-4-6` のように日付のない ID も、「最新版を指す名前」ではありません。Claude 4.6 の世代からは、これが固定の ID です。新しい版は、新しい ID で出ます。
+- **モデルの ID は、固定された 1 つの版を指す。** `claude-opus-4-6` のように日付のない ID も、「最新版を指す名前」ではありません。Claude 4.6 の世代からは、これが固定の ID です。日付付きの ID はありません。新しい版は、新しい ID で出ます。
 - **別名（エイリアス）は、動くことがある。** Claude 4.5 の世代の `claude-haiku-4-5` は、日付付きの版を指す別名です。固定したいなら、`claude-haiku-4-5-20251001` のように日付まで書きます。
 - **CI では、モデルを明示する。** Claude Code の GitHub Action でモデルを指定しないと、アカウントの種類と、入った Claude Code のバージョンで決まる既定のモデルになります。`claude_args` に `--model` を書きます。
 - ID が同じでも、周りの仕組み（リクエストの振り分け、安全の判定など）の更新で、動作がわずかに変わることはあります。本番の見張りは要ります。
+
+#### 「日付付きの ID に変えて、固定してほしい」と頼まれたら {#pin-request}
+
+先に、頼みの目的を確かめます。目的が「予告なく、別の版に置き換わらないこと」なら、することは今の ID の世代で決まります。
+
+| 今の ID | すること |
+|---|---|
+| 4.6 の世代から後（`claude-opus-4-6` など） | **変えない。** 今の ID が固定の版なので、目的は満たされている。その理由を説明する |
+| 4.5 の世代の別名（`claude-haiku-4-5` など） | 日付付きの ID（`claude-haiku-4-5-20251001`）に変える |
+
+新しい版を使うときは、新しい ID を評価してから、自分で切り替えます。進め方は、分野 5 の[モデルの更新に備える計画](./developer-5-models-optimization#モデルの更新に備える計画)にあります。
+
+この対応は、公式の説明をもとに、このサイトで整理したものです。
+
+#### `model` と `anthropic-version` の違い {#model-vs-api-version}
+
+1 つのリクエストの中で、別の場所に書きます。SDK を使わずに送る例です。
+
+```bash
+curl https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $ANTHROPIC_API_KEY" \
+  -H "anthropic-version: 2026-10-21" \
+  -H "content-type: application/json" \
+  -d '{
+    "model": "claude-opus-4-6",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "こんにちは。"}]
+  }'
+```
+
+- **`model`（本文の中）**：**どの Claude が答えるか**を決めます。変えると、答えの内容や質が変わります。
+- **`anthropic-version`（ヘッダー）**：**リクエストとレスポンスの形の決まり**を選びます。変えると、使える項目や、エラーになる条件が変わります。
+
+たとえば、`2026-10-21` の版では、`temperature`、`top_p`、`top_k` が削除されました。この版を指定して 3 つのどれかを送ると、**どのモデルでも** 400 エラーになります。
+
+**片方を固定しても、もう片方は固定されません。** `anthropic-version` を同じ値のままにしても、`model` を書き換えれば、答えるモデルは変わります。逆も同じです。
+
+混同しやすい理由は、2 つあります。
+
+- `anthropic-version` の値は、日付の形です。`claude-haiku-4-5-20251001` のような、モデルの ID の日付と似ています。
+- SDK を使うと、このヘッダーは自動で付きます。ふだんのコードには出てきません。どの版が付くかは、[用語集](./developer-glossary#anthropic-version)にあります。
+
+#### ID を固定しても、残ること {#pin-limits}
+
+- **ID ごとに、廃止の予定がある。** 固定した ID も、ずっと使えるわけではありません。
+- **回帰評価は続ける。** 周りの仕組みの更新で、わずかな違いが出ることがあるからです。次の ID へ移るときの比較にも使えます。
 
 ### プロンプトのバージョン管理
 
@@ -1887,6 +1933,22 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="読書の感想を要約するアプリが、model に claude-sonnet-4-6 を指定しています。チームの人から「知らないうちに新しい版に変わると困るので、日付付きの ID に変えて固定してほしい」と頼まれました。最も適切な対応はどれですか。"
+  :choices="['claude-sonnet-4-6 の後ろに今日の日付を付けた ID に変える', 'anthropic-version ヘッダーを、日付の新しい版に変える', '日付付きの ID がある、4.5 の世代のモデルに変える', 'ID は変えず、今の ID が固定の版であることを説明し、回帰評価を続ける']"
+  answer="D"
+>
+
+頼みの目的は、予告なく置き換わらないことです。4.6 の世代からは、日付のない ID が固定の版なので、目的はもう満たされています。
+
+- **A（誤り）**：4.6 の世代から後に、日付付きの ID はありません。
+- **B（誤り）**：API の決まりの版が変わるだけで、モデルの版とは関係がありません。
+- **C（誤り）**：固定のために、前の世代に戻す必要はありません。
+- **D（正解）**：新しい版は新しい ID で出るので、評価してから自分で切り替えられます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -1922,7 +1984,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
-- [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)
+- [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定、`temperature` などの削除）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
