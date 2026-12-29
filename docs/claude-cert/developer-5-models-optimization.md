@@ -87,6 +87,64 @@ outline: [2, 4]
 - 思考を切れないモデルがあります（Fable 5.2、Opus 5.6、Sonnet 5.6）。`thinking: {"type": "disabled"}` は 400 エラーになります。費用を下げたいなら、エフォートを下げます。
 - 思考の文章は、既定では表示されません。隠しても、料金は同じです。
 
+#### モデルを替えただけで、考える量が変わることがある {#effort-default-change}
+
+エフォートは、リクエストの `output_config.effort` で指定します。書かなければ、モデルごとの既定値になります。そのため、モデルの ID だけを替えたつもりでも、コードに書いていない設定が一緒に変わることがあります。
+
+たとえば、Claude Opus 5 までの Opus の既定は `high`、Claude Opus 5.5 の既定は `medium` です。`effort` を省いたリクエストは、**1 段低く動きます**。
+
+##### 症状から、原因を選ぶ {#effort-symptoms}
+
+| モデルを替えたあとの症状 | 先に確かめること |
+|---|---|
+| `stop_reason` が `max_tokens` で、答えが途中で切れる | `max_tokens` が足りているか |
+| `stop_reason` は `end_turn` なのに、複雑な問題の正解率が下がり、思考の量も減った | `effort` を省いていないか。既定値が変わっていないか |
+
+`end_turn` は、Claude が答えを自分で書き終えたという意味です。上限で切られてはいないので、`max_tokens` を上げても直りません。
+
+##### 直し方：`effort` を書く {#set-effort-explicitly}
+
+替える前（Opus 5。`effort` を省いているので、既定の `high`）：
+
+```python
+response = client.messages.create(
+    model="claude-opus-5",
+    max_tokens=16000,
+    messages=messages,
+)
+```
+
+ID だけを替えた後（Opus 5.5。既定の `medium` に変わる）：
+
+```python
+response = client.messages.create(
+    model="claude-opus-5-5",
+    max_tokens=16000,
+    messages=messages,
+)
+```
+
+`effort` を書いた後：
+
+```python
+response = client.messages.create(
+    model="claude-opus-5-5",
+    max_tokens=16000,
+    output_config={"effort": "high"},  # 既定値に任せない
+    messages=messages,
+)
+```
+
+**元の段に戻して、終わりにはしません。** 同じ `high` でも、モデルが変わると考える量は同じではありません。自分の評価で `medium`、`high`、`xhigh` などを比べ、質と費用の釣り合う段を選びます。
+
+##### 直す順番 {#effort-fix-order}
+
+1. `stop_reason` を見て、途中で切れたのか、書き終えたのかを分ける。
+2. 設定で直せる原因（`max_tokens`、`effort`）を直し、評価をやり直す。
+3. それでも質が足りなければ、上のティアのモデルを検討する。
+
+先に上のティアへ替えると、単価が上がるうえ、設定が原因だったのかどうかも分からないままになります。この順番は、公式の説明をもとに整理したものです。
+
 ### 量を抑える 3 つの設定の違い
 
 | 設定 | はたらき | Claude は知っているか | 上限として確実か |
@@ -151,7 +209,7 @@ Haiku 5.5 は、入力が 10 万トークンを超えると、そのリクエス
 
 1. **ID を固定する。** 分野 2 の[モデルの固定](./developer-2-integration#モデルの固定)のとおりです。
 2. **回帰評価を用意しておく。** 今のモデルで合格している問題の集まりです。新しいモデルで、できていたことが壊れていないかを確かめます。
-3. **変わる点を、移行ガイドで調べる。** 使えなくなった設定（400 エラーになる）、既定のエフォート、トークンの数え方など。
+3. **変わる点を、移行ガイドで調べる。** 使えなくなった設定（400 エラーになる）、既定のエフォート、トークンの数え方など。`effort` を省いているときは、[考える量が変わることがあります](#effort-default-change)。
 4. **新旧を、同じ問題で比べる。** 質、待ち時間、成功 1 件あたりの費用。
 5. **プロンプトとエフォートを調整し直す。** 前のモデルのための工夫が、要らなくなることがあります。
 6. **一部の通信から切り替え、問題があれば戻す。** モデルの ID を設定で持つと、すぐに戻せます。
@@ -566,11 +624,28 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="論理パズルの解説を作るアプリで、モデルの ID だけを Claude Opus 5 から Claude Opus 5.5 に替えました。やさしい問題の正解率は同じですが、難しい問題の正解率が下がりました。stop_reason はすべて end_turn で、出力のトークン数は減っています。リクエストに output_config は書いていません。最初に行うことはどれですか。"
+  :choices="['max_tokens を 2 倍にする', 'さらに上のティアのモデルに替える', 'effort を明示し、いくつかの段を自分の評価で比べる', 'temperature を 0 にして、答えをそろえる']"
+  answer="C"
+>
+
+`effort` を省くと、モデルごとの既定値になります。Opus 5 は `high`、Opus 5.5 は `medium` なので、ID を替えただけで 1 段下がっています。
+
+- **A（誤り）**：`end_turn` は、書き終えたという意味です。上限で切れてはいません。
+- **B（誤り）**：設定で直せる原因を、まだ確かめていません。
+- **C（正解）**：段を自分で決めれば、既定値の違いに左右されません。モデルが変わると同じ段でも考える量が違うので、評価で選びます。
+- **D（誤り）**：今の API では、`temperature` を送ると 400 エラーになります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 出力は揺らぐ。`temperature` は今の API では使えない。形は構造化出力、判断は基準と例、深さはエフォートで整える。
 - `max_tokens` は切る、エフォートは力の入れ方、タスク予算は残りを見せる。
 - モデルは、必須の条件で絞り、自分の評価で、成功 1 件あたりの費用を比べて選ぶ。更新は、回帰評価をしてから少しずつ。
+- `effort` は省かずに書く。省くと、モデルを替えたときに、既定値と一緒に考える量が変わることがある。
 - 費用は、`usage` の 4 つの数字から中心を見つける。質を変えない対策（キャッシュ、バッチ）を先に使う。
 - キャッシュは、先頭からの完全な一致。変わらないものを前に置き、変わる頻度の境目に印を置く。印は最大 4 つ、さかのぼるのは 20 か所まで。
 
@@ -582,6 +657,7 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 - [Optimizing for cost and intelligence（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)（質を変えない対策と引き換えの対策、寿命の選び方、成功 1 件あたりの費用）
 - [Choosing the right model（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model) と [Models overview（Claude API Docs）](https://platform.claude.com/docs/en/models/overview)
 - [Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（非推奨と廃止、60 日前の知らせ）
+- [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（`end_turn` と `max_tokens` の意味）
 - [Effort（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/effort)、[Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)、[Thinking pricing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing)
 - [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows) と [Token counting（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/token-counting)
