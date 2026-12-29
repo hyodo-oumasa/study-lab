@@ -82,6 +82,47 @@ outline: [2, 4]
 
 正確な値の守り方は、[スクラッチパッドとケースファクト](./architect-5-context-reliability#要約されない置き場所-スクラッチパッドとケースファクト) にあります。
 
+### 圧縮のしくみがあることを、Claude に伝える {#tell-compaction}
+
+長い作業で、仕事が残っているのに、Claude が「残りのコンテキストが少ないので、ここまでにします」と書いて終わることがあります。**圧縮は、まだ動いていません。**
+
+**原因**：ハーネス（Claude を動かす側のプログラム）に自動の圧縮があっても、プロンプトに書かなければ、Claude は知りません。公式の手引きは、上限に近づくと、Claude が自然に作業を締めくくろうとすることがある、と説明しています。
+
+#### 直し方：システムプロンプトに、3 つのことを書く {#tell-compaction-prompt}
+
+1. 会話は自動で圧縮され、続きから作業できること
+2. 残りの量を理由に、早く終えないこと
+3. 圧縮の前に、進み具合を保存すること
+
+動物図鑑の原稿を順に要約するエージェントなら、次のように書けます。
+
+```text
+この会話は、上限に近づくと自動で圧縮されます。圧縮のあとも、続きから作業できます。
+残りのコンテキストが少ないことを理由に、作業を途中で終えないでください。
+原稿を 1 件終えるたびに、終えた件と残りの件を progress.md に書いてください。
+すべての原稿を要約し終えたら、完了と報告してください。
+```
+
+- **保存するには、道具が要ります。** ファイルに書くツールやメモリツールがなければ、3 行目は実行できません。残す中身は、[圧縮の方法](#圧縮の方法)に挙げたものです。
+- **圧縮のしくみがないなら、書きません。** 事実と違う説明になり、上限に達して止まります。
+
+公式の英文の例は、[プロンプトの手引き](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices#context-awareness-and-multiwindow-workflows)にあります。
+
+#### 圧縮が動かないのか、Claude が知らないのか {#compaction-or-unaware}
+
+止まった時点の停止理由と、使ったトークン数を見ます。
+
+- **Claude が自分で終えた場合**：`stop_reason` は `end_turn` で、上限に達していません。仕事は残っています。文章に「残りが少ない」とあれば、圧縮を伝えているかを見ます。
+- **上限に達した場合**：`stop_reason` が `model_context_window_exceeded` になるか、400 エラー（prompt is too long）が返ります。圧縮が動いていないか、間に合っていません。
+
+#### 効かない、または足りない対策 {#compaction-weak-fixes}
+
+- **エフォートを上げる**：使うトークンが増えやすく、圧縮を知らないという原因は残ります。
+- **止まるたびに「続けて」と送る**：止まったあとの対応です。次も、同じように止まることがあります。
+- **コンテキストウィンドウの大きいモデルに替える**：上限が近づけば、同じことが起こりえます。
+
+**補足**：残りのトークン数を API から知らされるモデルもあります。この機能を**コンテキスト認識**（context awareness）と呼びます。公式ドキュメントによると、対応するのは Claude Sonnet 4.5 と Claude Haiku 4.5 だけです。
+
 ### 新しいセッションを始める基準
 
 | 続ける | 新しく始める |
@@ -99,6 +140,7 @@ outline: [2, 4]
 2. 「ツールの定義だけで大きい」→ 圧縮では減らない。ツールを減らすか、ツール検索。
 3. 「最初の決まりを忘れた」→ 文脈の外（`CLAUDE.md`、システムプロンプト、ファイル）に置く。
 4. 「大きいコンテキストウィンドウのモデルに替える」だけの選択肢は、劣化を直さないので外す。
+5. 「上限に達していないのに、残りが少ないと言って終わる」→ 自動で圧縮されることを、システムプロンプトで伝える。
 
 ### 紛らわしいもの
 
@@ -609,9 +651,26 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="民話の録音 200 本の書き起こしを、順に要約するエージェントがあります。ハーネスは、上限に近づくと会話を自動で圧縮します。ところが 120 本目で、Claude が「残りのコンテキストが少ないため終了します」と書いて終わりました。stop_reason は end_turn で、圧縮はまだ動いていません。最も適切な直し方はどれですか。"
+  :choices="['エフォートを上げる', '終わるたびに「続けて」と自動で送る', '自動で圧縮されて続けられること、残りの量を理由に終えないこと、進み具合を保存することを、システムプロンプトに書く', 'コンテキストウィンドウの大きいモデルに替える']"
+  answer="C"
+>
+
+`end_turn` なので、上限で切られたのではなく、Claude が自分で終えています。圧縮のしくみがあることを、Claude は知らされていません。
+
+- **A（誤り）**：使うトークンが増えやすく、原因は残ります。
+- **B（誤り）**：止まったあとの対応で、途中で終わる原因は残ります。
+- **C（正解）**：続けられると分かるので、残りの量を理由に終える必要がなくなります。保存には、ファイルに書くツールなども用意します。
+- **D（誤り）**：上限が近づけば、同じことが起こりえます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
+- 自動の圧縮があるなら、システムプロンプトで Claude に伝える。伝えないと、上限の前に自分から終えることがある。
 - プロンプトは、差の種類を見分けてから、1 つずつ直し、評価を全部流す。避けるものだけでなく、代わりに何を書くかを伝える。
 - 入力は、閉じタグで範囲を破られないように、エスケープするか JSON の文字列にする。範囲の中の指示は残るので、権限の制限などと重ねる。
 - 構造化出力でも、停止理由、形、意味の順に確かめる。読めなかったものを、推測で埋めない。
@@ -623,7 +682,8 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 6 の出題目標
 - [Effective context engineering for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)（役に立つ情報だけの小さな集まり、劣化、メモ、その場で読む方法）
 - [Compaction（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/compaction)、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)、[Manage tool context（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/manage-tool-context)
-- [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること）
+- [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること、圧縮のしくみを伝えること）
+- [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（コンテキスト認識に対応するモデル、上限を超えたときの動き）
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）
 - [Citations（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/citations) と [Search results（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/search-results)
@@ -632,6 +692,6 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
+| 最終確認日 | 2026 年 12 月 29 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない |
-| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分けも、同じように整理したもので、例のプロンプトは実行していない。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
+| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分けも、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
