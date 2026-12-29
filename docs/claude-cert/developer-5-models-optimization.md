@@ -465,7 +465,95 @@ from datetime import datetime
 
 **先頭に時刻を入れると、使わない場合より約 25% 高くなりました。** 読み取りの割引がないまま、書き込みの 1.25 倍を毎回払うからです。
 
-時刻が必要なら、`cache_control` の場所より後ろ、たとえば質問と一緒に入れます。この直し方は、公式ドキュメントの説明に沿ったもので、ここでは実行していません。ほかの原因は、[キャッシュが効かないときに見るところ](#キャッシュが効かないときに見るところ)にまとめています。
+時刻が必要なら、`cache_control` の場所より後ろ、たとえば質問と一緒に入れます。[次の例](#run-cache-fixed)で、そのとおりに直して動かします。ほかの原因は、[キャッシュが効かないときに見るところ](#キャッシュが効かないときに見るところ)にまとめています。
+
+#### 時刻を質問の側へ移すと、どうなるか {#run-cache-fixed}
+
+[1 つ前の例](#run-cache-miss)の時刻を、一覧の前から、質問の前へ移します。`cache_control` の場所より後ろになります。
+
+##### 変えた行 {#cache-fixed-code}
+
+`system` の `text` と `messages` を、次のように変えます。
+
+```python
+# 変える前
+"text": f"現在の時刻: {datetime.now()}\n{BOOKS}",
+messages=[{"role": "user", "content": question}],
+
+# 変えた後
+"text": BOOKS,  # 毎回同じ
+messages=[{"role": "user", "content": f"現在の時刻: {datetime.now()}\n{question}"}],
+```
+
+##### 実行結果 {#cache-fixed-output}
+
+```text
+質問: 商品番号 1005 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 6
+  キャッシュへの書き込み: 6600
+  キャッシュからの読み取り: 0
+  キャッシュ以外の入力: 65
+  出力: 5
+  費用の計算（ドル）: 0.008340
+質問: 商品番号 1120 の本は、どの棚にありますか。棚の番号だけ答えてください。
+答え: 棚 1
+  キャッシュへの書き込み: 0
+  キャッシュからの読み取り: 6600
+  キャッシュ以外の入力: 65
+  出力: 8
+  費用の計算（ドル）: 0.000765
+```
+
+2 回目は、一覧の 6,600 トークンが読み取りになりました。答えは、2 回とも正しい棚です。
+
+##### 直す前と後で、何が違うか {#cache-fixed-difference}
+
+違うのは、毎回変わる時刻の**場所**だけです。送る順に並べると、次のようになります。時刻 A と時刻 B は、1 回目と 2 回目の時刻です。
+
+<figure class="fig" id="fig-cache-fixed" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 500" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-cache-fixed-title">
+<title id="fig-cache-fixed-title">直す前は、時刻、一覧、印、質問の順に並ぶ。印までの 6,624 トークンが、2 回とも書き込みになる。直した後は、一覧、印、時刻、質問の順に並ぶ。印までの 6,600 トークンが、1 回目は書き込み、2 回目は読み取りになる</title>
+<text class="fig-th" x="14" y="14" dominant-baseline="central">直す前：時刻が、印より前</text>
+<text class="fig-ts" x="14" y="40" dominant-baseline="central">1 回目：印まで 6,624、印の後ろ 41</text>
+<g class="fig-amber"><rect x="14" y="52" width="70" height="50" rx="6"/><text class="fig-th" x="49" y="69" text-anchor="middle" dominant-baseline="central">時刻 A</text><text class="fig-ts" x="49" y="88" text-anchor="middle" dominant-baseline="central">24</text></g>
+<g class="fig-amber"><rect x="88" y="52" width="150" height="50" rx="6"/><text class="fig-th" x="163" y="69" text-anchor="middle" dominant-baseline="central">一覧 6,600</text><text class="fig-ts" x="163" y="88" text-anchor="middle" dominant-baseline="central">書き込み</text></g>
+<g class="fig-gray"><rect x="246" y="52" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="69" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="88" text-anchor="middle" dominant-baseline="central">41</text></g>
+<line class="fig-arr" x1="242" y1="120" x2="242" y2="106"/><text class="fig-ts" x="242" y="129" text-anchor="middle" dominant-baseline="central">印</text>
+<text class="fig-ts" x="14" y="148" dominant-baseline="central">2 回目：印まで 6,624、印の後ろ 41</text>
+<g class="fig-amber"><rect x="14" y="160" width="70" height="50" rx="6"/><text class="fig-th" x="49" y="177" text-anchor="middle" dominant-baseline="central">時刻 B</text><text class="fig-ts" x="49" y="196" text-anchor="middle" dominant-baseline="central">24</text></g>
+<g class="fig-amber"><rect x="88" y="160" width="150" height="50" rx="6"/><text class="fig-th" x="163" y="177" text-anchor="middle" dominant-baseline="central">一覧 6,600</text><text class="fig-ts" x="163" y="196" text-anchor="middle" dominant-baseline="central">書き込み</text></g>
+<g class="fig-gray"><rect x="246" y="160" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="177" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="196" text-anchor="middle" dominant-baseline="central">41</text></g>
+<line class="fig-arr" x1="242" y1="228" x2="242" y2="214"/><text class="fig-ts" x="242" y="237" text-anchor="middle" dominant-baseline="central">印</text>
+<text class="fig-th" x="14" y="268" dominant-baseline="central">直した後：時刻が、印より後ろ</text>
+<text class="fig-ts" x="14" y="294" dominant-baseline="central">1 回目：印まで 6,600、印の後ろ 65</text>
+<g class="fig-amber"><rect x="14" y="306" width="150" height="50" rx="6"/><text class="fig-th" x="89" y="323" text-anchor="middle" dominant-baseline="central">一覧 6,600</text><text class="fig-ts" x="89" y="342" text-anchor="middle" dominant-baseline="central">書き込み</text></g>
+<g class="fig-gray"><rect x="172" y="306" width="70" height="50" rx="6"/><text class="fig-th" x="207" y="323" text-anchor="middle" dominant-baseline="central">時刻 A</text><text class="fig-ts" x="207" y="342" text-anchor="middle" dominant-baseline="central">24</text></g>
+<g class="fig-gray"><rect x="246" y="306" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="323" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="342" text-anchor="middle" dominant-baseline="central">41</text></g>
+<line class="fig-arr" x1="168" y1="374" x2="168" y2="360"/><text class="fig-ts" x="168" y="383" text-anchor="middle" dominant-baseline="central">印</text>
+<text class="fig-ts" x="14" y="402" dominant-baseline="central">2 回目：印まで 6,600、印の後ろ 65</text>
+<g class="fig-teal"><rect x="14" y="414" width="150" height="50" rx="6"/><text class="fig-th" x="89" y="431" text-anchor="middle" dominant-baseline="central">一覧 6,600</text><text class="fig-ts" x="89" y="450" text-anchor="middle" dominant-baseline="central">読み取り</text></g>
+<g class="fig-gray"><rect x="172" y="414" width="70" height="50" rx="6"/><text class="fig-th" x="207" y="431" text-anchor="middle" dominant-baseline="central">時刻 B</text><text class="fig-ts" x="207" y="450" text-anchor="middle" dominant-baseline="central">24</text></g>
+<g class="fig-gray"><rect x="246" y="414" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="431" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="450" text-anchor="middle" dominant-baseline="central">41</text></g>
+<line class="fig-arr" x1="168" y1="482" x2="168" y2="468"/><text class="fig-ts" x="168" y="491" text-anchor="middle" dominant-baseline="central">印</text>
+</svg>
+<figcaption>図 3　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+</figure>
+
+- **直す前**：保存されるのは、「時刻 A と一覧」のひとまとまりです。2 回目に送るのは「時刻 B と一覧」なので、一致しません。**一覧の部分だけを取り出して使うことは、できません。**
+- **直した後**：保存されるのは、「一覧」だけです。2 回目も同じ一覧なので、一致します。時刻は違いますが、印より後ろなので、比べる範囲に入りません。
+- **時刻の 24 トークンは、消えていません。** 数えられる場所が、書き込みの側（6,624）から、キャッシュ以外の入力（65）へ移りました。入力の合計は、どちらも 6,665 トークンです。
+
+##### 費用を比べる {#cache-fixed-cost}
+
+| | 直す前（ドル） | 直した後（ドル） |
+|---|---|---|
+| 1 回目 | 0.008361 | 0.008340 |
+| 2 回目 | 0.008361 | **0.000765** |
+| 合計 | 0.016722 | **0.009105** |
+
+- **差が出るのは、2 回目です。** 1 回目は、どちらも書き込みなので、ほぼ同じです。2 回目は、約 11 分の 1 になりました。
+- **2 回の合計では、直す前より約 46% 安くなりました。**
+- **キャッシュを使わない場合は、0.013395 ドルです。** 直した後と同じトークン数で計算しただけで、実行はしていません。直した後は、これより約 32% 安くなります。
 
 #### ブレークポイントの置き方 3 種類
 
@@ -667,6 +755,6 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。その費用は、使用量と公式の単価から計算した。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
+| 最終確認日 | 2026 年 12 月 29 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
