@@ -857,11 +857,11 @@ print("地図のページ:", MAP_PAGE[zone])
 
 - **`search_result` で渡すだけでは、有効になりません。** この 1 行が要ります。
 - **ブロックごとに書きます。** 記事が 3 件なら、3 つの `search_result` のそれぞれに書き、値を全部そろえます。`True` と `False` を混ぜると、エラーになります。
-- **`citations` という同じ名前が、2 つのものを指します。** リクエストでは、引用を付けるかどうかの**設定**です。応答では、付いた**引用のリスト**です。
+- **`citations` という同じ名前が、2 つのものを指します。** リクエストでは、引用の機能を使うかどうかの**設定**です。応答では、付いた**引用のリスト**です。
 
 決めるものも、2 つに分かれます。
 
-- **引用を付けるかどうか**：`citations` の設定が決めます。
+- **引用の機能を使うかどうか**：`citations` の設定が決めます。有効にしても、[全部の文に引用が付くとは限りません](#citation-gaps)。
 - **引用に入る情報**：ブロックの種類と分け方が決めます。`search_result` なら URL と題名、`document` なら文書の題名と位置が入ります。
 
 `document` で引用を有効にしても、URL の欄は増えません（[ほかの方法との違い](#search-result-compare)）。
@@ -1267,6 +1267,29 @@ stop_reason: end_turn
 表示が「ブロック 2」から始まるのは、`text` 以外のブロックを飛ばしているからです。ブロック 1 の種類は表示していないので、この結果からは分かりません。
 
 ##### URL は、どこから来たか {#run-cite-source}
+
+<figure class="fig" id="fig-cite-url" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 392" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-cite-url-title">
+<title id="fig-cite-url-title">URL が応答に入るまでの流れ。左は URL を書かせる場合。アプリが記事と URL を 1 つの文章につなぎ、Claude が答えと URL を文章に書き、API がその文章を text に入れ、アプリが文章から URL を探して照らし合わせる。右は引用の機能を使う場合。アプリが source に URL を入れて渡し、Claude が答えと使った記事を示し、API が記事の source を citations に入れ、アプリが c.source を読む</title>
+<text class="fig-th" x="94" y="16" text-anchor="middle" dominant-baseline="central">URL を書かせる</text>
+<g class="fig-gray"><rect x="14" y="34" width="160" height="66" rx="8"/><text class="fig-th" x="94" y="49" text-anchor="middle" dominant-baseline="central">アプリ</text><text class="fig-ts" x="94" y="68" text-anchor="middle" dominant-baseline="central">記事と URL を</text><text class="fig-ts" x="94" y="85" text-anchor="middle" dominant-baseline="central">1 つの文章につなぐ</text></g>
+<line class="fig-arr" x1="94" y1="103" x2="94" y2="118"/><path class="fig-head" d="M89 113 L94 122 L99 113"/>
+<g class="fig-amber"><rect x="14" y="124" width="160" height="66" rx="8"/><text class="fig-th" x="94" y="139" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="94" y="158" text-anchor="middle" dominant-baseline="central">答えと URL を</text><text class="fig-ts" x="94" y="175" text-anchor="middle" dominant-baseline="central">文章に書く</text></g>
+<line class="fig-arr" x1="94" y1="193" x2="94" y2="208"/><path class="fig-head" d="M89 203 L94 212 L99 203"/>
+<g class="fig-gray"><rect x="14" y="214" width="160" height="66" rx="8"/><text class="fig-th" x="94" y="229" text-anchor="middle" dominant-baseline="central">API</text><text class="fig-ts" x="94" y="248" text-anchor="middle" dominant-baseline="central">その文章を</text><text class="fig-ts" x="94" y="265" text-anchor="middle" dominant-baseline="central">text に入れる</text></g>
+<line class="fig-arr" x1="94" y1="283" x2="94" y2="298"/><path class="fig-head" d="M89 293 L94 302 L99 293"/>
+<g class="fig-gray"><rect x="14" y="304" width="160" height="66" rx="8"/><text class="fig-th" x="94" y="319" text-anchor="middle" dominant-baseline="central">アプリ</text><text class="fig-ts" x="94" y="338" text-anchor="middle" dominant-baseline="central">文章から URL を</text><text class="fig-ts" x="94" y="355" text-anchor="middle" dominant-baseline="central">探して照らし合わせる</text></g>
+<text class="fig-th" x="266" y="16" text-anchor="middle" dominant-baseline="central">引用の機能を使う</text>
+<g class="fig-gray"><rect x="186" y="34" width="160" height="66" rx="8"/><text class="fig-th" x="266" y="49" text-anchor="middle" dominant-baseline="central">アプリ</text><text class="fig-ts" x="266" y="68" text-anchor="middle" dominant-baseline="central">source に URL を</text><text class="fig-ts" x="266" y="85" text-anchor="middle" dominant-baseline="central">入れて渡す</text></g>
+<line class="fig-arr" x1="266" y1="103" x2="266" y2="118"/><path class="fig-head" d="M261 113 L266 122 L271 113"/>
+<g class="fig-gray"><rect x="186" y="124" width="160" height="66" rx="8"/><text class="fig-th" x="266" y="139" text-anchor="middle" dominant-baseline="central">Claude</text><text class="fig-ts" x="266" y="158" text-anchor="middle" dominant-baseline="central">答えと、</text><text class="fig-ts" x="266" y="175" text-anchor="middle" dominant-baseline="central">使った記事を示す</text></g>
+<line class="fig-arr" x1="266" y1="193" x2="266" y2="208"/><path class="fig-head" d="M261 203 L266 212 L271 203"/>
+<g class="fig-amber"><rect x="186" y="214" width="160" height="66" rx="8"/><text class="fig-th" x="266" y="229" text-anchor="middle" dominant-baseline="central">API</text><text class="fig-ts" x="266" y="248" text-anchor="middle" dominant-baseline="central">記事の source を</text><text class="fig-ts" x="266" y="265" text-anchor="middle" dominant-baseline="central">citations に入れる</text></g>
+<line class="fig-arr" x1="266" y1="283" x2="266" y2="298"/><path class="fig-head" d="M261 293 L266 302 L271 293"/>
+<g class="fig-gray"><rect x="186" y="304" width="160" height="66" rx="8"/><text class="fig-th" x="266" y="319" text-anchor="middle" dominant-baseline="central">アプリ</text><text class="fig-ts" x="266" y="338" text-anchor="middle" dominant-baseline="central">c.source を</text><text class="fig-ts" x="266" y="355" text-anchor="middle" dominant-baseline="central">読む</text></g>
+</svg>
+<figcaption>図 4　URL が応答に入るまでの流れ。黄色は、応答の中の URL を用意する所。左は Claude が書き、右は API が、アプリの渡した値を入れる。</figcaption>
+</figure>
 
 - **`url_in_prompt.py`**：Claude が、答えの文章の中に URL を書きました。`citations` は「なし」です。この実行では、URL は 2 つとも正しく書かれました。正しくても、`text` の中の文字列であることは変わりません。リンクにするには、アプリが文章から URL を探し、渡した記事と照らし合わせます。
 - **`with_citations.py`**：アプリが `source` と `title` に入れた値が、`citations` に入って返りました。答えの文章に、URL は書かれていません。アプリは、`c.source` と `c.title` を読むだけです。
