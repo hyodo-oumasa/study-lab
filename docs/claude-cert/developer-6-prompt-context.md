@@ -134,6 +134,92 @@ outline: [2, 4]
 
 公式のプロンプトの手引きは、状態がファイルに残っているなら、圧縮より**新しい文脈で始める**ほうがよいことがある、と書いています。始めるときは、「進み具合のファイルを読み、テストを動かしてから始める」のように、最初にすることを具体的に指示します。
 
+### 新しいコンテキストで、同じ準備をくり返さない {#setup-script}
+
+長い開発の作業では、コンテキストを新しくするたびに、Claude がアプリの起動やテストの方法を調べ直すことがあります。時間とトークンを使うだけでなく、**起動の誤りを、自分の変更の失敗と読み違える**こともあります。
+
+直し方は、起動とテストをまとめた**スクリプト**（`init.sh` など）を最初に作らせ、再開のたびに実行させることです。公式の手引きも、サーバーの起動やテストを行うスクリプトを、Claude に用意させるように勧めています。
+
+#### 何を、どこに残すか {#state-places}
+
+- **進み具合や次にすること**：文章のファイル（`progress.txt` など）
+- **テストの結果のような、項目が決まった状態**：JSON のファイル（`tests.json` など）
+- **毎回同じ操作**：スクリプト（`init.sh` など）
+- **会話の流れや、決めた理由**：圧縮の要約。落とせない判断は、ファイルにも書く
+
+#### スクリプトの例 {#setup-script-example}
+
+`index.html` を返すサーバーを起動し、応答を待ってから、テストを実行します。使うのは、Python の標準ライブラリと `curl` だけです。
+
+`init.sh`：
+
+```bash
+#!/bin/bash
+set -e                                  # 失敗したら、そこで止まる
+cd "$(dirname "$0")"
+
+URL=http://127.0.0.1:8431/index.html
+
+# 1. サーバーが動いていなければ、起動する
+if ! curl -sf "$URL" > /dev/null; then
+  python3 -m http.server 8431 --bind 127.0.0.1 > server.log 2>&1 &
+  echo $! > server.pid
+fi
+
+# 2. 応答するまで待つ（最大 10 秒）
+for i in $(seq 20); do
+  curl -sf "$URL" > /dev/null && break
+  sleep 0.5
+done
+curl -sf "$URL" > /dev/null || { echo "起動に失敗: server.log を見る"; exit 1; }
+echo "サーバー: 起動済み"
+
+# 3. テストを実行する
+python3 -m unittest discover -s tests
+```
+
+`tests/test_top.py`：
+
+```python
+import unittest, urllib.request
+class Top(unittest.TestCase):
+    def test_top(self):
+        r = urllib.request.urlopen("http://127.0.0.1:8431/index.html")
+        self.assertEqual(r.status, 200)
+```
+
+`index.html` と `init.sh` を同じフォルダーに置き、`bash init.sh` で実行します。続けて 2 回実行した出力は、テストの秒数のほかは同じでした。
+
+```text
+サーバー: 起動済み
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.006s
+
+OK
+```
+
+- **何度実行しても、同じ状態になります。** 2 回目は、サーバーがもう動いているので、起動を飛ばします。
+- **起動の失敗と、テストの失敗を分けられます。** `index.html` をなくして実行すると、「起動に失敗: server.log を見る」と出て、テストの前に止まりました。
+
+サーバーは動いたままになります。止めるときは、`kill $(cat server.pid)` を実行します。
+
+#### 再開のときの指示 {#resume-prompt}
+
+```text
+作業を始める前に、次の順に行ってください。
+1. progress.txt と tests.json を読み、残りの仕事を確かめる。
+2. bash init.sh を実行する。
+3. 失敗したら、自分の変更を疑う前に、起動できているかを出力と server.log で確かめる。
+4. すべて成功したら、progress.txt の「次にすること」から始める。
+```
+
+#### 圧縮だけでは、足りないのか {#script-and-compaction}
+
+**圧縮**は、会話の古い部分を要約に置き換えます。起動のコマンドが、要約に正確に残る保証はありません。残っていても、Claude が毎回コマンドを組み立てて実行します。**スクリプト**は、同じ操作を、同じ順で行います。
+
+どちらか一方を選ぶものではありません。会話の流れは圧縮で、決まった操作はスクリプトで引き継げます。
+
 ### 試験での見分け方
 
 1. 「古い検索結果が大半」→ 会話の全体を要約するより、ツールの結果を消す。
@@ -141,6 +227,7 @@ outline: [2, 4]
 3. 「最初の決まりを忘れた」→ 文脈の外（`CLAUDE.md`、システムプロンプト、ファイル）に置く。
 4. 「大きいコンテキストウィンドウのモデルに替える」だけの選択肢は、劣化を直さないので外す。
 5. 「上限に達していないのに、残りが少ないと言って終わる」→ 自動で圧縮されることを、システムプロンプトで伝える。
+6. 「再開のたびに、起動やテストの方法を調べ直す」→ 起動とテストのスクリプトを作らせ、再開の最初に実行させる。
 
 ### 紛らわしいもの
 
@@ -729,10 +816,27 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="蔵書の検索アプリを、エージェントが何日もかけて作っています。コンテキストを新しくするたびに、データベースの起動の順番とテストのコマンドを調べ直し、ときどき起動の失敗を、自分が書いたコードの誤りだと思って直し始めます。進み具合は progress.txt に残っています。最も適切な直し方はどれですか。"
+  :choices="['起動とテストを行うスクリプトを作らせ、再開のたびに、最初に実行させる', 'progress.txt に、これまでの会話の全文を書かせる', 'コンテキストウィンドウの大きいモデルに替える', '起動に失敗したら、直前の変更を取り消すように指示する']"
+  answer="A"
+>
+
+進み具合は残っていますが、毎回同じ操作が、実行できる形で残っていません。
+
+- **A（正解）**：同じ操作を同じ順で行えます。起動の失敗とテストの失敗も、分けて分かります。
+- **B（誤り）**：読む量が増えます。操作は、毎回組み立て直すことになります。
+- **C（誤り）**：新しくする回数は減っても、そのたびに調べ直すことは変わりません。
+- **D（誤り）**：起動の失敗を、変更の失敗と読み違えたままです。正しい変更まで消えます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
 - 自動の圧縮があるなら、システムプロンプトで Claude に伝える。伝えないと、上限の前に自分から終えることがある。
+- 起動やテストのような毎回同じ操作は、スクリプトにして、再開の最初に実行させる。
 - プロンプトは、差の種類を見分けてから、1 つずつ直し、評価を全部流す。避けるものだけでなく、代わりに何を書くかを伝える。
 - 規則が守られているのに似た失敗が続くなら、禁止の語を足すより、目的を書いて範囲を直す。
 - 入力は、閉じタグで範囲を破られないように、エスケープするか JSON の文字列にする。範囲の中の指示は残るので、権限の制限などと重ねる。
@@ -745,7 +849,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 6 の出題目標
 - [Effective context engineering for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)（役に立つ情報だけの小さな集まり、劣化、メモ、その場で読む方法）
 - [Compaction（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/compaction)、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)、[Manage tool context（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/manage-tool-context)
-- [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること、圧縮のしくみを伝えること）
+- [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること、圧縮のしくみを伝えること、起動とテストのスクリプト、状態を残す形式）
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（コンテキスト認識に対応するモデル、上限を超えたときの動き）
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）
@@ -756,5 +860,5 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない |
-| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果 |
+| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
