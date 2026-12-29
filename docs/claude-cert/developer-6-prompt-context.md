@@ -596,7 +596,7 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 2. **種類で選ぶ。** `content` の 1 番目と決めず、`type` が `text` や `tool_use` のブロックを探す。先頭が思考のこともある。
 3. **JSON として読む。** 文字列の検索や、正規表現で取り出さない。失敗したら、例外として扱う。
 4. **スキーマで検証する。** SDK の `parse()` や、Pydantic（Python の検証の道具）などを使う。
-5. **意味を確かめる。** 値の範囲、項目どうしの関係、データベースにあるか。
+5. **意味を確かめる。** 値の範囲、項目どうしの関係、データベースにあるか。`enum` の値は、[正式な表記に直してから](#enum-casing)使う。
 6. **だめだったときの道を決める。** 誤りの内容を添えて、**回数を決めて**やり直す。それでもだめなら、人に回すか、空の結果として記録する。**推測で埋めない。**
 
 ### 自由な文章で返ってくるとき（フォールバック）
@@ -613,6 +613,138 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 - 選択肢（`enum`）には、「その他」と、詳細を書く項目を用意する。
 - `additionalProperties` は `false` にする。
 
+### `enum` の値は、大文字と小文字が変わることがある {#enum-casing}
+
+`enum`（選べる値の一覧）と `const`（決まった 1 つの値）に書いた文字列が、**大文字と小文字だけ違う形**で返ることがあります。一覧に `"Herb garden"` と書いても、`"Herb Garden"` が返ることがある、ということです。
+
+- **起こるモデル**：バージョン番号が 5.5 以下のモデルと、Claude Mythos Preview です。Claude Haiku 5.5 や Claude Fable 5.2 も入ります。
+- **起こらないモデル**：5.5 より後のモデルでは、スキーマの値と完全に一致します。
+- **起こりやすい場所**：空白のあとの、単語の最初の文字です。
+- **知らせはありません**：エラーにならず、`stop_reason` もふつうの値です。
+- **JSON の出力でも、`strict: true` のツールでも同じ**です。
+
+#### 直す前と、直した後のコード {#enum-casing-code}
+
+植物園への質問を、4 つの区画のどれかに分け、その区画が載っている地図のページを出す例です。
+
+**直す前**は、受け取った値を、そのまま `MAP_PAGE` のキーに使います。
+
+```python
+import json
+
+import anthropic
+
+ZONES = ["Herb garden", "Rock garden", "Fern house", "Other"]
+MAP_PAGE = {"Herb garden": 3, "Rock garden": 5, "Fern house": 8, "Other": 1}
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"zone": {"type": "string", "enum": ZONES}},
+    "required": ["zone"],
+    "additionalProperties": False,
+}
+
+client = anthropic.Anthropic()
+
+
+def classify(question):
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=1024,
+        messages=[
+            {"role": "user", "content": f"植物園のどの区画についての質問ですか。\n{question}"}
+        ],
+        output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+    )
+    if response.stop_reason != "end_turn":
+        raise ValueError(f"途中で終わった: {response.stop_reason}")
+    text = next(b.text for b in response.content if b.type == "text")
+    return json.loads(text)["zone"]
+
+
+zone = classify("ミントの香りをかげる場所はどこですか。")
+print("受け取った値:", zone)
+print("地図のページ:", MAP_PAGE[zone])
+```
+
+**直した後**は、受け取った値を正式な表記に直してから使います。
+
+```python
+import json
+
+import anthropic
+
+ZONES = ["Herb garden", "Rock garden", "Fern house", "Other"]
+MAP_PAGE = {"Herb garden": 3, "Rock garden": 5, "Fern house": 8, "Other": 1}
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"zone": {"type": "string", "enum": ZONES}},
+    "required": ["zone"],
+    "additionalProperties": False,
+}
+
+client = anthropic.Anthropic()
+
+
+def classify(question):
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=1024,
+        messages=[
+            {"role": "user", "content": f"植物園のどの区画についての質問ですか。\n{question}"}
+        ],
+        output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+    )
+    if response.stop_reason != "end_turn":
+        raise ValueError(f"途中で終わった: {response.stop_reason}")
+    text = next(b.text for b in response.content if b.type == "text")
+    return json.loads(text)["zone"]
+
+
+# 小文字にした値から、正式な表記を引く表
+OFFICIAL = {z.lower(): z for z in ZONES}
+
+
+def to_official(value):
+    key = value.lower()
+    if key not in OFFICIAL:
+        raise ValueError(f"候補にない値: {value!r}")
+    return OFFICIAL[key]
+
+
+received = classify("ミントの香りをかげる場所はどこですか。")
+zone = to_official(received)
+print("受け取った値:", received)
+print("正式な表記:", zone)
+print("地図のページ:", MAP_PAGE[zone])
+```
+
+`"Herb Garden"` が返ったときの、値の動きを追います。
+
+1. 受け取った値は `"Herb Garden"`。`MAP_PAGE` のキーは `"Herb garden"` なので、直す前は `KeyError: 'Herb Garden'` で止まる。
+2. 直した後は、まず小文字にして `"herb garden"` にする。
+3. `OFFICIAL` を `"herb garden"` で引き、正式な表記 `"Herb garden"` を得る。
+4. `MAP_PAGE["Herb garden"]` で、ページ 3 が出る。
+
+直した後の出力：
+
+```text
+受け取った値: Herb Garden
+正式な表記: Herb garden
+地図のページ: 3
+```
+
+- **照合だけでは足りません。** 小文字で比べて「候補にある」と確かめても、受け取った `"Herb Garden"` をそのまま渡すと、後ろの完全一致でまた失敗します。渡すのは、**候補の一覧にある正式な表記**です。
+- **候補にない値は、例外のままにします。** `"Rose garden"` なら、`候補にない値: 'Rose garden'` で止まります。近そうな候補に置き換えたり、`"Other"` にしたりすると、誤りに気づけません。
+- **大文字と小文字だけが違う候補を、`enum` に作りません。** `"Rock garden"` と `"Rock Garden"` を別の意味で使うと、返った値がどちらのことか分からなくなります。
+
+#### 似ているが、直らない対策 {#enum-casing-wrong-fixes}
+
+- **揺れた表記を `enum` に足す**：同じ意味の値が増え、後ろの処理は、その全部を扱うことになります。どちらの表記で返るかも決まりません。
+- **`strict: true` のツールに変える**：同じことが起こります。
+- **自由な文章で答えさせ、正規表現で取り出す**：表記の揺れは残り、形の保証もなくなります。
+
 ### 組み合わせられないもの
 
 - **引用の機能と、`output_config.format` は一緒に使えない**（400 エラー）。引用は文章の途中に出典を挟むので、JSON の形と両立しません。
@@ -624,6 +756,7 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 2. 「スキーマに合っているのに、値がおかしい」→ `strict` ではなく、意味の検証。
 3. やり直しの選択肢では、**誤りの内容を添えているか**と、**回数の上限があるか**を見る。
 4. 情報が文書にないときは、やり直しても直らない（[やり直しで直る失敗と、直らない失敗](./architect-4-prompt-output#_4-4-やり直しで直る失敗と、直らない失敗)）。
+5. 「スキーマの `enum` にあるはずの値が、ときどき後ろの完全一致で見つからない」→ 大文字と小文字の違いを疑い、[正式な表記に直す](#enum-casing)。
 
 ### 紛らわしいもの
 
@@ -1069,6 +1202,22 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="楽譜の整理をするアプリが、claude-haiku-5-5 に strict: true のツール set_genre を使わせ、曲の種類を enum の「Chamber music」「Solo piano」「Choral work」から選ばせています。ときどき、種類ごとの棚番号を引く処理が「Chamber Music という種類はない」という例外で止まります。そのときの stop_reason は tool_use で、API のエラーはありません。最も適切な直し方はどれですか。"
+  :choices="['enum に「Chamber Music」を足し、棚番号の表にも同じ行を足す', '小文字にそろえて候補と照合し、見つかった候補の正式な表記で棚番号を引く。候補にない値は例外にする', 'strict: true のツールをやめ、output_config.format で同じ enum を指定する', '小文字にそろえて候補にあるか確かめ、あれば受け取った値のまま棚番号を引く']"
+  answer="B"
+>
+
+このモデルでは、`enum` の値の大文字と小文字は保証されません。`strict: true` でも同じです。
+
+- **A（誤り）**：見つかった 1 つには効きますが、「Solo Piano」のような、ほかの揺れが残ります。
+- **B（正解）**：揺れを吸収し、後ろには正式な表記だけが渡ります。本当の誤りは、例外で気づけます。
+- **C（誤り）**：JSON の出力でも、同じことが起こります。
+- **D（誤り）**：照合は通りますが、「Chamber Music」のまま引くので、同じ例外で止まります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
@@ -1078,6 +1227,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - 規則が守られているのに似た失敗が続くなら、禁止の語を足すより、目的を書いて範囲を直す。
 - 入力は、閉じタグで範囲を破られないように、エスケープするか JSON の文字列にする。範囲の中の指示は残るので、権限の制限などと重ねる。
 - 構造化出力でも、停止理由、形、意味の順に確かめる。読めなかったものを、推測で埋めない。
+- `enum` の値は、モデルによって大文字と小文字が変わることがある。小文字で照合し、正式な表記に直してから使う。
 - 資料だけを根拠にさせ、「見つからない」を正しい答えとして用意する。
 - 検索した記事の URL と題名を示すなら、記事ごとに `search_result` で渡し、引用を有効にする。
 - 小さくて変わらない資料は全文とキャッシュ、大きくて変わる資料は検索。
@@ -1090,7 +1240,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること、圧縮のしくみを伝えること、起動とテストのスクリプト、状態を残す形式）
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（コンテキスト認識に対応するモデル、上限を超えたときの動き）
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
-- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）
+- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models#enum-value-casing)（`enum` の値の大文字と小文字）、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（後のモデルでは `enum` の値が完全に一致すること）
 - [Citations（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/citations)（引用の形、プロンプトで書かせる方法との比較、構造化出力と一緒に使えないこと、項目ごとの引用）と [Search results（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/search-results)（ブロックの形、2 つの渡し方、引用の欄、設定をそろえること、引用の最小の単位）
 - [Contextual retrieval（Anthropic）](https://www.anthropic.com/research/contextual-retrieval)（20 万トークンの目安、BM25、リランク）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations)（「分からない」を許すこと、資料だけを使わせること）
@@ -1098,5 +1248,5 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない |
-| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、ほかの方法との比較も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない |
+| 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、ほかの方法との比較と、「`enum` の値は、大文字と小文字が変わることがある」の直らない対策も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
