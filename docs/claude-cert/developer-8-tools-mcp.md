@@ -295,9 +295,206 @@ while response.stop_reason == "tool_use":
 | 大きな結果を、絞り込む、数える、合計する | 呼び出しが少なく、結果も小さい |
 | 検索をくり返し、結果をふるい分ける | 呼び出しと呼び出しの間に、利用者の確認が要る |
 
-コンテナの起動と、コードを書く分の手間がかかるので、減らせる量が小さいと、かえって費用が増えることがあります。迷うときは、実際のリクエストの一部で、`allowed_callers` がある場合とない場合の入力トークンを比べます。
+コンテナの起動と、コードを書く分の手間がかかるので、減らせる量が小さいと、かえって費用が増えることがあります。迷うときは、実際のリクエストの一部で、`allowed_callers` がある場合とない場合の入力トークンを比べます。比べ方は、[下の例](#run-ptc)で示します。
 
 「前の結果で次が変わる」だけなら、向かないとは限りません。「在庫が 0 なら次の店を調べる」のように、**コードの `if` で書ける判断**は、コードの中で済みます。向かないのは、Claude が内容を読んで考える必要がある場合です。
+
+#### 直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる {#run-ptc}
+
+図書室の棚 1〜8 について、先月の貸出の記録を調べ、貸出の件数が最も多い棚を答えさせます。記録は、貸出 1 件が 1 要素の JSON で、8 つの棚の合計は 708 件、23,364 文字です。正しい答えは、棚 4 の 118 件です。
+
+同じ質問を、2 つの方法で実際の API に送りました。モデルは、どちらも `claude-haiku-5-5` です。Claude Haiku 4.5 は、コードからのツール呼び出しに対応していません。
+
+##### 2 つのコードの違いは、2 か所 {#run-ptc-code}
+
+**直接呼ぶ場合**（`direct.py`）の全体です。
+
+```python
+import json
+
+import anthropic
+
+QUESTION = (
+    "棚 1 から棚 8 のうち、先月の貸出の件数が最も多い棚はどれですか。"
+    "8 つの棚を同時に調べて、棚の番号と件数だけを短く答えてください。"
+)
+
+# 棚ごとの貸出の件数。この件数分の記録を作る
+COUNTS = {1: 83, 2: 97, 3: 71, 4: 118, 5: 64, 6: 109, 7: 90, 8: 76}
+
+# Claude に渡すツールの説明
+FIND_LOANS = {
+    "name": "get_loans",
+    "description": (
+        "棚 1 つ分の、先月の貸出の記録を返す。結果は JSON の配列で、"
+        "1 つの要素が貸出 1 件。各要素は book_id（文字列）と days（貸した日数、整数）を持つ。"
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"shelf": {"type": "integer", "description": "棚の番号。1 から 8"}},
+        "required": ["shelf"],
+    },
+}
+
+client = anthropic.Anthropic()
+
+
+# ツールの本体：棚 1 つ分の貸出の記録を返す
+def get_loans(shelf):
+    rows = [
+        {"book_id": f"B{shelf}{i:03}", "days": i * 7 % 14 + 1} for i in range(COUNTS[shelf])
+    ]
+    return json.dumps(rows)
+
+
+def run(tools):
+    messages = [{"role": "user", "content": QUESTION}]
+    extra = {}
+    total_in = total_out = 0
+
+    for number in range(1, 13):  # 送信は最大 12 回
+        response = client.messages.create(
+            model="claude-haiku-5-5", max_tokens=4000, tools=tools, messages=messages, **extra
+        )
+        usage = response.usage
+        total_in += usage.input_tokens
+        total_out += usage.output_tokens
+        print(f"--- 送信 {number} 回目：入力 {usage.input_tokens}、出力 {usage.output_tokens}")
+
+        results = []
+        for b in response.content:
+            if b.type == "server_tool_use":
+                print("Claude が書いたコード:")
+                print(b.input.get("code", b.input))
+            elif b.type == "code_execution_tool_result":
+                print("コードが Claude に渡した結果:", getattr(b.content, "stdout", b.content))
+            elif b.type == "tool_use":
+                content = get_loans(**b.input)  # ツールを動かすのは、どちらの方法でも自分のアプリ
+                caller = b.caller.type if b.caller else "direct"
+                print(f"呼び出し: 棚 {b.input['shelf']}（呼んだのは {caller}）→ {len(content)} 文字")
+                results.append({"type": "tool_result", "tool_use_id": b.id, "content": content})
+            elif b.type == "text":
+                print("Claude の文章:", b.text)
+
+        if response.stop_reason != "tool_use":
+            print("stop_reason:", response.stop_reason)
+            break
+        messages.append({"role": "assistant", "content": response.content})
+        messages.append({"role": "user", "content": results})
+        if response.container:
+            extra["container"] = response.container.id  # 同じコンテナで続きを動かす
+
+    best = max(COUNTS, key=COUNTS.get)
+    print(f"正しい答え: 棚 {best}、{COUNTS[best]} 件")
+    print("入力の合計:", total_in)
+    print("出力の合計:", total_out)
+    # Haiku 5.5 の料金（100 万トークンあたり）：入力 0.1、出力 0.5 ドル
+    print(f"費用の計算（ドル）: {(total_in * 0.1 + total_out * 0.5) / 1_000_000:.6f}")
+
+
+if __name__ == "__main__":
+    run([FIND_LOANS])
+```
+
+**コードから呼ぶ場合**（`from_code.py`）は、`tools` だけを変えます。コード実行ツールを足し、`get_loans` に `allowed_callers` を付けます。質問、ツールの本体、送信の処理は同じです。
+
+```python
+from direct import FIND_LOANS, run  # 質問、ツールの本体、送信の処理は direct.py と同じ
+
+TOOLS = [
+    # 【違い 1】コード実行ツールを足す
+    {"type": "code_execution_20260120", "name": "code_execution"},
+    # 【違い 2】get_loans を、コードの中から呼ぶように指定する
+    {**FIND_LOANS, "allowed_callers": ["code_execution_20260120"]},
+]
+
+if __name__ == "__main__":
+    run(TOOLS)
+```
+
+##### 実行した結果 {#run-ptc-output}
+
+直接呼ぶ場合：
+
+```text
+--- 送信 1 回目：入力 524、出力 379
+呼び出し: 棚 1（呼んだのは direct）→ 2739 文字
+呼び出し: 棚 2（呼んだのは direct）→ 3201 文字
+呼び出し: 棚 3（呼んだのは direct）→ 2343 文字
+呼び出し: 棚 4（呼んだのは direct）→ 3894 文字
+呼び出し: 棚 5（呼んだのは direct）→ 2112 文字
+呼び出し: 棚 6（呼んだのは direct）→ 3597 文字
+呼び出し: 棚 7（呼んだのは direct）→ 2970 文字
+呼び出し: 棚 8（呼んだのは direct）→ 2508 文字
+--- 送信 2 回目：入力 13869、出力 386
+Claude の文章: **棚 4** が最も多く、貸出件数は **118 件**です。
+stop_reason: end_turn
+正しい答え: 棚 4、118 件
+入力の合計: 14393
+出力の合計: 765
+費用の計算（ドル）: 0.001822
+```
+
+コードから呼ぶ場合：
+
+```text
+--- 送信 1 回目：入力 4262、出力 150
+Claude が書いたコード:
+import json, asyncio
+async def main():
+    res = await asyncio.gather(*[get_loans({"shelf": i}) for i in range(1, 9)])
+    counts = {}
+    for i, r in enumerate(res, 1):
+        counts[i] = len(json.loads(r))
+    print(counts)
+await main()
+呼び出し: 棚 6（呼んだのは code_execution_20260120）→ 3597 文字
+呼び出し: 棚 7（呼んだのは code_execution_20260120）→ 2970 文字
+呼び出し: 棚 5（呼んだのは code_execution_20260120）→ 2112 文字
+呼び出し: 棚 3（呼んだのは code_execution_20260120）→ 2343 文字
+呼び出し: 棚 4（呼んだのは code_execution_20260120）→ 3894 文字
+呼び出し: 棚 1（呼んだのは code_execution_20260120）→ 2739 文字
+呼び出し: 棚 2（呼んだのは code_execution_20260120）→ 3201 文字
+呼び出し: 棚 8（呼んだのは code_execution_20260120）→ 2508 文字
+--- 送信 2 回目：入力 4476、出力 28
+コードが Claude に渡した結果: {1: 83, 2: 97, 3: 71, 4: 118, 5: 64, 6: 109, 7: 90, 8: 76}
+
+Claude の文章: 棚 4 が最も多く、先月の貸出件数は 118 件です。
+stop_reason: end_turn
+正しい答え: 棚 4、118 件
+入力の合計: 8738
+出力の合計: 178
+費用の計算（ドル）: 0.000963
+```
+
+どちらも、正しい答えを返しました。送信の回数も、どちらも 2 回です。
+
+##### 記録の届け先が違う {#run-ptc-destination}
+
+`get_loans` を動かしたのは、どちらも自分のアプリです。返した記録も同じです。違うのは、**記録がどこへ届くか**です。
+
+- **直接呼ぶ場合**：8 つの棚の記録が、すべて Claude の入力に入ります。Claude が記録を読んで、件数を数えます。
+- **コードから呼ぶ場合**：記録は、コンテナの中のコードに渡ります。Claude に渡ったのは、コードが出力した `{1: 83, 2: 97, …}` の 1 行だけです。
+
+##### トークンと費用を比べる {#run-ptc-cost}
+
+| | 直接呼ぶ | コードから呼ぶ |
+|---|---|---|
+| 送信 1 回目の入力 | **524** | 4,262 |
+| 送信 2 回目の入力 | 13,869 | **4,476** |
+| 入力の合計 | 14,393 | **8,738** |
+| 出力の合計 | 765 | **178** |
+| 費用（ドル） | 0.001822 | **0.000963** |
+
+- **1 回目の入力は、コードから呼ぶほうが 3,738 多くなりました。** コード実行ツールと `allowed_callers` を加えた分です。
+- **2 回目の送信で増えた入力は、13,345 と 214 です。** 直接呼ぶ場合は、ここで記録が全部入ります。
+- **この題材と、この記録の量では、入力の合計は約 39%、費用は約 47% 減りました。** 減る割合は、記録の量や呼び出しの数で変わります。
+
+コードから呼ぶ場合は、もう 1 回実行しました。Claude が書いたコードは 1 回目と違い、入力の合計は 8,769、出力の合計は 209、費用は 0.000981 ドルでした。答えは同じです。
+
+費用は、Claude Haiku 5.5 の料金（100 万トークンあたり、入力 0.1 ドル、出力 0.5 ドル）で計算した値で、コンテナの利用時間は含みません。
+
+ツールの結果が小さければ、1 回目に増える分を取り戻せず、コードから呼ぶほうが高くなることがあります。これは公式の説明と上の数字からの見立てで、小さい結果での比較は実行していません。
 
 #### 制限
 
@@ -665,7 +862,7 @@ response = client.messages.create(
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 8 の出題目標
 - [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
-- [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、向く場面、制限）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
+- [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
 - [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
@@ -674,6 +871,6 @@ response = client.messages.create(
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 27 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。プログラムによるツール呼び出しのアプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
-| 確かめていない内容 | 「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。Claude が書くコードの例は、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 29 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
+| 確かめていない内容 | 「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
