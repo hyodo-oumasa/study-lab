@@ -1101,10 +1101,76 @@ Messages API でループを書くなら、次をすべて自分で行います�
 | サブエージェントが、的外れなことを調べる | 任せる文章の目的、範囲、前提 | 必要な情報を、すべて書いて渡す |
 | 調整役の文脈が、調べた中身で一杯になる | サブエージェントの分離。または、返す形の指定 | 読む仕事を任せ、結論だけを返させる |
 | 2 人の担当が、同じことを調べている | 範囲の分け方 | 重ならない範囲を、調整役が決める |
+| 工程どうしの結果が食い違う（例：曲順が、進行表と解説で違う） | 次の工程へ渡す前の確認 | 調整役が、結果を突き合わせてから渡す |
 | 担当が、同じファイルを同時に書き換えて壊す | 担当ごとの場所の分離 | 作業場所を分ける。書くファイルを分ける |
 | 長い作業の途中で、最初の決まりを忘れる | 圧縮で消えない置き場所 | 決まりは `CLAUDE.md` に、進み具合はファイルに書く |
 | 新しいセッションで、前回の続きができない | セッションをまたぐ記憶 | 再開（`resume`）か、引き継ぎのファイル |
 | ツールの結果が大きく、数回で上限に近づく | 文脈の量の管理 | 結果を絞る。古い結果を消す。圧縮する |
+
+### 調整役に、上限と、渡す前の確認を持たせる {#orchestrator-controls}
+
+調整役（オーケストレーター）の仕事は、4 つあります。
+
+1. 仕事を**分ける**
+2. 担当に**任せる**
+3. **作業量を決める**
+4. 結果を**確かめてから**、次へ渡す
+
+1 と 2 だけでは、くり返し、使いすぎ、工程どうしの食い違いが止まりません。
+
+- **同じ検索をくり返し、トークンが予定を超える** → 3 が足りない。**上限**を付ける。
+- **工程どうしの結果が食い違う** → 4 が足りない。**渡す前の確認**を足す。
+
+#### 上限は 2 種類 {#two-limits}
+
+**プロンプトに書く目安**は、担当の数や検索の回数を、仕事の難しさに合わせて示すものです。Anthropic の調査システムでは、事実を調べるだけなら担当 1 つでツールの呼び出しは 3〜10 回、比較なら担当 2〜4 つで 10〜15 回ずつ、と書いています。守るかどうかは、モデルの判断です。
+
+**設定で止める上限**は、Claude Code が数えて止めます。
+
+- **`AgentDefinition` の `maxTurns`**：そのサブエージェントのターン数を数えます。達すると、途中までの出力が、「部分的」の印付きで親に返ります。
+- **`max_budget_usd`**：`query` 全体の推定の費用を数えます。サブエージェントの分も含みます。達すると、結果の `subtype` が `error_max_budget_usd` になります。
+
+```python
+from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions
+
+options = ClaudeAgentOptions(
+    max_budget_usd=1.0,  # 全体の費用の上限の目安（ドル）
+    agents={
+        "song-researcher": AgentDefinition(
+            description="演奏会の曲の、長さと編成を調べる担当",
+            prompt=(
+                "渡された曲だけを調べ、長さ、編成、出典を返してください。"
+                "検索は 1 曲につき 3 回までです。"
+            ),
+            tools=["WebSearch", "WebFetch"],
+            maxTurns=8,  # この担当のターン数の上限
+        )
+    },
+)
+```
+
+`prompt` の「3 回まで」が目安、`maxTurns` と `max_budget_usd` が設定の上限です。
+
+- **「部分的」の印が付いた結果を、完了として扱いません。** 足りない分を続けさせるか、足りないと分かる形で次へ渡します。この印が付くのは、Claude Code 2.1.246 以降です。
+- **`max_budget_usd` は、少し超えることがあります。** 応答が届いたあとで比べるからです。余裕を持たせて決めます。
+- **上限は、歯止めです。** くり返しの原因は、別に調べます。任せる文章があいまい、エラーの文から次の手が分からない、などです。
+
+#### 渡す前に、何を確かめるか {#check-before-handoff}
+
+演奏会の冊子を、曲を調べる担当、進行表を作る担当、解説を書く担当で作るとします。調整役は、次の工程へ渡す前に、次のことを確かめます。
+
+- **そろっているか**：全部の曲に、長さと出典があるか。「部分的」の結果がないか。
+- **食い違いがないか**：曲順と曲名が、進行表と解説で同じか。
+- **足りないときにどうするか**：担当に戻す。追加で調べる。直せなければ、人に聞く。
+
+曲順が同じかのように、決まった形で比べられるものは、コードで確かめます。
+
+#### 似ているが、直らない対策 {#orchestrator-wrong-fixes}
+
+- **同じ作業を 2 つの担当に任せて、比べる**：量が増えます。見つかるのは同じ作業の中の違いで、別の工程どうしの食い違いは見つかりません。
+- **再試行を増やす**：担当は失敗していないので、再試行は動きません。
+- **トレースの記録だけを足す**：あとで原因を調べるのには役立ちますが、次へ渡る前には止まりません。
+- **サブエージェントどうしで解消させる**：全体を見て決める役が、いないままです。やり取りも増えます。
 
 ### メモリの 3 つの置き場所
 
@@ -1121,8 +1187,9 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 ### 試験での見分け方
 
 1. **症状を抑えるだけの選択肢**（上限を増やす、大きいモデルに替える）より、欠けている設計を足す選択肢を選ぶ。
-2. 上限（`max_turns`）は、歯止めであって、終了の判定ではない。両方が要る。
+2. 上限（`max_turns`）は、歯止めであって、終了の判定ではない。両方が要る。[くり返しの原因も、別に調べる](#two-limits)。
 3. 「終わったはずなのに続く」と「続くはずなのに終わる」は、どちらも、`stop_reason` の扱いを先に見る。
+4. 「使いすぎ」と「食い違い」が両方あれば、上限と、渡す前の確認の**両方**を足す選択肢を選ぶ。
 
 ### 紛らわしいもの
 
@@ -1258,6 +1325,22 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="町歩きの地図を作るしくみで、調整役が、史跡を調べる担当、道順を決める担当、説明文を書く担当に任せています。史跡の担当は同じ検索を何十回もくり返し、できた地図では、道順にない史跡の説明文が載っていました。どの担当も、エラーは返していません。最も適切な直し方はどれですか。"
+  :choices="['担当ごとの再試行の回数を増やし、すべての呼び出しをトレースに記録する', '史跡の調査を 2 つの担当に任せ、結果が同じなら採用する', '担当ごとにターン数の上限を付け、調整役が道順と説明文の史跡を突き合わせてから次へ渡す', '担当どうしで直接やり取りさせ、食い違いを解消させる']"
+  answer="C"
+>
+
+困りごとは 2 つです。検索のくり返しには上限、工程どうしの食い違いには、渡す前の確認が要ります。
+
+- **A（誤り）**：失敗していないので、再試行は動きません。記録は、食い違いが次へ渡るのを止めません。
+- **B（誤り）**：検索の量が増えます。道順と説明文の食い違いは、見つかりません。
+- **C（正解）**：両方に対応します。上限に達した結果は、完了として扱わず、足りない分を確かめます。
+- **D（誤り）**：やり取りが増え、くり返しも止まりません。全体を確かめる役も、いないままです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
@@ -1267,20 +1350,21 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
+- 調整役には、分ける、任せるに加えて、作業量の上限と、次へ渡す前の確認を持たせる。
 
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 1 の出題目標
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、単純な形から始めること）
-- [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
+- [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、データの保存、セルフホストのサンドボックス）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
-- [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
-| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
+| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
