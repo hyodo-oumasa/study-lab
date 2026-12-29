@@ -92,6 +92,42 @@ outline: [2, 4]
 
 詳しくは、[設定ファイルの置き場の一覧](./architect-3-claude-code#設定ファイルの置き場の一覧) と [Architect 3.1 CLAUDE.md の階層](./architect-3-claude-code#_3-1-claude-md-の階層) にあります。
 
+### `CLAUDE.md` を直したのに、古い指示に従うとき {#stale-memory}
+
+チームで、コミットの文を英語から日本語に変え、`CLAUDE.md` も直したとします。ところが 1 人の環境でだけ、Claude が英語で書き続けます。こういうときは、**自動メモリ**に古いメモが残っていないかを調べます。
+
+#### 2 つのメモリ {#two-memories}
+
+どちらも、会話の始めに読まれます。
+
+- **`CLAUDE.md`**：**人**が書きます。全体が読まれます。
+- **自動メモリ**：**Claude** が、訂正や好みなどを書き留めます。読まれるのは、`MEMORY.md` の最初の 200 行か 25KB の、先に達したほうまでです。
+
+自動メモリには、次の特徴があります。
+
+- **置き場所**は、`~/.claude/projects/<project>/memory/` です。`MEMORY.md` は一覧で、1 つずつのメモは別のファイルにあります。メモのファイルは、必要になったときに読まれます。
+- **各自のコンピューターにあり、リポジトリでは共有されません。** 1 人だけに起きる症状は、自動メモリを調べる手がかりになります。個人用の `~/.claude/CLAUDE.md` と `CLAUDE.local.md` も、同じ理由で調べます。
+
+**`CLAUDE.md` が、いつも勝つわけではありません。** 公式ドキュメントは、指示が矛盾していると、Claude がどちらかを任意に選ぶ可能性がある、としています。古いほうを残さないことが、直し方です。
+
+#### 直し方 {#fix-stale-memory}
+
+1. `/memory` を実行し、自動メモリのフォルダーを開く。
+2. 古いメモのファイルを、直すか消す。
+3. `MEMORY.md` の、そのメモを指す行も、直すか消す。
+4. 新しい会話を始めて、確かめる。
+
+**必ず守らせたい決まりなら**、指示だけに頼りません。`CLAUDE.md` も自動メモリも、Claude が読んで従おうとする情報です。権限の設定かフックで止めます。
+
+#### 似ているコマンドとの違い {#memory-commands}
+
+- **`/memory`**：`CLAUDE.md` と自動メモリを**開いて、直す**。
+- **`/context`**：何がどれだけ文脈を使っているかを**見る**。中身は直せません。
+- **`/clear`**：会話を空にして始める。**メモリは消えない**ので、古いメモは次の会話でも読まれます。
+- **`/init`**：リポジトリを調べて、`CLAUDE.md` の下書きを作る。自動メモリは直しません。
+
+自動メモリのくわしい説明は、[05. CLAUDE.md とメモリ](../claude-code/05-claude-md-and-memory#自動メモリ) にあります。
+
 ### 権限モード
 
 | モード | 確認なしで動くもの | 向いている場面 |
@@ -148,6 +184,7 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 2. 「CI で止まる、拒否される」→ 許可が渡っていない。`--allowedTools` か、コミットした設定。
 3. 「プログラムで結果を読む」→ `json`。「途中の様子を画面に出す」→ `stream-json`。
 4. 「設定を書いたのに効かない」→ 上の層に、同じ項目がないか。`/status` で確かめる。
+5. 「`CLAUDE.md` を直したのに、1 人だけ古い動きをする」→ その人の自動メモリを、`/memory` で調べる。
 
 ### 紛らわしいもの
 
@@ -647,10 +684,27 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="9"
+  question="チームで、変数名の書き方の決まりを変え、リポジトリの CLAUDE.md も直しました。全員が最新の版を取り込みましたが、1 人の環境でだけ、新しい会話でも Claude が前の書き方を使います。最初にすることとして、最も適切なのはどれですか。"
+  :choices="['/clear で会話を空にする', '/memory で自動メモリを開き、前の書き方のメモが残っていれば直すか消す', '/init で CLAUDE.md を作り直す', 'CLAUDE.md の決まりを、大文字で強調する']"
+  answer="B"
+>
+
+`CLAUDE.md` は全員が同じものを使っています。1 人だけに起きるので、その人のコンピューターにだけあるものを調べます。
+
+- **A（誤り）**：新しい会話でも起きています。`/clear` では、自動メモリは消えません。
+- **B（正解）**：自動メモリは各自のコンピューターにあり、会話の始めに読まれます。古いメモがなくなれば、矛盾もなくなります。
+- **C（誤り）**：`CLAUDE.md` はもう直っています。自動メモリは変わりません。
+- **D（誤り）**：古いメモとの矛盾が残ります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
 - `CLAUDE.md` は足し合わせ、設定は上の層が勝つ。一覧の項目は合わさる。
+- `CLAUDE.md` を直しても 1 人だけ古い指示に従うなら、`/memory` で自動メモリを調べる。
 - 対話なしでは、`dontAsk` と `--allowedTools`。読み取り方に合わせて、`json` か `stream-json`。
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
 - いくつものリポジトリに配るなら、プラグイン。
@@ -662,7 +716,7 @@ my-plugin/
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 3 の出題目標
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
-- [Memory](https://code.claude.com/docs/en/memory)、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
+- [Memory](https://code.claude.com/docs/en/memory)（自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
@@ -672,4 +726,4 @@ my-plugin/
 |---|---|
 | 最終確認日 | 2026 年 12 月 29 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` を除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果 |
-| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの |
+| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、`CLAUDE.md` を直しても古い指示に従うときの調べ方、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの。公式ドキュメントに、`CLAUDE.md` と自動メモリが矛盾したときに、どちらを優先するかの決まりは見つからなかった |
