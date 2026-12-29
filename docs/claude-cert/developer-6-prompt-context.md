@@ -684,7 +684,7 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 - **`source`**（必須）：出どころ。URL のほか、`kb://article-1234` のような自分で決めた番号も使えます。
 - **`title`**（必須）：題名。
 - **`content`**（必須）：本文。テキストのブロックだけを並べます。画像は入れられません。
-- **`citations.enabled`**：`true` で引用を有効にします。**書かなければ、無効です。**
+- **`citations.enabled`**：`true` で[引用を有効にします](#enable-citations)。**書かなければ、無効です。**
 
 応答の `content` に入るテキストのブロック：
 
@@ -710,6 +710,25 @@ print(json.dumps({"source": "投稿フォーム", "body": text}, ensure_ascii=Fa
 - **`cited_text`**：引用したブロックの全文です。
 - **`search_result_index`**：リクエストの中で何番目の `search_result` か。0 から数えます。
 - **`start_block_index` と `end_block_index`**：`content` の何番目のブロックか。終わりの番号は、範囲に含みません。
+
+#### 引用を有効にするとは、何を書くことか {#enable-citations}
+
+「引用を有効にする」と「`citations` を有効にする」は、同じ意味です。渡すブロックに、次の 1 行を書きます（Python の場合）。
+
+```python
+"citations": {"enabled": True}
+```
+
+- **`search_result` で渡すだけでは、有効になりません。** この 1 行が要ります。
+- **ブロックごとに書きます。** 記事が 3 件なら、3 つの `search_result` のそれぞれに書き、値を全部そろえます。`True` と `False` を混ぜると、エラーになります。
+- **`citations` という同じ名前が、2 つのものを指します。** リクエストでは、引用を付けるかどうかの**設定**です。応答では、付いた**引用のリスト**です。
+
+決めるものも、2 つに分かれます。
+
+- **引用を付けるかどうか**：`citations` の設定が決めます。
+- **引用に入る情報**：ブロックの種類と分け方が決めます。`search_result` なら URL と題名、`document` なら文書の題名と位置が入ります。
+
+`document` で引用を有効にしても、URL の欄は増えません（[ほかの方法との違い](#search-result-compare)）。
 
 #### 渡し方は 2 つ {#search-result-placement}
 
@@ -842,7 +861,6 @@ for n, (url, title) in enumerate(sources, 1):
 
 #### 使うときの注意 {#search-result-notes}
 
-- **全部の `search_result` で、`citations` を同じ設定にします。** 有効と無効を混ぜると、エラーになります。
 - **`output_config.format` とは、一緒に使えません。** 引用を有効にして指定すると、400 エラーになります。
 - **「JSON だけを返して」と指示すると、引用が少なくなるか、付かないことがあります。** リクエストは成功するので、エラーでは気づけません。項目ごとに引用が要るなら、「項目名: 値」を 1 行ずつ書かせ、アプリで読み取ります。
 - **引用のいちばん小さな単位は、`content` の中のテキストのブロックです。** 長い記事を 1 つのブロックに入れると、`cited_text` は毎回その全文になります。段落などで分けます。
