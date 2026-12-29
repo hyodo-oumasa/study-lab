@@ -176,6 +176,41 @@ Manual モードで、動く前に確認が出るかどうかは、ツールの�
 
 モードを変えると、この基本が変わります。モードごとの違いは、[分野 3 の「権限モード」](./developer-3-claude-code#権限モード)にあります。
 
+#### ファイル編集ツールと、シェルコマンドの違い {#file-tools}
+
+**ファイル編集ツール**は、ファイルを書き換えるための、Claude Code の組み込みのツールです。次の 3 つがあります。
+
+- **`Edit`**：ファイルの一部を置き換える
+- **`Write`**：新しいファイルを作る。または、今あるファイルの全体を上書きする
+- **`NotebookEdit`**：Jupyter ノートブックを、セルごとに変える
+
+どれも、Claude が渡すのは、変える場所と内容だけです。**ファイルに書き込むのは、Claude Code 自身**です。
+
+同じ書き換えは、シェルコマンドでもできます。`plan.txt` の「開始 21:00」を「開始 20:30」に変えるとき、Claude がツールに渡す入力は、次のように違います。
+
+`Edit` の入力：
+
+```json
+{
+  "file_path": "/path/to/project/plan.txt",
+  "old_string": "開始 21:00",
+  "new_string": "開始 20:30"
+}
+```
+
+`Bash` の入力（Linux の `sed` の書き方）：
+
+```json
+{
+  "command": "sed -i 's/開始 21:00/開始 20:30/' plan.txt"
+}
+```
+
+- **`Edit`**：Claude Code が、`file_path` のファイルを開いて書き込みます。
+- **`Bash`**：Claude Code はシェルを起動し、書き込むのは `sed` というプログラムです。
+
+ファイルの中身は、どちらも同じになります。**書き込むプログラムが違うので、効く設定も違います。**
+
 #### 4 つの設定の役割 {#setting-roles}
 
 - **権限モード**：確認するかどうかの、基本を決めます。上の「許可の確認の順番」では「許可モード」と書いたものです。
@@ -202,6 +237,16 @@ Manual モードで、動く前に確認が出るかどうかは、ツールの�
   - MCP のツールは、`mcp__サーバー名__ツール名` の deny で、呼び出しを止めます。フックは、動かすプログラムそのものを見直します
 
 `Write(パス)` と書いた deny は、パスに合いません。`Write` を止めるときも、`Edit(パス)` と書きます。
+
+#### 使うツールを指定する {#choose-tools}
+
+「シェルコマンドではなく、ファイル編集ツールで書いてほしい」というように、使うツールを決めたいときの方法です。
+
+- **言葉で頼む**：「`Edit` で直して」と、プロンプトや `CLAUDE.md` に書きます。必ず守られるとは限りません。
+- **`--tools`**：使える組み込みのツールを、並べたものだけに絞ります。起動するときに `claude --tools "Read,Edit"` のように書きます。MCP のツールは、この指定では絞れません。
+- **deny にツールの名前だけを書く**：`"deny": ["Bash"]` のように、括弧を付けずに書きます。そのツールは Claude から見えなくなります。`Bash(rm *)` のように括弧を付けると、ツールは残り、合う呼び出しだけが止まります。
+
+**`--allowedTools` は、ツールを絞りません。** 確認なしで使えるツールの指定です。`--allowedTools "Edit"` と書いても、`Bash` は残ります。
 
 #### 作業ディレクトリの外への書き込みを断る {#block-writes-outside}
 
@@ -601,7 +646,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー）
 - [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)（確認の順番、`allowed_tools` の意味、`Bash(rm *)` の範囲）
 - [Configure permissions（Claude Code Docs、Claude Code の設定）](https://code.claude.com/docs/en/permissions)（ツールの種類と確認の要否、規則の順番、`Edit(パス)` の範囲、MCP サーバーのファイル）、[Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)（deny と allow が効くモード）、[All settings（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories)（作業ディレクトリの外を断る 2 つの設定、サンドボックスの設定）
-- [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
+- [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（ファイル編集ツールの働きと入力、`--tools`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--allowedTools` と `--disallowedTools`）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（終了コード、`onFailure`）
 - [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
 - [Workload Identity Federation（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
@@ -610,5 +655,5 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定の例も、動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、動かしていない |
 | 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
