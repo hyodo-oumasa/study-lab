@@ -40,6 +40,10 @@ outline: [2, 4]
 | RAG（retrieval-augmented generation） | 検索拡張生成 | 資料から関係する部分を探し、それを渡して答えさせる方法 |
 | corpus | コーパス | 答えの元になる、文書の集まり |
 | chunk | チャンク | 検索のために、文書を分けたかたまり |
+| embedding | 埋め込み | 文章の意味を、数値の並びで表したもの |
+| BM25 | BM25 | 同じ語がどれだけ含まれるかで、順位を付ける計算方法 |
+| reranking | リランク | 見つけたチャンクを、質問との関係の深さで並べ直すこと |
+| Contextual Retrieval | コンテキスト検索 | チャンクに短い説明を付けてから、索引に入れる方法 |
 
 ## 6.1 長時間実行セッションのコンテキスト管理
 
@@ -1399,13 +1403,146 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 **エージェントに探させる方法**もあります。前もって検索せず、ファイルの一覧や検索のツールを渡し、必要なものをその場で読ませます。いつも最新の内容を読めますが、時間がかかります。
 
-### 検索が外れるとき
+### 検索が外れるとき {#retrieval-misses}
 
-- **意味で探す検索**（埋め込み）は、言い換えに強く、型番やエラーの番号のような**文字の一致に弱い**。文字で探す検索（BM25）と組み合わせます。
-- 分けたかたまりだけでは、何の話か分からないことがあります。文書の題や章の説明を添えてから、索引に入れます。
-- 多めに見つけて、関係の深い順に並べ直し（リランク）、上のものだけを渡します。
+答えが間違っていたら、まず**検索の結果に、正しい部分があったか**を見ます。
 
-答えが間違っていたら、まず**検索の結果に、正しい部分があったか**を見ます。なければ検索を、あればプロンプトを直します。
+- **あった** → 検索は成功しています。プロンプトを直します。
+- **なかった** → 検索を直します。**何が原因で漏れたか**で、直し方が変わります。
+
+試験ガイドがこの出題目標で求めるのは、全文を入れるか、関係する部分だけを検索するかの判断です。チャンクや BM25 という語は、日本語版のガイドには出てきません。ここから先は、検索を選んだあとの直し方です。
+
+#### 先に知っておく言葉 {#retrieval-terms}
+
+- **[RAG](./developer-glossary#rag)**：資料から関係する部分を探し、それを質問と一緒に渡して、答えさせる方法です。
+- **[チャンク](./developer-glossary#chunk)**：検索のために、文書を分けたかたまりです。
+- **[索引](./developer-glossary#search-index)**：速く探せるように、前もって作っておくデータです。
+- **[埋め込み](./developer-glossary#embedding)**：文章の意味を、数値の並びで表したものです。並びの長さを**次元**と呼びます。
+- **[BM25](./developer-glossary#bm25)**：質問と同じ語が、どれだけ含まれるかで、順位を付ける計算方法です。
+
+#### 検索の流れ {#retrieval-flow}
+
+<figure class="fig" id="fig-retrieval" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 450" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-retrieval-title">
+<title id="fig-retrieval-title">検索の流れ。準備では、文書をチャンクに分け、短い説明を付けてから、埋め込みと BM25 の索引を作る。質問が来るたびに、意味の近さと語の一致の両方で探し、2 つの順位を合わせて重なりを除き、上位のチャンクだけを Claude に渡す</title>
+<defs><marker id="ret-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-head" d="M0 0L10 5L0 10z"/></marker></defs>
+<text class="fig-th" x="8" y="14" text-anchor="start" dominant-baseline="central">準備（先に済ませる）</text>
+<g class="fig-gray"><rect x="8" y="30" width="344" height="48" rx="6"/><text class="fig-th" x="180.0" y="46" text-anchor="middle" dominant-baseline="central">文書を、チャンクに分ける</text><text class="fig-ts" x="180.0" y="65" text-anchor="middle" dominant-baseline="central">「その後、つまみを半回転だけ戻します。」</text></g>
+<line class="fig-arr" x1="180" y1="80" x2="180" y2="94" marker-end="url(#ret-arrow)"/>
+<g class="fig-teal"><rect x="8" y="98" width="344" height="48" rx="6"/><text class="fig-th" x="180.0" y="114" text-anchor="middle" dominant-baseline="central">チャンクの前に、短い説明を付ける</text><text class="fig-ts" x="180.0" y="133" text-anchor="middle" dominant-baseline="central">「望遠鏡 T-80 の説明書、ピントの節。その後、…」</text></g>
+<line class="fig-arr" x1="92" y1="148" x2="92" y2="162" marker-end="url(#ret-arrow)"/>
+<line class="fig-arr" x1="268" y1="148" x2="268" y2="162" marker-end="url(#ret-arrow)"/>
+<g class="fig-gray"><rect x="8" y="166" width="168" height="48" rx="6"/><text class="fig-th" x="92.0" y="182" text-anchor="middle" dominant-baseline="central">埋め込みを作る</text><text class="fig-ts" x="92.0" y="201" text-anchor="middle" dominant-baseline="central">意味を、数値の並びに</text></g>
+<g class="fig-teal"><rect x="184" y="166" width="168" height="48" rx="6"/><text class="fig-th" x="268.0" y="182" text-anchor="middle" dominant-baseline="central">BM25 の索引を作る</text><text class="fig-ts" x="268.0" y="201" text-anchor="middle" dominant-baseline="central">どの語が、どこにあるか</text></g>
+<text class="fig-th" x="8" y="244" text-anchor="start" dominant-baseline="central">質問が来るたび</text>
+<g class="fig-gray"><rect x="8" y="260" width="168" height="48" rx="6"/><text class="fig-th" x="92.0" y="276" text-anchor="middle" dominant-baseline="central">意味が近いものを探す</text><text class="fig-ts" x="92.0" y="295" text-anchor="middle" dominant-baseline="central">言い換えに強い</text></g>
+<g class="fig-teal"><rect x="184" y="260" width="168" height="48" rx="6"/><text class="fig-th" x="268.0" y="276" text-anchor="middle" dominant-baseline="central">同じ語のものを探す</text><text class="fig-ts" x="268.0" y="295" text-anchor="middle" dominant-baseline="central">部品番号に強い</text></g>
+<line class="fig-arr" x1="92" y1="310" x2="92" y2="324" marker-end="url(#ret-arrow)"/>
+<line class="fig-arr" x1="268" y1="310" x2="268" y2="324" marker-end="url(#ret-arrow)"/>
+<g class="fig-gray"><rect x="8" y="328" width="344" height="48" rx="6"/><text class="fig-th" x="180.0" y="344" text-anchor="middle" dominant-baseline="central">2 つの順位を合わせ、重なりを除く</text><text class="fig-ts" x="180.0" y="363" text-anchor="middle" dominant-baseline="central">両方で見つかったチャンクは、1 つにする</text></g>
+<line class="fig-arr" x1="180" y1="378" x2="180" y2="392" marker-end="url(#ret-arrow)"/>
+<g class="fig-purple"><rect x="8" y="396" width="344" height="48" rx="6"/><text class="fig-th" x="180.0" y="412" text-anchor="middle" dominant-baseline="central">上位のチャンクだけを Claude に渡す</text><text class="fig-ts" x="180.0" y="431" text-anchor="middle" dominant-baseline="central">渡したチャンクをもとに、答えさせる</text></g>
+</svg>
+<figcaption>図 5　検索の準備と、質問が来たときの流れ。緑は、下で説明する 2 つの直し方が入る場所。例の文は説明用。</figcaption>
+</figure>
+
+#### 漏れの原因から、直し方を選ぶ {#fix-by-miss}
+
+**チャンクだけでは、何の話か分からない** → 短い説明を付けてから、索引に入れます。
+
+- 例：「その後、つまみを半回転だけ戻します。」には、製品の名前も、作業の名前もありません。「望遠鏡 T-80 のピントの合わせ方」と聞いても、見つかりにくくなります。
+- 直し方：「望遠鏡 T-80 の説明書、ピントの節。」を前に付けます。この方法を[コンテキスト検索](./developer-glossary#contextual-retrieval)（Contextual Retrieval）と呼びます。説明は、埋め込みと BM25 の両方に入れます。
+
+**部品番号やエラーの番号が、見つからない** → BM25 を足します。
+
+- 例：「EP-25」と聞いたのに、別の接眼レンズの説明ばかりが返ります。埋め込みは意味の近さを見るので、番号だけが違う文を取り違えることがあります。
+- 直し方：語の一致で探す BM25 を並べて使い、2 つの順位を合わせます。
+
+**見つかってはいるが、順位が低くて渡されない** → [リランク](./developer-glossary#rerank)を足します。
+
+- 多めに見つけ、質問との関係の深さで並べ直し、上のものだけを渡します。質問のたびに処理が 1 つ増えるので、時間と費用も少し増えます。
+
+#### 合わない直し方 {#retrieval-wrong-fixes}
+
+上の 1 つ目と 2 つ目の漏れには、次の直し方は合いません。理由は、しくみをもとにこのサイトで整理したものです。
+
+- **次元の大きい埋め込みのモデルに替える**：数値の並びが長くなっても、チャンクに書かれていない製品の名前は増えません。
+- **チャンクを、さらに小さくする**：前後の文から切り離され、何の話かが、もっと分からなくなります。
+
+チャンクの大きさや、埋め込みのモデルの選び方も、検索の結果を左右します。原因がそこにあると分かったときに変えます。
+
+#### 説明は、Claude に作らせる {#contextualize-chunks}
+
+チャンクは大量になるので、説明を人が書くのは大変です。文書の全体と、チャンクを 1 つ渡し、50〜100 トークンほどの説明を書かせます。
+
+```python
+def add_context(client, document, chunk):
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=1000,
+        messages=[{
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"<document>\n{document}\n</document>",
+                    "cache_control": {"type": "ephemeral"},  # 文書の全体をキャッシュする
+                },
+                {
+                    "type": "text",
+                    "text": (
+                        f"<chunk>\n{chunk}\n</chunk>\n"
+                        "このチャンクが、文書のどこの、何の話かを、"
+                        "検索で見つけやすくなるように、短く説明してください。"
+                        "説明の文だけを返してください。"
+                    ),
+                },
+            ],
+        }],
+    )
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"説明が完成していません: {response.stop_reason}")
+    context = "".join(b.text for b in response.content if b.type == "text")
+    return f"{context}\n{chunk}"  # これを、埋め込みと BM25 の両方に入れる
+```
+
+- **変わらない文書を先に、変わるチャンクを後に置きます。** 同じ文書の 2 つ目のチャンクからは、文書の部分をキャッシュから安く読めます。[キャッシュできる最小の長さ](./developer-5-models-optimization#キャッシュが効かないときに見るところ)より短い文書は、キャッシュされません。
+- 説明を作るのは、準備のときだけです。質問のたびには作りません。
+
+#### どれだけ減るか {#retrieval-numbers}
+
+Anthropic の記事の実験では、必要な部分が上位 20 件に入らなかった割合（失敗率）が、次のように下がりました。
+
+- 埋め込みだけ：**5.7%**
+- 説明を付けた埋め込み：**3.7%**
+- 説明を付けた埋め込みと、説明を付けた BM25：**2.9%**
+- さらにリランクも足す：**1.9%**
+
+2024 年の記事で、いくつかの分野の資料で測った平均です。自分の資料では、質問と正しい部分の組を用意して、測り直します。
+
+#### 日本語で BM25 を使うとき {#bm25-japanese}
+
+この項目は記事にない、このサイトの補足です。BM25 は語の一致を見るので、**文をどこで語に区切るか**で結果が変わります。日本語は、語の間に空白がありません。
+
+次の 4 つのチャンクを、「EP-25の倍率は？」で探しました。点が高いほど、上位になります。
+
+```text
+1. 接眼レンズEP-10は、倍率が80倍です。
+2. 接眼レンズEP-25は、倍率が32倍です。
+3. 三脚の足は、開ききってから固定します。
+4. その後、つまみを半回転だけ戻します。
+```
+
+- **日本語を 2 文字ずつに区切り、番号は 1 語のまま残す**：2 番が 2.02 点、1 番が 0.74 点、ほかは 0 点。1 番の点は、「倍率」が一致した分です。
+- **空白と句読点だけで区切る**：全部 0 点。「EP-25の倍率は」が 1 つの語になり、どのチャンクとも一致しません。
+
+説明を付ける効果も、同じ計算で見えます。2 文字ずつに区切り、「望遠鏡T-80のピントの合わせ方は？」で探すと、4 番は 0 点です。前に「天体望遠鏡T-80の説明書、ピントの合わせ方の節。」を付けると 8.78 点になり、1 位になります。
+
+日本語の区切り方に対応した検索の製品やライブラリを選び、実際の質問で確かめます。
+
+#### 埋め込みのモデルは、別に用意する {#embedding-provider}
+
+Anthropic は、独自の埋め込みのモデルを提供していません。公式ドキュメントは、提供元の 1 つとして Voyage AI を紹介し、複数を比べて選ぶよう勧めています。
 
 ### 試験での見分け方
 
@@ -1413,6 +1550,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 2. 「答えがないのに、もっともらしく答える」→ `not found` の道を用意する。温度や、モデルの大きさではない。
 3. 「出典を付けて、とプロンプトに書く」より、引用の機能を選ぶ。ただし、JSON の形が必要なら、組み合わせられないことに注意する。
 4. 「答えに、検索した記事の URL と題名の付いた引用を付ける」→ 記事ごとに `search_result` を作り、引用を有効にする。`document` の引用には、URL の欄がない。「全部の文に出典が要る」なら、引用のないブロックをコードで見つける処理も足す。
+5. 「検索の結果に、正しい部分がない」→ 漏れの原因を見る。何の話か分からないチャンクには説明を付け、番号の取り違えには BM25 を足す。次元を大きくしても、足りない情報は増えない。
 
 ### 紛らわしいもの
 
@@ -1603,6 +1741,22 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="陶芸の教室が、釉薬（ゆうやく）の説明書を短い部分に分け、埋め込みで検索しています。2 種類の漏れが見つかりました。「青磁の釉薬は、何度で焼くか」には、「この温度を 30 分保つ」とだけ書かれた正しい部分が上がりません。「GL-07 の配合は」には、GL-01 や GL-17 の部分が上がります。両方を直すのに、最も適切なものはどれですか。"
+  :choices="['埋め込みを、次元の大きいモデルに替える', 'それぞれの部分を、今の半分の長さに分け直す', '各部分に、どの釉薬の何の話かの短い説明を付けてから索引に入れ、BM25 の検索も足して順位を合わせる', '検索はそのままにし、資料にないときは「見つからない」と答えるよう、プロンプトに書く']"
+  answer="C"
+>
+
+漏れの原因は、2 つあります。1 つは、分けた部分に釉薬の名前がないこと。もう 1 つは、番号の違いを見分けられていないことです。
+
+- **A（誤り）**：書かれていない釉薬の名前は、次元を大きくしても増えません。
+- **B（誤り）**：前後の文から切り離され、何の話かが、さらに分からなくなります。
+- **C（正解）**：説明が 1 つ目の漏れに、語の一致で探す BM25 が 2 つ目の漏れに効きます。
+- **D（誤り）**：推測の答えは減らせますが、正しい部分は届かないままです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
@@ -1617,6 +1771,7 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - 検索した記事の URL と題名を示すなら、記事ごとに `search_result` で渡し、引用を有効にする。全部の文に引用が付くとは限らないので、必要なら、引用のないブロックをコードで見つける。
 - `search_result` は、検索をアプリが先に済ませるなら `user` のメッセージに直接入れ、検索を Claude に決めさせるならツールの結果で返す。
 - 小さくて変わらない資料は全文とキャッシュ、大きくて変わる資料は検索。
+- 検索が外れたら、原因で直し方を分ける。何の話か分からないチャンクには説明を付け、番号や記号の取り違えには BM25 を足す。
 
 ## 確認の記録
 
@@ -1628,11 +1783,11 @@ Anthropic の記事は、資料が **20 万トークン（約 500 ページ）�
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)（停止理由、引用と一緒に使えないこと）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models#enum-value-casing)（`enum` の値の大文字と小文字）、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（後のモデルでは `enum` の値が完全に一致すること）
 - [Citations（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/citations)（引用の形、プロンプトで書かせる方法との比較、構造化出力と一緒に使えないこと、付いた引用が実際の場所を指すこと、項目ごとの引用と、その有無を確かめること）と [Search results（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/search-results)（ブロックの形、2 つの渡し方、引用の欄、設定をそろえること、引用の最小の単位）
-- [Contextual retrieval（Anthropic）](https://www.anthropic.com/research/contextual-retrieval)（20 万トークンの目安、BM25、リランク）
+- [Contextual retrieval（Anthropic）](https://www.anthropic.com/research/contextual-retrieval)（20 万トークンの目安、BM25、説明を付ける方法、リランク、失敗率）と [Embeddings（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/embeddings)（埋め込みのモデルの提供元）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations)（「分からない」を許すこと、資料だけを使わせること）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードのうち、バイオリンの記事の例と、引用のないブロックを見つけるコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。図書館の記事の例（`url_in_prompt.py` と `with_citations.py`）は、実際の API（`claude-haiku-5-5`）で 1 回ずつ動かした結果。掲載にあたり、ファイル名とコメントを変えた。引用の付け漏れの頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードのうち、バイオリンの記事の例と、引用のないブロックを見つけるコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。図書館の記事の例（`url_in_prompt.py` と `with_citations.py`）は、実際の API（`claude-haiku-5-5`）で 1 回ずつ動かした結果。掲載にあたり、ファイル名とコメントを変えた。引用の付け漏れの頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない。チャンクに説明を付けるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。日本語の BM25 の点は、計算式を Python で書いて動かした結果（`k1` は 1.5、`b` は 0.75） |
 | 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、2 つの渡し方の図と比較、ほかの方法との比較、条件から方法を選ぶ順番と、「`enum` の値は、大文字と小文字が変わることがある」の直らない対策も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
