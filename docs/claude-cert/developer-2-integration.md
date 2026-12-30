@@ -1557,7 +1557,7 @@ curl https://api.anthropic.com/v1/messages \
 
 ### ストリーミング {#streaming-resilience}
 
-応答を少しずつ受け取るときの、イベントの順番、ツールの入力の受け取り方、途中で失敗したときの対処です。
+応答を少しずつ受け取るときの、イベントの順番、思考と回答の分け方、ツールの入力の受け取り方、途中で失敗したときの対処です。
 
 #### ストリーミングのイベントの順番
 
@@ -1579,11 +1579,98 @@ message_stop           … 応答の終わり
 | `content_block_stop` を応答の終わりとみなす | 2 つ目以降のブロックが消える | `message_stop` で終える |
 | `stop_reason` を読まない | 上限で切れた応答を、完成として見せる | `message_delta` で読み、切れていれば知らせるか続ける |
 | `message_start` で `stop_reason` を読む | いつも `null` | `message_delta` で読む |
-| ツールの引数を、届くたびに JSON として読む | 途中の文字列なので、読み取りに失敗する | つなげて、`content_block_stop` のあとに読む（[次の節](#streaming-tool-input)） |
+| ツールの引数を、届くたびに JSON として読む | 途中の文字列なので、読み取りに失敗する | つなげて、`content_block_stop` のあとに読む（[ツールの入力の受け取り方](#streaming-tool-input)） |
+| `delta` の種類を見ずに、画面に足す | 思考が利用者の画面に混ざる | `text_delta` と `thinking_delta` を分ける（[次の節](#thinking-and-answer-stream)） |
 | `message_delta` のトークン数を足し合わせる | 使用量が多く出る | 累計なので、最後の値を使う |
 | `message_stop` の前に切れたのに、完成とみなす | 途中の文章を保存する | `message_stop` が届いたかを確かめる |
 
 SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの完成したメッセージにまとめます。
+
+#### 思考と回答を、種類で分けて表示する {#thinking-and-answer-stream}
+
+思考（答える前の考え）の要約を受け取る設定では、**思考も回答も、同じ `content_block_delta` のイベントで届きます。** どちらなのかは、`delta` の `type` で見分けます。見分けずに表示すると、思考が利用者の画面に混ざります。
+
+##### 届く順番 {#thinking-stream-order}
+
+思考のブロックが先、文章のブロックが後です。
+
+1. **思考のブロック**
+   - `thinking_delta`：`thinking` という項目に、思考の要約の一部が入ります。
+   - `signature_delta`：`signature` という項目に、署名が入ります。思考のブロックが書き換えられていないかを、API が確かめるためのものです。表示しません。
+2. **文章のブロック**
+   - `text_delta`：`text` という項目に、回答の一部が入ります。
+
+Claude が考えずに答えると、思考のブロックがないこともあります。「1 つ目のブロックは思考」と決めず、いつも種類を見ます。
+
+##### 直す前と、直した後 {#split-by-delta-type}
+
+植物園の案内のアプリを例にします。来園者の画面には回答だけを出し、思考の要約は、案内の担当者の画面に出します。どちらのコードも、次のリクエストのイベントを 1 つずつ受け取ります。
+
+```python
+visitor_box = []  # 来園者の画面に出す文章
+staff_box = []  # 担当者の画面に出す文章
+
+with client.messages.stream(
+    model="claude-opus-5-6",
+    max_tokens=8000,
+    thinking={"type": "adaptive", "display": "summarized"},
+    messages=[{"role": "user", "content": "温室のランは、いつが見ごろですか。"}],
+) as stream:
+    for event in stream:
+        if event.type == "content_block_delta":
+            show(event.delta, visitor_box, staff_box)
+    stop_reason = stream.get_final_message().stop_reason
+```
+
+直す前の `show` は、種類を見ていません。`text` がなければ、`thinking` を同じ欄に足します。
+
+```python
+def show(delta, visitor_box, staff_box):
+    piece = getattr(delta, "text", "") or getattr(delta, "thinking", "")
+    visitor_box.append(piece)
+```
+
+直した後は、`type` で行き先を分けます。
+
+```python
+def show(delta, visitor_box, staff_box):
+    if delta.type == "text_delta":
+        visitor_box.append(delta.text)
+    elif delta.type == "thinking_delta":
+        staff_box.append(delta.thinking)
+    # signature_delta や、知らない種類は、何もしない
+```
+
+思考の要約が「開花の記録を確かめる。」、回答が「2 月が見ごろです。」のとき、それぞれの欄は次のようになりました。模擬のストリームで動かした結果で、Claude の実際の答えではありません。
+
+- **直す前**
+  - 来園者：「開花の記録を確かめる。2 月が見ごろです。」
+  - 担当者：何も出ない
+- **直した後**
+  - 来園者：「2 月が見ごろです。」
+  - 担当者：「開花の記録を確かめる。」
+
+##### 見せない思考は、ブラウザーに送らない {#keep-thinking-on-server}
+
+利用者に見せない思考は、画面で隠すだけでは足りません。ブラウザーまで届いていれば、通信の内容から読めます。**サーバーの側で種類を分け、利用者のブラウザーには回答だけを送ります。** これは、このサイトで足した設計上の注意です。
+
+思考の要約をだれも使わないなら、次の `display` を `omitted` にします。
+
+##### `display` で、受け取る内容を選ぶ {#thinking-display-values}
+
+`thinking` の `display` は、思考のブロックに入れる文章を選びます。変わるのは受け取る内容だけで、Claude が考える量も、料金も変わりません。
+
+- **`summarized`**：思考の要約が届きます。元の思考がそのまま届くことはありません。
+- **`omitted`**：空の `thinking_delta` と、署名が届きます。
+
+`display` を書かないときの既定は、モデルで違います。
+
+- **`omitted`**：Claude 4.7 以降のモデル（Opus 5.6、Sonnet 5.6、Haiku 5.5 など）
+- **`summarized`**：Opus 4.6、Sonnet 4.6、Opus 4.5、Haiku 4.5
+
+モデルを替えると、同じコードでも、要約が届いたり、空になったりします。必要なほうを書いておきます。
+
+**`omitted` は、思考をやめる設定ではありません。** やめる設定は `thinking` の `type` を `disabled` にすることですが、使えるかはモデルで違います。Opus 5.6、Sonnet 5.6、Opus 5.5 などでは、400 エラーになります。
 
 #### ストリーミングで届く、ツールの入力 {#streaming-tool-input}
 
@@ -2420,6 +2507,20 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="16"
+  question="楽器の練習の相談に答えるアプリで、回答をストリーミングで表示しています。thinking の display を summarized にしたところ、利用者の画面で、回答の前に、Claude が考えた内容の要約が出るようになりました。要約は、指導者の画面にだけ出したいです。最も適切な直し方はどれですか。"
+  :choices="['1 つ目のブロックを捨て、2 つ目のブロックだけを表示する', 'サーバー側で delta の type を見て、text_delta だけを利用者へ送り、thinking_delta は指導者の画面へ送る', 'すべて利用者のブラウザーに送り、思考の部分を CSS で見えなくする', 'signature_delta が届いたら、それまでに表示した文章を消す']"
+  answer="B"
+>
+
+- **A（誤り）**：思考のブロックがないこともあります。そのときは、回答を捨ててしまいます。
+- **B（正解）**：種類で分ければ、ブロックの数や順番に左右されません。利用者のブラウザーに、要約が届くこともありません。
+- **C（誤り）**：画面に出なくても、通信の内容から読めます。
+- **D（誤り）**：消すまでの間は、見えています。種類を見れば、はじめから出さずに済みます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2434,6 +2535,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
+- 思考と回答は、同じ `content_block_delta` で届く。`text_delta` と `thinking_delta` を種類で分け、見せない思考はブラウザーに送らない。
 - ストリーミングのツールの入力は、`index` ごとに断片をつなげ、`content_block_stop` で解析する。実行は、`stop_reason` が `tool_use` だと確かめてから。
 - Files API は保存の窓口、質問は Messages API。`file_id` は何度も使えるが、中身は使うたびに入力トークンになる。
 - （補足）`anthropic-version` はすべてのリクエストに、`anthropic-beta` はベータ機能を使うときに付ける。ベータのヘッダーを外すと、レスポンスの形が変わることがある。
@@ -2445,6 +2547,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（状態を持たないこと、プリフィル、`temperature` など、途中のシステムメッセージ）
 - [Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（停止理由、空の応答、ストリーミングでの `stop_reason`）
 - [Streaming messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/streaming)（イベントの順番、入力の JSON のデルタ、`get_final_message`、累計のトークン数、途中のエラー、続きからの再開）
+- [Thinking configuration（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration)（`display` の値とモデルごとの既定、`disabled` が 400 になるモデル）、[Thinking blocks（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks)（`thinking_delta` と `signature_delta` の順番）
 - [Claude API errors（Claude API Docs）](https://platform.claude.com/docs/en/api/errors) と [Handle errors（Claude API Docs）](https://platform.claude.com/docs/en/api/handle-errors)（エラーの種類、SDK の再試行、大きさの上限）
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（`retry-after`、利用額の上限、急な増加の上限）
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
@@ -2472,4 +2575,4 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
-| 確かめていない内容 | 「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | 「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |

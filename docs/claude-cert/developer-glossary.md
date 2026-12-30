@@ -730,10 +730,12 @@ for event in stream:
 
 **書き方**：`delta` の `type` で、中身の種類が分かります。
 
-| `delta` の `type` | 中身が入る項目 | 中身 |
-|---|---|---|
-| `text_delta` | `text` | 文章の一部 |
-| `input_json_delta` | `partial_json` | ツールの入力の一部 |
+- **`text_delta`**：`text` という項目に入ります。文章の一部です。
+- **`input_json_delta`**：`partial_json` という項目に入ります。ツールの入力の一部です。
+- **`thinking_delta`**：`thinking` という項目に入ります。思考の要約の一部です。要約を受け取らない設定では、空の文字列になります。
+- **`signature_delta`**：`signature` という項目に入ります。署名です。思考のブロックが書き換えられていないかを、API が確かめるためのもので、画面には出しません。
+
+思考と回答を分けて表示する書き方は、[分野 2 の「思考と回答を、種類で分けて表示する」](./developer-2-integration#thinking-and-answer-stream)にあります。
 
 ### `partial_json` {#partial-json}
 
