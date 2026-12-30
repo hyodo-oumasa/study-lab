@@ -1166,7 +1166,7 @@ Python 3.13 で動かした出力です。
 
 CI の列は、「CI の機械には、リポジトリを取り出したものしかない」ことから、このサイトで整理したものです。
 
-「手元では動くのに、CI で許可を求められて失敗する」なら、許可のルールが手元だけのファイルにあります。コミットする `.claude/settings.json` に移すか、CI のコマンドで `--allowedTools` を渡します。
+「手元では動くのに、CI で許可を求められて失敗する」なら、許可のルールが手元だけのファイルにあります。CI のコマンドで、`--allowedTools` を渡します。コミットする `.claude/settings.json` に移すだけでは、足りないことがあります。ファイルは届いても、信頼していないフォルダーの `claude -p` では、その `allow` が使われないからです（[気をつけること](#managed-rules-cautions)）。
 
 ### `CLAUDE.md` と `settings.json` の使い分け
 
@@ -1174,6 +1174,105 @@ CI の列は、「CI の機械には、リポジトリを取り出したもの�
 - **`settings.json`**：Claude Code が実行する設定。許可と拒否、フック、環境変数、モデル。仕組みとして働く。
 
 詳しくは、[Architect 分野 3](./architect-3-claude-code) の「CLAUDE.md に残すものと、設定へ移すもの」にあります。
+
+### 設定が重なったとき、上書きされる項目と、合わさる項目 {#settings-merge}
+
+同じ項目を、2 つの層の設定ファイルに書いたとき、どうなるかは項目の種類で決まります。層の順番は、[分野 3 の「CLAUDE.md と設定の優先順位」](./developer-3-claude-code#claude-md-と設定の優先順位)にあります。
+
+- **値が 1 つの項目**（`model` など）：優先順位の高い層の値だけが使われます。
+- **一覧の項目**（`permissions.allow` など）：**全部の層の一覧が合わさります。** 上の層に書いても、下の層の分は消えません。
+
+#### 2 つの層に書いた例 {#settings-merge-example}
+
+自分の設定（`~/.claude/settings.json`）：
+
+```json
+{
+  "model": "opus",
+  "permissions": {
+    "allow": ["Bash(npm run lint)"]
+  }
+}
+```
+
+プロジェクトの設定（`.claude/settings.json`）。こちらの層が上です：
+
+```json
+{
+  "model": "sonnet",
+  "permissions": {
+    "allow": ["Bash(npm run test)"]
+  }
+}
+```
+
+このプロジェクトで使われる設定は、次のようになります。
+
+```json
+{
+  "model": "sonnet",
+  "permissions": {
+    "allow": ["Bash(npm run lint)", "Bash(npm run test)"]
+  }
+}
+```
+
+- **`model`**：値は 1 つなので、上の層の `sonnet` だけが残ります。
+- **`permissions.allow`**：一覧なので、両方のコマンドが、確認なしで通ります。
+
+**合わさり方が違う一覧もあります。** モデルに関わる項目です。
+
+- **`fallbackModel`**（代わりに使うモデルを、試す順に並べたもの）：順番に意味があるので、いちばん上の層の一覧だけを使います。
+- **`modelPicker`**（モデルを選ぶ画面に出す行）：合わさりません。いちばん上の層のものを使います。プロジェクトの設定に書いても、読まれません。
+- **`availableModels`**（選べるモデル）：管理者の設定にあれば、その一覧だけを使います。管理者の設定になければ、ほかの層の一覧が合わさります。
+- **`modelSettings`**（モデルごとの設定）：モデル 1 つずつ、どの層の値を使うかが決まります。
+
+#### 管理者のルールだけを使わせる {#managed-rules-only}
+
+一覧は合わさるので、**管理者の設定に `allow` を書いただけでは、開発者が足した `allow` も使われます。** 管理者の設定の優先順位がいちばん高くても、同じです。
+
+絞るには、管理者の設定の**最上位**に、`allowManagedPermissionRulesOnly` を書きます。`permissions` の中の項目ではありません。
+
+```json
+{
+  "allowManagedPermissionRulesOnly": true,
+  "permissions": {
+    "allow": ["Bash(npm run test)"],
+    "deny": ["Bash(git push *)"]
+  }
+}
+```
+
+開発者の設定には、次のルールがあるとします。
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm publish *)"],
+    "ask": ["Bash(git commit *)"],
+    "deny": ["Read(./.env)"]
+  }
+}
+```
+
+使われるルールは、次のように変わります。
+
+- **書く前**
+  - `allow`：`Bash(npm run test)` と `Bash(npm publish *)`
+  - `ask`：`Bash(git commit *)`
+  - `deny`：`Bash(git push *)` と `Read(./.env)`
+- **書いた後**
+  - `allow`：`Bash(npm run test)`
+  - `ask`：なし
+  - `deny`：`Bash(git push *)`
+
+#### 気をつけること {#managed-rules-cautions}
+
+- **開発者の `deny` と `ask` も、使われなくなります。** 上の例では、`.env` を読ませない規則が消えています。要るものは、管理者の設定に移します。
+- **`allow` は、「確認なしで通す」一覧です。「これ以外は禁止」という意味ではありません。** 書いた後の `npm publish` は、`allow` から外れただけです。確認が出るか、断られるか、そのまま通るかは、`ask` の規則と権限モードで決まります（[分野 3 の「権限モード」](./developer-3-claude-code#権限モード)）。禁止したいものは、`deny` に書きます。
+- **すべてを締め切るキーではありません。** コマンドの `--disallowedTools` と、そのセッションの `deny` と `ask` は、引き続き効きます。サンドボックスを使っているときは、開発者の `Edit` と `WebFetch` の `allow` が、シェルコマンドの書き込み先や通信先を広げることもあります。
+- **プロジェクトの `allow` は、フォルダーを信頼するまで使われません。** `.claude/settings.json` は、リポジトリを作った人が書いたものだからです。`deny` と `ask` は、信頼する前から効きます。
+- **`claude -p` では、信頼を確かめる画面が出ません。** 一度も信頼していないフォルダーでは、プロジェクトの `allow` は使われず、警告が標準エラー出力に出ます。
 
 ### モデルの固定
 
@@ -1257,6 +1356,7 @@ curl https://api.anthropic.com/v1/messages \
 2. 「何も変えていないのに、動作が変わった」→ 固定していないもの（モデルの別名、範囲のない依存、指定のないモデル）を探す。
 3. 「全員に、例外なく」→ 管理の設定。利用者の設定では上書きできない。
 4. 設定を直したのに効かない → 強い層に同じ項目がないかを見る。`/status` で、読み込まれた設定の元が分かる。
+5. 「管理者が許可したものだけを使わせたい」→ 管理者の設定の最上位に、`allowManagedPermissionRulesOnly`。管理者の `allow` に書くだけでは、開発者の分も合わさる（[管理者のルールだけを使わせる](#managed-rules-only)）。
 
 ### 紛らわしいもの
 
@@ -1937,14 +2037,14 @@ while True:
 <QuizQuestion
   :number="3"
   question="あるチームは、開発者の手元で claude -p を使い、依存パッケージの更新を確かめています。同じコマンドを CI に入れると、npm のコマンドが許可されずに失敗しました。調べると、許可のルールは、開発者の .claude/settings.local.json にありました。最も適切な対応はどれですか。"
-  :choices="['CLAUDE.md に「npm のコマンドは許可されている」と書く', '許可のルールを、コミットする .claude/settings.json に移す', '開発者の ~/.claude/settings.json に、同じルールを書き足す', 'CI で使うモデルを、上位のモデルに変える']"
+  :choices="['CLAUDE.md に「npm のコマンドは許可されている」と書く', 'CI のコマンドに --allowedTools を付け、許可するコマンドを渡す', '開発者の ~/.claude/settings.json に、同じルールを書き足す', 'CI で使うモデルを、上位のモデルに変える']"
   answer="B"
 >
 
-CI の機械にあるのは、リポジトリにコミットされたものだけです。
+CI の機械にあるのは、リポジトリにコミットされたものだけです。`.claude/settings.local.json` は届きません。
 
 - **A（誤り）**：`CLAUDE.md` は Claude が読む文章で、許可の仕組みは変わりません。
-- **B（正解）**：コミットした設定は、同僚と CI の両方に届きます。
+- **B（正解）**：許可が、コマンドと一緒に CI へ届きます。コミットする `.claude/settings.json` に移すだけでは、CI がそのフォルダーを信頼していないと、`allow` は使われません。
 - **C（誤り）**：これも開発者の手元だけのファイルです。
 - **D（誤り）**：モデルの力ではなく、許可の設定の問題です。
 
@@ -2090,6 +2190,22 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="天文台の見学案内のサイトを、複数の開発者が Claude Code で作っています。管理者の設定の permissions.allow には、Bash(npm run build) だけを書きました。ところが、ある開発者の手元では、自分の設定の allow に足した Bash(npm publish *) も、確認なしで動きます。許可のルールを、管理者の設定のものだけにする方法はどれですか。"
+  :choices="['管理者の設定は優先順位が最も高いので、allow をもう一度配れば、開発者の一覧は上書きされる', '管理者のルールだけを使うためのキーを、プロジェクトの .claude/settings.json に書く', '管理者のルールだけを使うためのキーを、管理者の設定の最上位に書く', '管理者の設定の permissions.allow から Bash(npm run build) を消す']"
+  answer="C"
+>
+
+`permissions.allow` は一覧の項目なので、全部の層のものが合わさります。
+
+- **A（誤り）**：上書きされるのは、値が 1 つの項目です。一覧は、何度配っても合わさります。
+- **B（誤り）**：このキーが働くのは、管理者の設定に書いたときだけです。
+- **C（正解）**：キーは `allowManagedPermissionRulesOnly` です。`true` にすると、開発者の設定の `allow` が使われなくなります。`ask` と `deny` も対象なので、要るものは管理者の設定に移します。
+- **D（誤り）**：管理者が許したコマンドに、確認が出るようになるだけです。開発者の `allow` は残ります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2098,6 +2214,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - 画面で選んだ設定は、リクエストに入れなければ届かない。選べる値の一覧から `system` の文を作り、毎回送る。
+- 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
@@ -2130,11 +2247,11 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定、`temperature` などの削除）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
-- [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
+- [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)（優先順位、一覧が合わさることと例外）、[All settings の allowManagedPermissionRulesOnly（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)、[Managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)（開発者が足せるもの）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)（フォルダーの信頼とプロジェクトの `allow`）、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
 - [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
+| 最終確認日 | 2026 年 12 月 30 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
 | 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
