@@ -377,8 +377,39 @@ docker run \
   agent-image
 ```
 
-- **1 つ目の `-v`**：記録を、`/input` に読み取り専用で渡します。コンテナの中からは、元の記録を書き換えられません。
-- **2 つ目の `-v`**：書き出す場所を、`/output` に渡します。`:ro` がないので、書き込めます。
+「鍵を読むな」と書いたところは、どこにもありません。**`-v` に書かないから、見えない**のです。
+
+#### 渡すフォルダーを用意して、起動する {#container-steps}
+
+「必要なところだけを渡す」は、次の 3 つの手順です。
+
+1. **渡すものだけを入れるフォルダーを作る。** 入力と、書き出し先を分けます。
+2. **入力のファイルを、そこへ入れる。**
+3. **そのフォルダーだけを `-v` に書いて、起動する。** 上の「直した後」のコマンドです。
+
+手順 1 と 2 は、ホストで行います。記録が `Downloads` にあるなら、次のようになります。
+
+```bash
+mkdir -p /home/user/weather/logs /home/user/weather/report
+cp /home/user/Downloads/weather-*.csv /home/user/weather/logs/
+```
+
+`-v` の値は、`:` で 3 つに区切って読みます。`/home/user/weather/logs:/input:ro` なら、次のとおりです。
+
+- **`/home/user/weather/logs`**：ホストのフォルダー。渡すもの
+- **`/input`**：コンテナの中での名前。エージェントには、この名前で見える
+- **`ro`**：読み取り専用。省くと、読み書きできる
+
+2 つ目の `-v` は、`/home/user/weather/report` を、`/output` という名前で渡します。`ro` がないので、書き込めます。
+
+起動したあと、コンテナの中からは、次のようになります。
+
+- **`/input` の記録を読む**：読めます。
+- **`/input` の記録を書き換える**：失敗します。読み取り専用だからです。
+- **`/output` にまとめを書く**：書けます。ファイルはホストの `weather/report` にでき、コンテナを消しても残ります。
+- **`/home/user/.ssh` の鍵を開く**：失敗します。そのファイルは見つかりません。
+
+**渡したフォルダーの中身は、すべて見えます。** 鍵や `.env` を、記録と一緒に入れないでください。`-v` に書くホスト側のパスも、よく確かめます。書き間違えて、ないフォルダーを指すと、エラーにならず、空のフォルダーが作られます。
 
 #### なぜ、これが強いのか {#container-why}
 
@@ -790,7 +821,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（2 つの脅威、データとしての渡し方、検査役と `refusal`）
 - [Reduce prompt leak（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-prompt-leak)
 - [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー、コンテナのオプション、読み取り専用のマウント、Unix ソケット）
-- [Bind mounts（Docker Docs）](https://docs.docker.com/engine/storage/bind-mounts/) と [docker container run（Docker Docs）](https://docs.docker.com/reference/cli/docker/container/run/)（`-v` の書き方と既定の読み書き、`--read-only` の範囲）
+- [Bind mounts（Docker Docs）](https://docs.docker.com/engine/storage/bind-mounts/) と [docker container run（Docker Docs）](https://docs.docker.com/reference/cli/docker/container/run/)（`-v` の書き方と既定の読み書き、ないフォルダーを指したときの動き、`--read-only` の範囲）
 - [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)（確認の順番、`allowed_tools` の意味、`Bash(rm *)` の範囲）
 - [Configure permissions（Claude Code Docs、Claude Code の設定）](https://code.claude.com/docs/en/permissions)（ツールの種類と確認の要否、規則の順番、`Edit(パス)` の範囲、MCP サーバーのファイル）、[Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)（deny と allow が効くモード）、[All settings（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories)（作業ディレクトリの外を断る 2 つの設定、サンドボックスの設定）
 - [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（ファイル編集ツールの働きと入力、`--tools`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--allowedTools` と `--disallowedTools`）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
@@ -802,5 +833,5 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、「コンテナには、必要なフォルダーだけを渡す」の `docker run` の例も、動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、「コンテナには、必要なフォルダーだけを渡す」のコマンドの例も、動かしていない。起動したあとの結果は、公式ドキュメントの説明から書いた |
 | 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
