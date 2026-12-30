@@ -728,6 +728,34 @@ def read_taken_on(client, note):
 
 JSON の形は、Messages API、Agent SDK、Claude Code のどれでも指定できます。ただし、**形を守らせる方法と、失敗の伝わり方が違います。** どれも、値が正しいことまでは保証しません。
 
+間に Claude Code が入るかどうかで、形を守る場所が変わります。
+
+<figure class="fig" id="fig-schema-layers" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 586" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-schema-layers-title">
+<title id="fig-schema-layers-title">形を守る場所の違い。Messages API では、自分のアプリが Claude API を直接呼び、API が、Claude が書いている間に形を守らせる。Agent SDK と claude -p では、間に Claude Code が入り、ツールの実行とくり返しを受け持ち、できた JSON を検証して、合わなければやり直させる。Claude Code が Claude API を何度も呼ぶ</title>
+<text class="fig-th" x="8" y="14" text-anchor="start" dominant-baseline="central">1. Messages API</text>
+<g class="fig-purple"><rect x="8" y="30" width="344" height="68" rx="8"/><text class="fig-th" x="180.0" y="48" text-anchor="middle" dominant-baseline="central">自分のアプリ</text><text class="fig-ts" x="180.0" y="67" text-anchor="middle" dominant-baseline="central">ツールの実行と、くり返しを書く</text><text class="fig-ts" x="180.0" y="86" text-anchor="middle" dominant-baseline="central">stop_reason を確かめて、JSON を読む</text></g>
+<line class="fig-arr" x1="24" y1="98" x2="24" y2="132"/><path class="fig-head" d="M19 129 L24 137 L29 129"/><text class="fig-ts" x="34" y="118" text-anchor="start" dominant-baseline="central">output_config.format</text>
+<line class="fig-arr" x1="336" y1="138" x2="336" y2="104"/><path class="fig-head" d="M331 107 L336 99 L341 107"/><text class="fig-ts" x="326" y="118" text-anchor="end" dominant-baseline="central">JSON の文章</text>
+<g class="fig-teal"><rect x="8" y="138" width="344" height="88" rx="8"/><text class="fig-th" x="180.0" y="156" text-anchor="middle" dominant-baseline="central">Claude API</text><text class="fig-ts" x="180.0" y="175" text-anchor="middle" dominant-baseline="central">Claude が答えを書く</text></g>
+<g class="fig-amber"><rect x="30" y="188" width="300" height="28" rx="6"/><text class="fig-ts" x="180" y="202" text-anchor="middle" dominant-baseline="central">書いている間に、形を守らせる</text></g>
+<text class="fig-th" x="8" y="258" text-anchor="start" dominant-baseline="central">2. Agent SDK と Claude Code</text>
+<g class="fig-purple"><rect x="8" y="274" width="168" height="68" rx="8"/><text class="fig-th" x="92.0" y="292" text-anchor="middle" dominant-baseline="central">自分のアプリ</text><text class="fig-ts" x="92.0" y="311" text-anchor="middle" dominant-baseline="central">Agent SDK</text><text class="fig-ts" x="92.0" y="330" text-anchor="middle" dominant-baseline="central">output_format</text></g>
+<g class="fig-purple"><rect x="184" y="274" width="168" height="68" rx="8"/><text class="fig-th" x="268.0" y="292" text-anchor="middle" dominant-baseline="central">ターミナル</text><text class="fig-ts" x="268.0" y="311" text-anchor="middle" dominant-baseline="central">claude -p</text><text class="fig-ts" x="268.0" y="330" text-anchor="middle" dominant-baseline="central">--json-schema</text></g>
+<line class="fig-arr" x1="24" y1="342" x2="24" y2="376"/><path class="fig-head" d="M19 373 L24 381 L29 373"/><text class="fig-ts" x="34" y="362" text-anchor="start" dominant-baseline="central">依頼とスキーマ</text>
+<line class="fig-arr" x1="336" y1="382" x2="336" y2="348"/><path class="fig-head" d="M331 351 L336 343 L341 351"/><text class="fig-ts" x="326" y="362" text-anchor="end" dominant-baseline="central">structured_output</text>
+<g class="fig-gray"><rect x="8" y="382" width="344" height="108" rx="8"/><text class="fig-th" x="180.0" y="400" text-anchor="middle" dominant-baseline="central">Claude Code（別のプロセス）</text><text class="fig-ts" x="180.0" y="419" text-anchor="middle" dominant-baseline="central">ツールを実行し、終わるまでくり返す</text><text class="fig-ts" x="180.0" y="438" text-anchor="middle" dominant-baseline="central">合わない JSON は、やり直させる</text></g>
+<g class="fig-amber"><rect x="30" y="452" width="300" height="28" rx="6"/><text class="fig-ts" x="180" y="466" text-anchor="middle" dominant-baseline="central">できた JSON を検証する</text></g>
+<line class="fig-arr" x1="24" y1="490" x2="24" y2="524"/><path class="fig-head" d="M19 521 L24 529 L29 521"/><text class="fig-ts" x="34" y="510" text-anchor="start" dominant-baseline="central">何度も呼ぶ</text>
+<line class="fig-arr" x1="336" y1="530" x2="336" y2="496"/><path class="fig-head" d="M331 499 L336 491 L341 499"/><text class="fig-ts" x="326" y="510" text-anchor="end" dominant-baseline="central">答え、ツールの呼び出し</text>
+<g class="fig-teal"><rect x="8" y="530" width="344" height="48" rx="8"/><text class="fig-th" x="180.0" y="548" text-anchor="middle" dominant-baseline="central">Claude API</text><text class="fig-ts" x="180.0" y="567" text-anchor="middle" dominant-baseline="central">Claude が、次にすることや答えを書く</text></g>
+</svg>
+<figcaption>図 2　形を守る場所の違い。黄色が、形を守るところ。紫は使う側、灰色は Claude Code、緑は API。</figcaption>
+</figure>
+
+- **Messages API**：自分のアプリが、Claude API を直接呼びます。ツールの実行とくり返しは自分で書くか、SDK のツールランナー（tool runner。ツールの実行とくり返しを代わりに行う、ベータの機能）に任せます。
+- **Agent SDK**：`claude` の CLI を、**別のプロセスとして起動する**ライブラリです。`claude -p` と同じ Claude Code が間に入り、ツールの実行、くり返し、JSON の検証とやり直しを受け持ちます。Claude API を呼ぶのも、Claude Code です。
+
 ##### Messages API：書くときに守らせる {#guarantee-messages-api}
 
 `output_config.format` にスキーマを渡すと、API が、Claude が答えを書くときに形を守らせます。
@@ -824,7 +852,7 @@ Claude が断ったときなど、合う出力がないまま終わると、**`s
 <line class="fig-arr" x1="180" y1="390" x2="180" y2="400"/><path class="fig-head" d="M175 397 L180 405 L185 397"/>
 <g class="fig-teal"><rect x="20" y="406" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="422" text-anchor="middle" dominant-baseline="central">Claude（claude-haiku-4-5）</text><text class="fig-ts" x="180" y="440" text-anchor="middle" dominant-baseline="central">文章を読んで、返答を作る</text></g>
 </svg>
-<figcaption>図 2　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
+<figcaption>図 3　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
 </figure>
 
 文章とスキーマは、1 回のリクエストで一緒に送ります。返ってくるのは辞書ではなく、JSON の形をした**文字列**です。
@@ -931,7 +959,7 @@ phone の値: None
 <line class="fig-arr" x1="180" y1="396" x2="180" y2="410"/><path class="fig-head" d="M175 407 L180 415 L185 407"/>
 <g class="fig-purple"><rect x="20" y="416" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="432" text-anchor="middle" dominant-baseline="central">7. data["phone"] を読む</text><text class="fig-ts" x="180" y="450" text-anchor="middle" dominant-baseline="central">json1.py。None なら、値がないと分かる</text></g>
 </svg>
-<figcaption>図 3　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
+<figcaption>図 4　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
 </figure>
 
 `json1.py` は、停止理由を表示するだけで、分岐していません。断りや、トークンの上限で応答が途中で終わると、JSON として読めないことがあります。公式ドキュメントは、解析の前に停止理由を確かめるように勧めています。本番では、`print("停止理由:", …)` の次に、次の処理を足します。
@@ -1083,7 +1111,7 @@ python json3.py
 <g class="fig-amber"><rect x="70" y="396" width="276" height="48" rx="8"/><text class="fig-th" x="208" y="412" text-anchor="middle" dominant-baseline="central">json2.py は、ここで失敗</text><text class="fig-ts" x="208" y="430" text-anchor="middle" dominant-baseline="central">KeyError。API の呼び出しは成功している</text></g>
 <line class="fig-arr" x1="50" y1="386" x2="50" y2="420"/><line class="fig-arr" x1="50" y1="420" x2="64" y2="420"/><path class="fig-head" d="M61 415 L69 420 L61 425"/>
 </svg>
-<figcaption>図 4　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
+<figcaption>図 5　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
 </figure>
 
 - **`json3.py`**：API が、リクエストを受け付けませんでした。Claude は返答を作っていません。直すのは、送ったスキーマです。
@@ -1583,7 +1611,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
 <line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
 </svg>
-<figcaption>図 5　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+<figcaption>図 6　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
 </figure>
 
 ##### 1 つの断片は、JSON として読めない
@@ -1757,7 +1785,7 @@ if message.stop_reason == "tool_use":
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 6　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 7　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -1883,7 +1911,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 7　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 8　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -1916,10 +1944,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 8　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 9　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 8 と同じ流れのコードです。
+次は、図 9 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -2422,6 +2450,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
+- [Agent SDK overview（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/overview)（ツールのくり返しをだれが受け持つか）、[Hosting the Agent SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)（`claude` の CLI を別のプロセスとして起動すること）
 - [Get structured output from agents（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)（検証とやり直し、失敗の見分け方、`format` の扱い）、[Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`--json-schema`、`structured_output` がないとき、`format` の扱い）
 - [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
