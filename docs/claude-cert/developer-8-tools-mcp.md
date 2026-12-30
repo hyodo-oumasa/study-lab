@@ -32,6 +32,7 @@ outline: [2, 4]
 | tool search | ツール検索 | 必要なツールの定義だけを、探して読み込むしくみ |
 | programmatic tool calling | プログラムによるツール呼び出し | Claude が書いたコードの中から、ツールを呼ぶこと |
 | MCP（Model Context Protocol） | MCP | AI のアプリと、外のツールやデータをつなぐ共通の決まり |
+| output schema / structured content | 出力スキーマ / 構造化された結果 | MCP のツールが返す形の宣言 / その形に合わせた JSON の値 |
 | resource / prompt | リソース / プロンプト | MCP サーバーが出す、読むためのデータ / 決まった指示文 |
 | transport | トランスポート、通信方法 | クライアントとサーバーの間で、メッセージを運ぶ方法 |
 | stdio | 標準入出力 | 同じコンピューターで、プログラムを起動して文字でやり取りする方法 |
@@ -555,6 +556,158 @@ stop_reason: end_turn
 
 作って確かめる手順は、[Architect 分野 2 の「MCP の 3 つの基本要素」](./architect-2-mcp#mcp-の-3-つの基本要素) と、そのページの「実際にやってみる」にあります。
 
+### ツールの結果を、プログラムにも読める形で返す {#structured-tool-result}
+
+MCP のツールの結果は、Claude が読むだけとは限りません。画面に表を出すアプリのように、プログラムが値を取り出すこともあります。文章だけの結果では、書き方が少し変わるだけで、値を取り出せなくなります。
+
+そこで、**返す形を前もって宣言し、その形の JSON を返します。**
+
+#### 5 つの項目の役割 {#structured-result-terms}
+
+ツールの定義に書くもの：
+
+- **`inputSchema`**：ツールが**受け取る**引数の形です。
+- **`outputSchema`**：ツールが**返す**値の形の宣言です。書くかどうかは任意です。
+
+ツールの結果に入るもの：
+
+- **`content`**：文章や画像などのブロックの並びです。
+- **`structuredContent`**：JSON の値です。プログラムが、項目の名前で取り出せます。
+- **`isError`**：ツールの実行が失敗したことを表す印です。`true` なら失敗です。
+
+#### 宣言したら、守ること {#output-schema-rules}
+
+- **サーバーは、宣言した形に合う `structuredContent` を返さなければなりません**（仕様の MUST）。
+- クライアントは、受け取った値が宣言に合うかを検証することが勧められています（SHOULD）。
+- `structuredContent` を返すツールは、同じ JSON を文字列にして、`content` にも入れることが勧められています（SHOULD）。`structuredContent` を読まない、前からあるクライアントのためです。
+
+#### 直す前と、直した後 {#structured-before-after}
+
+港の名前から、次の満潮を調べるツールで比べます。`outputSchema` では、`port` と `time` が文字列、`height_cm` が整数で、3 つとも必須だと宣言しています。
+
+直す前（宣言に合わない）：
+
+```json
+{
+  "content": [
+    { "type": "text", "text": "みさき港の次の満潮は14時20分、潮位は182cmです" }
+  ],
+  "isError": false
+}
+```
+
+直した後：
+
+```json
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"port\":\"みさき港\",\"time\":\"14:20\",\"height_cm\":182}"
+    }
+  ],
+  "structuredContent": {
+    "port": "みさき港",
+    "time": "14:20",
+    "height_cm": 182
+  },
+  "isError": false
+}
+```
+
+直す前は、文章としては正しくても、`structuredContent` がないので決まりに反します。`content` の文章を JSON に変えるだけでも足りません。
+
+#### 必須なのに、エラーにならないことがある {#output-schema-not-checked}
+
+直す前のような結果を返しても、何のエラーも出ないことがあります。
+
+仕様の MUST は、**サーバーを作る人が守る決まり**です。書いてあるだけでは、違反は止まりません。違反が見つかるのは、サーバーの側か受け取る側のプログラムが、結果を宣言と照らして検証したときです。受け取る側の検証は SHOULD（勧められている）なので、検証しない相手には、そのまま通ります。
+
+原因と、見え方を分けて考えます。
+
+- **不具合の原因は、人のミスです。** 宣言（`outputSchema`）だけを書き、そのとおりに返すコード（`structuredContent`）を書いていません。
+- **気づけないのは、決まりだけではミスを止められないからです。** 検証しない相手では、不具合が見えないまま残ります。エラーが出ないことは、正しく返している証拠にはなりません。
+- **防ぐには、1 つの型から、宣言と結果の両方を SDK に作らせます。** 別々に書かないので、片方だけを書き忘れることがなくなります。次の書き方です。
+
+#### 戻り値に型を付けると、SDK が作る {#typed-tool-result}
+
+Python の SDK では、戻り値に Pydantic の型を付けます。Pydantic は、データの形をクラスで書き、値が合うかを確かめるライブラリです。
+
+```python
+from mcp.server import MCPServer
+from pydantic import BaseModel, Field
+
+mcp = MCPServer("tide-info")
+
+
+class HighTide(BaseModel):
+    port: str = Field(description="港の名前")
+    time: str = Field(description="満潮の時刻（HH:MM）")
+    height_cm: int = Field(description="潮位（cm）")
+
+
+@mcp.tool()
+def get_high_tide(port: str) -> HighTide:
+    """港の名前から、今日の次の満潮の時刻と潮位を調べる。"""
+    return HighTide(port=port, time="14:20", height_cm=182)
+
+
+if __name__ == "__main__":
+    mcp.run()
+```
+
+`-> HighTide` が、返す形の宣言です。SDK は、ここから次の 3 つを作ります。
+
+1. ツールの定義の `outputSchema`
+2. 結果の `structuredContent`
+3. 同じ JSON を文字列にした `content`
+
+値は、説明のための固定の値です。SDK の 1.x では、`MCPServer` の代わりに `mcp.server.fastmcp` の `FastMCP` を使います。
+
+#### 合わない結果を返すと、どうなるか {#output-schema-mismatch}
+
+宣言はそのままで、返す結果だけを変えて動かしました。止まる場所は、SDK の版で違います。
+
+**型を付けたツール**
+
+- どちらの版でも、`structuredContent` と `content` の両方が返りました。
+
+**文章だけを返したとき**
+
+- **2.4.1 の `MCPServer`**：サーバーの側で止まりました。クライアントに届いたのは、`isError: true` と「Error executing tool get_high_tide」です。
+- **1.30.0 のクライアント**（低レベルのサーバーから、検証せずに返した結果を受け取る）：クライアントの側で例外になりました。
+
+```text
+Tool get_high_tide has an output schema but did not return structured content
+```
+
+**`height_cm` に「高い」という文字列を入れたとき**
+
+- **2.4.1 の `MCPServer`**：文章だけのときと同じ結果でした。詳しい理由は、サーバーの記録にだけ出ました。
+- **1.30.0 のクライアント**：例外になりました。
+
+```text
+Invalid structured content returned by tool get_high_tide: '高い' is not of type 'integer'
+```
+
+検証で分かるのは、形が合うかどうかだけです。潮位の 182 が正しいかは、分かりません。
+
+#### Claude Code と Agent SDK での扱い {#structured-content-support}
+
+`structuredContent` を返しても、Claude に何が届くかは、つなぐ側で変わります。
+
+- **Claude Code**：MCP サーバーが返した `structuredContent` を受け取れます。
+- **Agent SDK の TypeScript の `tool()`**：`structuredContent` を返せます。**そのとき、`content` の文章は Claude に届きません。** 届くのは、`structuredContent` の JSON と、`content` の画像とリソースです。Claude に読ませたい説明は、JSON の項目に入れます。
+- **Agent SDK の Python の `@tool`**：`structuredContent` を渡せません。渡るのは `content` と `is_error` だけです。必要なら、独立した MCP サーバーとして作り、つなぎます。
+
+#### 名前の似た 3 つを見分ける {#similar-structured-names}
+
+- **`output_config.format`**：**Claude が書く答え**の形を指定します。Messages API のリクエストに書きます。
+- **`structured_output`**：**Agent SDK と `claude -p` の結果**が入る場所です。検証を通った、エージェントの最後の答えが入ります。
+- **`structuredContent`**：**MCP サーバーのツールの結果**が入る場所です。作るのは Claude ではなく、サーバーのコードです。
+
+どれか 1 つを設定しても、ほかの形は決まりません。はじめの 2 つが何を保証するかは、[分野 2 の「形の指定は、どこまで結果を保証するか」](./developer-2-integration#schema-guarantee)にあります。
+
 ### 通信方法の選び方
 
 | | stdio | Streamable HTTP |
@@ -604,6 +757,7 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 2. 「大勢」「一か所で更新」→ HTTP。「手元のファイル」「1 人」→ stdio。
 3. 「Claude が何度も一覧を探りに行く」→ 一覧をリソースで見せる。
 4. 認証の選択肢では、トークンの素通しと、設定ファイルへの直書きを外す。
+5. 「`outputSchema` を宣言したのに、クライアントが結果を受け付けない」→ `structuredContent` があるか、形が合うかを見る（[ツールの結果を、プログラムにも読める形で返す](#structured-tool-result)）。
 
 ### 紛らわしいもの
 
@@ -848,12 +1002,27 @@ response = client.messages.create(
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="9"
+  question="天体観測のアプリのために、月の出の時刻を返す MCP のツールを作りました。outputSchema で、時刻と方角を必須の文字列として宣言しています。ツールは「今夜の月の出は19時5分、東北東です」という文章を content に入れて返します。クライアントは、構造化された結果がないというエラーを出しました。outputSchema を残したまま直す方法として、最も適切なものはどれですか。"
+  :choices="['時刻と方角を structuredContent に JSON で入れ、同じ JSON を content の文章にも入れる', 'isError を true にして、同じ文章を返す', 'inputSchema に、時刻と方角を必須の項目として加える', 'Claude へのリクエストに output_config.format を加え、同じスキーマを指定する']"
+  answer="A"
+>
+
+- **A（正解）**：宣言した形の値を `structuredContent` で返すのは、必須の決まりです。`content` にも入れると、前からあるクライアントも読めます。
+- **B（誤り）**：`isError` は、失敗の印です。成功した結果が、失敗として伝わります。
+- **C（誤り）**：`inputSchema` は、受け取る引数の形です。返す形は変わりません。
+- **D（誤り）**：Claude の答えの形を決める機能です。MCP サーバーが返す結果は変わりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
 - Claude は頼むだけで、実行するのは自分のコードか Anthropic。検査と承認は、実行する側で行う。
 - 多くの照会や大きな結果は、コードから呼ばせると、Claude が読む前に絞り込める。ツールを実行するのは、自分のアプリのまま。
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
+- `outputSchema` を宣言したら、合う形の `structuredContent` を必ず返す。同じ JSON を `content` にも入れる。検証しない相手には違反も通るので、1 つの型から宣言と結果を作らせる。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
 - スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
@@ -865,12 +1034,13 @@ response = client.messages.create(
 - [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
-- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）
+- [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools#return-structured-data)（`structuredContent` を返せる言語と、Claude に届くもの）、[Changelog（Claude Code Docs）](https://code.claude.com/docs/en/changelog)（Claude Code が `structuredContent` に対応したこと）
 - [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること）
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた |
-| 確かめていない内容 | 「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 30 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない |
+| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
