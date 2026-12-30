@@ -574,6 +574,8 @@ Claude の答え:
 
 `"type": "string"` だけでは、**どの書き方の文字列でも、スキーマに合います。** `"format": "date"` を足すと、`1987-04-05` のような、年-月-日（YYYY-MM-DD）の形にそろいます。
 
+これは、Messages API の `output_config.format` に渡すスキーマの話です。Agent SDK と Claude Code では、`format` を書いても形は守られません（[同じ `format` でも、守られ方が違う](#format-enforcement)）。
+
 直す前：
 
 ```json
@@ -721,6 +723,76 @@ def read_taken_on(client, note):
 ##### `strict: true` のツールにも、同じ制限がある
 
 ツールの `input_schema` も、`strict: true` を付けると、同じ規則で調べられます。付けずに動いていたツールに `strict: true` を足すと、`minimum` や `nullable` のために 400 になることがあります。MCP サーバーから受け取ったスキーマを、そのまま厳格なツールとして送るときも同じです。
+
+#### 形の指定は、どこまで結果を保証するか {#schema-guarantee}
+
+JSON の形は、Messages API、Agent SDK、Claude Code のどれでも指定できます。ただし、**形を守らせる方法と、失敗の伝わり方が違います。** どれも、値が正しいことまでは保証しません。
+
+##### Messages API：書くときに守らせる {#guarantee-messages-api}
+
+`output_config.format` にスキーマを渡すと、API が、Claude が答えを書くときに形を守らせます。
+
+**JSON として読むのは、`stop_reason` が `end_turn` のときだけです。** ほかの終わり方では、スキーマに合わないことがあります。
+
+- **`max_tokens`**：上限で切れています。JSON が途中までのことがあります。
+- **`refusal`**：Claude が断りました。断る文章は、スキーマより優先されます。
+- **`schema_enforcement_failed`**：まれに、形を守らせきれなかったときの値です。Claude 5.5 より後のモデルで返ることがあります。
+
+##### Agent SDK：できたものを検証し、やり直させる {#guarantee-agent-sdk}
+
+`output_format`（TypeScript では `outputFormat`）にスキーマを渡します。SDK は、できた JSON をスキーマと照らし合わせ、合わなければ、エージェントにやり直させます。合ったものは、結果のメッセージの `structured_output` に入ります。
+
+やり直しには上限があります。合うものがないまま上限に達すると、`subtype` が `error_max_structured_output_retries` になります。
+
+**`subtype` が `success` でも、それだけでは成功と決めません。** 次のどちらかなら、失敗として扱います。
+
+- `is_error` が `true`（最後のリクエストが API のエラーや拒否で終わったときなど）
+- `structured_output` がない
+
+```python
+def read_result(message):
+    """Agent SDK の結果のメッセージから、検証済みの値を取り出す。"""
+    if message.subtype == "error_max_structured_output_retries":
+        raise RuntimeError("スキーマに合う JSON ができませんでした")
+    if (
+        message.subtype != "success"
+        or message.is_error
+        or message.structured_output is None
+    ):
+        raise RuntimeError(f"結果を使えません: {message.subtype}")
+    return message.structured_output
+```
+
+##### Claude Code：項目があるかを確かめる {#guarantee-claude-code}
+
+`claude -p` に、`--output-format json` と `--json-schema` を一緒に付けます。形を決めた答えは、`structured_output` に入ります。
+
+```bash
+claude -p "README.md から、題名と、最後に更新した日を取り出して" \
+  --output-format json \
+  --json-schema '{"type":"object","properties":{"title":{"type":"string"},"updated_on":{"type":["string","null"],"format":"date"}},"required":["title","updated_on"]}'
+```
+
+Claude が断ったときなど、合う出力がないまま終わると、**`structured_output` の項目そのものがありません。** スクリプトでは、使う前に項目があるかを確かめます。
+
+##### 同じ `format` でも、守られ方が違う {#format-enforcement}
+
+`"format": "date"` や `"format": "email"` は、渡す場所で扱いが変わります。
+
+- **Messages API**：対応している `format` なら、形を守らせます。
+- **Agent SDK と Claude Code**：受け付けますが、**注釈（説明のための情報）として扱うだけで、守らせません。**
+
+上の `claude -p` の例では、`updated_on` が「12月5日」でも検証を通ることになります。Agent SDK と Claude Code では、日付の形も `description` に書いて伝え、受け取ったあとに自分のコードで確かめます。
+
+##### 値の正しさは、どれも保証しない {#values-not-guaranteed}
+
+形が合っていても、次の誤りは残ります。
+
+- 読み間違えた数字や日付
+- 別の項目の値
+- 元の文章にないのに、作られた値
+
+値がないこともある項目は `null` を許し、受け取った値は、自分のコードで元の資料や決まりと照らし合わせます。
 
 #### `null` で「値がない」を受け取る例を動かす {#run-null-example}
 
@@ -1078,6 +1150,7 @@ phone の値: None
 2. 「利用者が待っている」「対話の中で」とあれば、バッチは外す。「翌朝まで」「夜間に」とあれば、バッチを選ぶ。
 3. 「200 が返っているのに、内容がおかしい」とあれば、`stop_reason` を読んでいないことを疑う。
 4. 「最初のブロックを読む」というコードがあれば、思考のブロックを文章と取り違えている可能性を疑う。
+5. 形を指定したのに結果が使えないときは、どこで指定したかを見る。Messages API なら `stop_reason`、Agent SDK なら `subtype` と `is_error` と `structured_output`、Claude Code なら `structured_output` があるか（[形の指定は、どこまで結果を保証するか](#schema-guarantee)）。
 
 ### 紛らわしいもの
 
@@ -2305,6 +2378,20 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="15"
+  question="Agent SDK で、昆虫の観察ノートのファイルを読み、観察した日を取り出すエージェントを作りました。output_format のスキーマで、observed_on を string、format を date にしています。結果は subtype が success、is_error が false で、structured_output もありますが、observed_on が「6月の終わりごろ」になっていることがあります。最も適切な説明と対策はどれですか。"
+  :choices="['再試行の上限に達したので、上限を増やす', 'subtype が success なので値は正しい。そのまま保存する', 'Agent SDK では format は守られない。書き方を description で伝え、受け取った値をコードで日付に直して確かめる', 'format の date は使えない書き方なので、スキーマを直さない限り 400 エラーになる']"
+  answer="C"
+>
+
+- **A（誤り）**：上限に達したときの `subtype` は、`error_max_structured_output_retries` です。
+- **B（誤り）**：検証を通ったのは、文字列だという形だけです。値の正しさは保証されません。
+- **C（正解）**：Agent SDK は `format` を注釈として受け付けるだけです。Messages API で直接指定したときとは、扱いが違います。
+- **D（誤り）**：`format` を含むスキーマは受け付けられます。この例でも、結果は返っています。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2312,6 +2399,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - 並列に動かした結果は、終わった順に返ることがある。`id` と結果を一緒に扱い、並び順で組み合わせない。取り違えても、エラーにはならない。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
 - 日付の形は `format`、どの日付かは `description`、正しい日付かは自分のコードで決める。
+- 形の指定は、Messages API では書くときに守らせ、Agent SDK では検証してやり直させる。Agent SDK と Claude Code は `format` を守らせない。値の正しさは、どれも保証しない。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - 画面で選んだ設定は、リクエストに入れなければ届かない。選べる値の一覧から `system` の文を作り、毎回送る。
 - 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
@@ -2334,6 +2422,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
+- [Get structured output from agents（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)（検証とやり直し、失敗の見分け方、`format` の扱い）、[Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`--json-schema`、`structured_output` がないとき、`format` の扱い）
 - [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
 - [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
@@ -2354,4 +2443,4 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
-| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | 「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
