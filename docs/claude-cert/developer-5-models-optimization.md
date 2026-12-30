@@ -38,7 +38,7 @@ outline: [2, 4]
 | prefix | プレフィックス、先頭部分 | リクエストの先頭から、ある場所までの並び |
 | cache breakpoint | ブレークポイント | 「ここまでをキャッシュする」と示す印（`cache_control`） |
 | TTL（time to live） | 寿命 | キャッシュが残る時間。5 分か 1 時間 |
-| task budget | タスク予算 | 作業全体で使えるトークンの目安を、Claude に伝える設定 |
+| task budget | タスク予算、タスクバジェット | 作業全体で使えるトークンの目安を、Claude に伝える設定 |
 | deprecation / retirement | 非推奨 / 廃止 | 非推奨はまだ動くが勧められない状態、廃止は使えない状態 |
 
 ## 5.1 生成の仕組みとモデルのオプション
@@ -228,6 +228,141 @@ response = client.messages.create(
 | エフォート | どれだけ丁寧に取り組むかの指示 | 従う | 確実ではない |
 | タスク予算（`task_budget`、ベータ） | ツールの往復を含む作業全体の残りを、Claude に見せる | 知っていて、まとめに入れる | 確実ではない。目安 |
 
+### タスクバジェットで、尽きる前にまとめさせる {#task-budget}
+
+タスクバジェット（task budget）は、**1 つの作業全体で使えるトークンの目安を、Claude に伝える設定**です。Claude は残りを見ながら進み、少なくなると、分かったことをまとめて終えようとします。Messages API の機能で、ベータです。公式の日本語ページは「タスク予算」とも呼びます。
+
+**試験ガイドとの対応**：分野 5 の「コストの診断と最適化」は、費用の要因に合う対策を選ぶことを求めています。その例に、プロンプトキャッシュ、バッチ処理と並んで「**トークン予算**」があります。
+
+「トークン予算」と「タスクバジェット」は、同じ言葉ではありません。タスクバジェットは機能の名前で、日本語版の試験ガイドには出てきません。ガイドは「トークン予算」が何を指すかも説明していないので、このページでは、トークンの量に予算を決める対策と読み、それに使える機能の 1 つとしてタスクバジェットを扱います。
+
+#### 回数で打ち切る場合との違い {#budget-or-round-limit}
+
+違いは、**Claude が残りを知っているかどうか**です。
+
+<figure class="fig" id="fig-task-budget" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 264" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-task-budget-title">
+<title id="fig-task-budget-title">止まり方の違い。回数で打ち切る場合、Claude は残りを知らないまま確認を続け、30 回目で打ち切られて、まとめが残らない。タスクバジェットの場合、Claude は残りの量を見ながら調べ、残りが少なくなると、分かったことをまとめて終える</title>
+<text class="fig-th" x="8" y="14" text-anchor="start" dominant-baseline="central">回数で打ち切る（30 回まで）</text>
+<text class="fig-ts" x="8" y="34" text-anchor="start" dominant-baseline="central">数えるのはアプリ。Claude は残りを知らない</text>
+<g class="fig-gray"><rect x="8" y="48" width="80" height="50" rx="6"/><text class="fig-ts" x="48" y="65" text-anchor="middle" dominant-baseline="central">調べる</text><text class="fig-ts" x="48" y="83" text-anchor="middle" dominant-baseline="central">10 回目</text></g>
+<g class="fig-gray"><rect x="96" y="48" width="80" height="50" rx="6"/><text class="fig-ts" x="136" y="65" text-anchor="middle" dominant-baseline="central">原因を発見</text><text class="fig-ts" x="136" y="83" text-anchor="middle" dominant-baseline="central">20 回目</text></g>
+<g class="fig-gray"><rect x="184" y="48" width="80" height="50" rx="6"/><text class="fig-ts" x="224" y="65" text-anchor="middle" dominant-baseline="central">確認を続ける</text><text class="fig-ts" x="224" y="83" text-anchor="middle" dominant-baseline="central">29 回目</text></g>
+<g class="fig-amber"><rect x="272" y="48" width="80" height="50" rx="6"/><text class="fig-ts" x="312" y="65" text-anchor="middle" dominant-baseline="central">打ち切り</text><text class="fig-ts" x="312" y="83" text-anchor="middle" dominant-baseline="central">30 回目</text></g>
+<text class="fig-ts" x="8" y="114" text-anchor="start" dominant-baseline="central">残るのは、確認の途中の応答。まとめはない</text>
+<text class="fig-th" x="8" y="152" text-anchor="start" dominant-baseline="central">タスクバジェット（20 万トークン）</text>
+<text class="fig-ts" x="8" y="172" text-anchor="start" dominant-baseline="central">残りの量が、Claude に見える</text>
+<g class="fig-gray"><rect x="8" y="186" width="80" height="50" rx="6"/><text class="fig-ts" x="48" y="203" text-anchor="middle" dominant-baseline="central">調べる</text><text class="fig-ts" x="48" y="221" text-anchor="middle" dominant-baseline="central">残り 14 万</text></g>
+<g class="fig-gray"><rect x="96" y="186" width="80" height="50" rx="6"/><text class="fig-ts" x="136" y="203" text-anchor="middle" dominant-baseline="central">原因を発見</text><text class="fig-ts" x="136" y="221" text-anchor="middle" dominant-baseline="central">残り 7 万</text></g>
+<g class="fig-gray"><rect x="184" y="186" width="80" height="50" rx="6"/><text class="fig-ts" x="224" y="203" text-anchor="middle" dominant-baseline="central">少し確認する</text><text class="fig-ts" x="224" y="221" text-anchor="middle" dominant-baseline="central">残り 3 万</text></g>
+<g class="fig-teal"><rect x="272" y="186" width="80" height="50" rx="6"/><text class="fig-ts" x="312" y="203" text-anchor="middle" dominant-baseline="central">まとめる</text><text class="fig-ts" x="312" y="221" text-anchor="middle" dominant-baseline="central">残り 1 万</text></g>
+<text class="fig-ts" x="8" y="252" text-anchor="start" dominant-baseline="central">そこまでに分かったことが、報告として届く</text>
+</svg>
+<figcaption>図 2　止まり方の違い。数字は説明用。タスクバジェットは目安なので、いつもこのとおりに終わるとは限らない。</figcaption>
+</figure>
+
+#### 何を数えるか {#what-task-budget-counts}
+
+数えるのは、1 つの**エージェントループ**の全体です。エージェントループは、利用者の依頼を受けてから、ツールの呼び出しをくり返し、答え終わるまでです。いくつものリクエストにまたがることがあります。
+
+- **数えるもの**：思考、ツールの呼び出し、ツールの結果、文章
+- **二重に数えないもの**：送り直した履歴。数えるのは、新しく増えた分だけです。
+- **残りが見えるのは、Claude だけです。** 応答の `usage` には出ません。
+
+たとえば、Claude が思考とツールの呼び出しに 6,000 トークン、次にツールの結果が 3,000 トークン、最後の報告が 4,000 トークンなら、使ったのは 13,000 です。2 回目のリクエストで履歴を全部送り直しても、最初の 6,000 は、もう一度は数えません。
+
+#### 書き方 {#set-task-budget}
+
+野鳥の観察記録の食い違いを、ツールで調べるエージェントの例です。
+
+```python
+MAX_REQUESTS = 40  # アプリの側の、確実な上限
+
+
+def investigate(client, tools, run_tool, question):
+    messages = [{"role": "user", "content": question}]
+    for _ in range(MAX_REQUESTS):
+        response = client.beta.messages.create(
+            model="claude-opus-5-6",
+            max_tokens=16000,
+            output_config={
+                "effort": "high",
+                "task_budget": {"type": "tokens", "total": 200000},
+            },
+            tools=tools,
+            messages=messages,
+            betas=["task-budgets-2026-03-13"],
+        )
+        if response.stop_reason != "tool_use":
+            return response
+
+        messages.append({"role": "assistant", "content": response.content})
+        messages.append({
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": run_tool(block.name, block.input),
+                }
+                for block in response.content
+                if block.type == "tool_use"
+            ],
+        })
+    raise RuntimeError("リクエストの回数が上限に達しました")
+```
+
+- **`type`**：いつも `"tokens"` です。
+- **`total`**：ループ全体で使えるトークン数です。最小は 20,000 で、それより小さいと 400 エラーになります。
+- **`betas`**：ベータの機能なので、ベータヘッダー `task-budgets-2026-03-13` を付けます。
+
+**毎回同じ値を送ります。** 残りは、サーバーの側で数えられます。
+
+#### 確実に止める仕組みではない {#budget-is-advisory}
+
+タスクバジェットは目安です。使い切っても、API は止めません。作業の切りが悪ければ、超えることもあります。
+
+- **`max_tokens`**：1 回のリクエストの出力を、確実に止めます。ループ全体の上限ではありません。
+- **アプリの側の上限**：リクエストの回数や、使ったトークンの合計を自分で数えて止めます。上のコードでは `MAX_REQUESTS` です。
+
+タスクバジェットでまとめさせ、それでも止まらないときのためにアプリの上限を置きます。アプリの上限を重ねるのは、このサイトで足した設計上の補足です。
+
+#### 値の決め方 {#choose-task-budget}
+
+1. **まず、予算を付けずに測ります。** 代表的な作業をいくつも動かし、作業ごとに、全リクエストの `usage.output_tokens` と、ツールの結果のトークン数を足します。
+2. **99 パーセンタイルの値から始めます。** 99% の作業が、その値以下で終わる量です。
+3. 動きを見て、上げ下げします。
+
+小さすぎると、Claude が作業を断ったり、範囲を大きく狭めたり、途中で終えたりすることがあります。予算を付けたあとにそうなったら、まず予算を上げます。
+
+**`remaining`（残り）を、毎回減らして送りません。** 履歴を送り直しながら `remaining` も減らすと、Claude には実際より少なく見え、早く終わります。値が変わるので、キャッシュも一致しなくなります。`remaining` を使うのは、自分のコードで履歴を要約して置き換えたときです。
+
+#### どのサービスで使えるか {#task-budget-support}
+
+本体は Messages API の機能です。Agent SDK からも、同じ機能を使えます。
+
+- **Messages API**：使えます。`output_config.task_budget` とベータヘッダーを、自分で書きます。対応するモデルだけです（Opus 5.6、Sonnet 5.6、Haiku 5.5 など）。
+- **Agent SDK**：使えます。オプションに `{"total": 50000}` のように渡します。
+  - Python は `task_budget` です。SDK が、`output_config.task_budget` とベータヘッダーを付けて送ります。
+  - TypeScript は `taskBudget` で、アルファ版と書かれています。
+- **Claude Code、Cowork**：使えません。
+- **Managed Agents**：使えません。代わりに、セッション予算（session budgets）があります。
+
+#### 似た機能を、2 つに分ける {#pace-or-stop}
+
+**Claude に残りを伝えて、まとめさせるもの**
+
+- タスクバジェット
+
+**外から止めるもの**（まとめさせる機能ではない）
+
+- **`max_tokens`**：1 回のリクエストの出力の量
+- **`max_turns`（TypeScript は `maxTurns`）**：Agent SDK の、往復の回数。`claude -p` では `--max-turns`
+- **`max_budget_usd`（TypeScript は `maxBudgetUsd`）**：Agent SDK の、費用の見積もり。`claude -p` では `--max-budget-usd`
+- **セッション予算**：Managed Agents の、1 つのセッションの金額。達すると、次のリクエストの前で一時停止し、`stop_reason` は `budget_reached` になります。セッションは消えず、予算を上げるか外すと続きます。
+
+金額の上限は、どちらも少し超えることがあります。上限に届いたときのリクエストは、最後まで終わるためです。
+
 ### 試験での見分け方
 
 1. 「簡単な質問なのに、時間と費用がかかる」→ エフォートが高すぎる。
@@ -235,6 +370,7 @@ response = client.messages.create(
 3. 「思考を有効にしたら、答えが途中で切れる」→ 思考が `max_tokens` を使っている。上限を上げるか、エフォートを下げる。
 4. 「モデルを替えたら、同じ文章なのにトークン数が増えた」→ トークナイザーの違い。
 5. 「`input_tokens` は小さいのに、窓が一杯になった」→ キャッシュの読み取りと書き込みも足す。`max_tokens` を上げても直らない。
+6. 「長い調査が、まとめのないまま打ち切られる」→ タスクバジェット。「絶対に超えさせない」なら、アプリの側でも止める。
 
 ### 紛らわしいもの
 
@@ -363,7 +499,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <g class="fig-teal"><rect x="256" y="244" width="270" height="28" rx="4"/><text class="fig-ts" x="391" y="258" text-anchor="middle" dominant-baseline="central">前回の会話の終わりまで読む</text></g>
 <g class="fig-gray"><rect x="532" y="244" width="108" height="28" rx="4"/><text class="fig-ts" x="586" y="258" text-anchor="middle" dominant-baseline="central">増えた分だけ</text></g>
 </svg>
-<figcaption>図 2　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
+<figcaption>図 3　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
 </figure>
 
 #### 同じ文章を 2 回送り、使用量を比べる {#run-cache-example}
@@ -386,7 +522,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <text class="fig-ts" x="234" y="268" text-anchor="middle" dominant-baseline="central">ブレークポイント（cache_control）</text>
 <text class="fig-ts" x="14" y="288" dominant-baseline="central">費用：0.000741 ドル</text>
 </svg>
-<figcaption>図 3　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 4　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 ##### コード {#cache-run-code}
@@ -612,7 +748,7 @@ messages=[{"role": "user", "content": f"現在の時刻: {datetime.now()}\n{ques
 <g class="fig-gray"><rect x="246" y="414" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="431" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="450" text-anchor="middle" dominant-baseline="central">41</text></g>
 <line class="fig-arr" x1="168" y1="482" x2="168" y2="468"/><text class="fig-ts" x="168" y="491" text-anchor="middle" dominant-baseline="central">印</text>
 </svg>
-<figcaption>図 4　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 5　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 - **直す前**：保存されるのは、「時刻 A と一覧」のひとまとまりです。2 回目に送るのは「時刻 B と一覧」なので、一致しません。**一覧の部分だけを取り出して使うことは、できません。**
@@ -896,10 +1032,27 @@ batch = client.messages.batches.create(requests=requests)
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="古地図の地名を、いくつもの資料で確かめるエージェントを、Messages API で作りました。アプリは、リクエストが 25 回になると打ち切ります。難しい地名では、有力な候補が見つかっていても、報告のないまま終わることがあります。使う量の目安を守りながら、そこまでに分かったことを報告させるには、どうするのが最も適切ですか。"
+  :choices="['max_tokens を 25 分の 1 に下げる', '回数の上限をなくし、Claude が終わるまで待つ', 'task_budget で作業全体の目安を伝え、アプリの上限は、万一のために広めに残す', 'task_budget を付け、リクエストのたびに remaining を自分で減らして送る']"
+  answer="C"
+>
+
+足りないのは、残りが少ないことを Claude に知らせる手段です。
+
+- **A（誤り）**：`max_tokens` は、1 回ごとの出力を途中で切るだけです。まとめは増えません。
+- **B（誤り）**：使う量に歯止めがなくなります。
+- **C（正解）**：Claude は残りを見て、まとめに入れます。目安なので、確実に止める役はアプリに残します。
+- **D（誤り）**：実際より残りが少なく見え、早く終わります。キャッシュも一致しなくなります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 出力は揺らぐ。`temperature` は今の API では使えない。形は構造化出力、判断は基準と例、深さはエフォートで整える。
 - `max_tokens` は切る、エフォートは力の入れ方、タスク予算は残りを見せる。
+- タスクバジェットは、ループ全体の目安。尽きる前にまとめさせるが、API は止めない。確実な上限は、アプリの側にも置く。
 - 場所、出力の上限、料金は、別々に数える。キャッシュは料金を下げるが、場所は減らさない。前のターンの思考が残るかは、モデルで違う。
 - モデルは、必須の条件で絞り、自分の評価で、成功 1 件あたりの費用を比べて選ぶ。更新は、回帰評価をしてから少しずつ。
 - `effort` は省かずに書く。省くと、モデルを替えたときに、既定値と一緒に考える量が変わることがある。
@@ -917,7 +1070,10 @@ batch = client.messages.batches.create(requests=requests)
 - [Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（非推奨と廃止、60 日前の知らせ）
 - [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（`end_turn` と `max_tokens` の意味）
 - [Effort（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/effort)、[Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)、[Thinking pricing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing)
-- [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)
+- [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)（数えるもの、最小の値、目安であること、値の決め方、`remaining`、使えない場所）と [タスクバジェット（日本語版）](https://platform.claude.com/docs/ja/build-with-claude/task-budgets)（呼び方）
+- [Agent SDK reference - Python](https://code.claude.com/docs/en/agent-sdk/python)（`task_budget`、`max_turns`、`max_budget_usd`）と [TypeScript](https://code.claude.com/docs/en/agent-sdk/typescript)（`taskBudget`、`maxTurns`、`maxBudgetUsd`）
+- [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--max-turns`、`--max-budget-usd`）
+- [Session budgets（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/budgets)（金額の上限、`budget_reached`、再開）
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（場所に数えるもの、前のターンの思考）、[Thinking context and caching（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching)（思考が残るモデル、数え方と料金）と [Token counting（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/token-counting)
 - [Glossary（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/glossary)（`temperature` を 0 にしても、完全には決まらないこと）
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（`temperature` などが 400 エラーになること）
@@ -926,5 +1082,5 @@ batch = client.messages.batches.create(requests=requests)
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。タスクバジェットのコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形とくり返しだけを確かめた。Claude が実際にまとめて終えるかは、試していない。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
