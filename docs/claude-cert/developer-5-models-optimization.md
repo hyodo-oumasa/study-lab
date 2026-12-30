@@ -38,7 +38,7 @@ outline: [2, 4]
 | prefix | プレフィックス、先頭部分 | リクエストの先頭から、ある場所までの並び |
 | cache breakpoint | ブレークポイント | 「ここまでをキャッシュする」と示す印（`cache_control`） |
 | TTL（time to live） | 寿命 | キャッシュが残る時間。5 分か 1 時間 |
-| task budget | タスク予算、タスクバジェット（試験ガイドでは「トークン予算」） | 作業全体で使えるトークンの目安を、Claude に伝える設定 |
+| task budget | タスク予算、タスクバジェット | 作業全体で使えるトークンの目安を、Claude に伝える設定 |
 | deprecation / retirement | 非推奨 / 廃止 | 非推奨はまだ動くが勧められない状態、廃止は使えない状態 |
 
 ## 5.1 生成の仕組みとモデルのオプション
@@ -230,9 +230,11 @@ response = client.messages.create(
 
 ### タスクバジェットで、尽きる前にまとめさせる {#task-budget}
 
-タスクバジェット（task budget）は、**1 つの作業全体で使えるトークンの目安を、Claude に伝える設定**です。Claude は残りを見ながら進み、少なくなると、分かったことをまとめて終えようとします。
+タスクバジェット（task budget）は、**1 つの作業全体で使えるトークンの目安を、Claude に伝える設定**です。Claude は残りを見ながら進み、少なくなると、分かったことをまとめて終えようとします。Messages API の機能で、ベータです。公式の日本語ページは「タスク予算」とも呼びます。
 
-呼び方は 1 つではありません。公式の日本語ページは「タスクバジェット」と「タスク予算」の両方を使い、試験ガイドには「トークン予算」という語があります。
+**試験ガイドとの対応**：分野 5 の「コストの診断と最適化」は、費用の要因に合う対策を選ぶことを求めています。その例に、プロンプトキャッシュ、バッチ処理と並んで「**トークン予算**」があります。
+
+「トークン予算」と「タスクバジェット」は、同じ言葉ではありません。タスクバジェットは機能の名前で、日本語版の試験ガイドには出てきません。ガイドは「トークン予算」が何を指すかも説明していないので、このページでは、トークンの量に予算を決める対策と読み、それに使える機能の 1 つとしてタスクバジェットを扱います。
 
 #### 回数で打ち切る場合との違い {#budget-or-round-limit}
 
@@ -335,9 +337,31 @@ def investigate(client, tools, run_tool, question):
 
 **`remaining`（残り）を、毎回減らして送りません。** 履歴を送り直しながら `remaining` も減らすと、Claude には実際より少なく見え、早く終わります。値が変わるので、キャッシュも一致しなくなります。`remaining` を使うのは、自分のコードで履歴を要約して置き換えたときです。
 
-#### 使える場所 {#task-budget-support}
+#### どのサービスで使えるか {#task-budget-support}
 
-使えるのは Messages API で、対応するモデルだけです（Opus 5.6、Sonnet 5.6、Haiku 5.5 など）。**Claude Code、Cowork、Managed Agents では使えません。** Managed Agents には、別の機能のセッション予算（session budgets）があります。
+本体は Messages API の機能です。Agent SDK からも、同じ機能を使えます。
+
+- **Messages API**：使えます。`output_config.task_budget` とベータヘッダーを、自分で書きます。対応するモデルだけです（Opus 5.6、Sonnet 5.6、Haiku 5.5 など）。
+- **Agent SDK**：使えます。オプションに `{"total": 50000}` のように渡します。
+  - Python は `task_budget` です。SDK が、`output_config.task_budget` とベータヘッダーを付けて送ります。
+  - TypeScript は `taskBudget` で、アルファ版と書かれています。
+- **Claude Code、Cowork**：使えません。
+- **Managed Agents**：使えません。代わりに、セッション予算（session budgets）があります。
+
+#### 似た機能を、2 つに分ける {#pace-or-stop}
+
+**Claude に残りを伝えて、まとめさせるもの**
+
+- タスクバジェット
+
+**外から止めるもの**（まとめさせる機能ではない）
+
+- **`max_tokens`**：1 回のリクエストの出力の量
+- **`max_turns`（TypeScript は `maxTurns`）**：Agent SDK の、往復の回数。`claude -p` では `--max-turns`
+- **`max_budget_usd`（TypeScript は `maxBudgetUsd`）**：Agent SDK の、費用の見積もり。`claude -p` では `--max-budget-usd`
+- **セッション予算**：Managed Agents の、1 つのセッションの金額。達すると、次のリクエストの前で一時停止し、`stop_reason` は `budget_reached` になります。セッションは消えず、予算を上げるか外すと続きます。
+
+金額の上限は、どちらも少し超えることがあります。上限に届いたときのリクエストは、最後まで終わるためです。
 
 ### 試験での見分け方
 
@@ -1047,6 +1071,9 @@ batch = client.messages.batches.create(requests=requests)
 - [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（`end_turn` と `max_tokens` の意味）
 - [Effort（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/effort)、[Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)、[Thinking pricing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing)
 - [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)（数えるもの、最小の値、目安であること、値の決め方、`remaining`、使えない場所）と [タスクバジェット（日本語版）](https://platform.claude.com/docs/ja/build-with-claude/task-budgets)（呼び方）
+- [Agent SDK reference - Python](https://code.claude.com/docs/en/agent-sdk/python)（`task_budget`、`max_turns`、`max_budget_usd`）と [TypeScript](https://code.claude.com/docs/en/agent-sdk/typescript)（`taskBudget`、`maxTurns`、`maxBudgetUsd`）
+- [CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--max-turns`、`--max-budget-usd`）
+- [Session budgets（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/budgets)（金額の上限、`budget_reached`、再開）
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（場所に数えるもの、前のターンの思考）、[Thinking context and caching（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching)（思考が残るモデル、数え方と料金）と [Token counting（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/token-counting)
 - [Glossary（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/glossary)（`temperature` を 0 にしても、完全には決まらないこと）
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（`temperature` などが 400 エラーになること）
