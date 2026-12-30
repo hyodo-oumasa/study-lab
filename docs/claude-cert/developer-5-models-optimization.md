@@ -64,6 +64,81 @@ outline: [2, 4]
 | 書いている途中で、コンテキストウィンドウが一杯になった | 200 と、停止理由 `model_context_window_exceeded`（Claude 4.5 以降） |
 | 書いている途中で、`max_tokens` に達した | 200 と、停止理由 `max_tokens` |
 
+### 場所、出力の上限、料金を分けて考える {#window-output-price}
+
+トークンの数には、3 つの別々の見方があります。1 つが小さくても、ほかの 2 つも小さいとは限りません。
+
+- **場所**：コンテキストウィンドウに入るか
+- **出力の上限**：1 回の答えを、どこまで書けるか（`max_tokens`）
+- **料金**：いくらかかるか
+
+#### それぞれに、何を数えるか {#what-counts}
+
+- **場所**：リクエストの全部と、そのターンの出力です。
+  - リクエスト：システムプロンプト、`messages`（ツールの結果、画像、書類も含む）、ツールの定義
+  - 出力：思考と、文章
+  - 入力の数は、`input_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens` の **3 つの合計**です。
+- **出力の上限**：そのリクエストの、思考と文章の合計です。入力は数えません。
+- **料金**：種類ごとに単価が違います。キャッシュから読んだ入力は安く、思考は出力の単価です。倍率は、[`usage` の読み方](#usage-の読み方)にあります。
+
+**キャッシュが変えるのは、料金です。場所は変わりません。** レート制限での扱いは、[5.3 の「紛らわしいもの」](#cache-lookalikes)にあります。
+
+<figure class="fig" id="fig-window-fill" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 226" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-window-fill-title">
+<title id="fig-window-fill-title">コンテキストウィンドウの中身。会話が短いときは、キャッシュの読み取り、キャッシュへの書き込み、残りの入力、思考、文章のあとに、空きがある。会話が長くなると、キャッシュの読み取りが増え、空きがほとんどなくなる</title>
+<text class="fig-th" x="8" y="16" dominant-baseline="central">会話が短いとき</text>
+<g class="fig-teal"><rect x="8" y="32" width="64" height="44"/><text class="fig-ts" x="40" y="54" text-anchor="middle" dominant-baseline="central">読み取り</text></g>
+<g class="fig-amber"><rect x="72" y="32" width="56" height="44"/><text class="fig-ts" x="100" y="54" text-anchor="middle" dominant-baseline="central">書き込み</text></g>
+<g class="fig-gray"><rect x="128" y="32" width="48" height="44"/><text class="fig-ts" x="152" y="54" text-anchor="middle" dominant-baseline="central">残り</text></g>
+<g class="fig-purple"><rect x="176" y="32" width="44" height="44"/><text class="fig-ts" x="198" y="54" text-anchor="middle" dominant-baseline="central">思考</text></g>
+<g class="fig-purple"><rect x="220" y="32" width="44" height="44"/><text class="fig-ts" x="242" y="54" text-anchor="middle" dominant-baseline="central">文章</text></g>
+<rect class="fig-box" x="264" y="32" width="88" height="44" stroke-dasharray="4 3"/><text class="fig-ts" x="308" y="54" text-anchor="middle" dominant-baseline="central">空き</text>
+<line class="fig-arr" x1="10" y1="84" x2="174" y2="84"/><text class="fig-ts" x="92" y="98" text-anchor="middle" dominant-baseline="central">入力（3 つとも数える）</text>
+<line class="fig-arr" x1="178" y1="84" x2="262" y2="84"/><text class="fig-ts" x="220" y="98" text-anchor="middle" dominant-baseline="central">出力</text>
+<text class="fig-th" x="8" y="132" dominant-baseline="central">会話が長くなったとき</text>
+<g class="fig-teal"><rect x="8" y="148" width="148" height="44"/><text class="fig-ts" x="82" y="170" text-anchor="middle" dominant-baseline="central">キャッシュの読み取り</text></g>
+<g class="fig-amber"><rect x="156" y="148" width="56" height="44"/><text class="fig-ts" x="184" y="170" text-anchor="middle" dominant-baseline="central">書き込み</text></g>
+<g class="fig-gray"><rect x="212" y="148" width="48" height="44"/><text class="fig-ts" x="236" y="170" text-anchor="middle" dominant-baseline="central">残り</text></g>
+<g class="fig-purple"><rect x="260" y="148" width="44" height="44"/><text class="fig-ts" x="282" y="170" text-anchor="middle" dominant-baseline="central">思考</text></g>
+<g class="fig-purple"><rect x="304" y="148" width="44" height="44"/><text class="fig-ts" x="326" y="170" text-anchor="middle" dominant-baseline="central">文章</text></g>
+<rect class="fig-box" x="348" y="148" width="4" height="44" stroke-dasharray="4 3"/>
+<line class="fig-arr" x1="10" y1="200" x2="258" y2="200"/><text class="fig-ts" x="134" y="214" text-anchor="middle" dominant-baseline="central">入力</text>
+<line class="fig-arr" x1="262" y1="200" x2="346" y2="200"/><text class="fig-ts" x="304" y="214" text-anchor="middle" dominant-baseline="central">出力</text>
+</svg>
+<figcaption>図 1　横幅の全体が、コンテキストウィンドウ。会話が長くなると、安く読める分（緑）が増え、空きが減る。幅は説明用で、実際の割合ではない。</figcaption>
+</figure>
+
+#### 数字で見る {#window-example}
+
+コンテキストウィンドウが 200,000 トークンのモデルで、`max_tokens` を 32,000 にしたとします。入力の数は、次のとおりでした。
+
+- `input_tokens`：500
+- `cache_creation_input_tokens`：2,000
+- `cache_read_input_tokens`：180,000
+
+`input_tokens` は 500 だけですが、場所は 500 + 2,000 + 180,000 = **182,500 トークン**を使っています。出力に使える残りは 17,500 です。`max_tokens` に 32,000 と書いても、その手前で窓が一杯になります。
+
+このとき `max_tokens` を上げても、書ける量は増えません。履歴を短くするか、要らないツールの結果を外します。どの上限に当たったかは、停止理由で分かります（[上限に当たったときの動き](#上限に当たったときの動き)）。
+
+#### 前のターンの思考が残るかは、モデルで違う {#kept-thinking}
+
+思考ブロックは、応答をそのまま履歴に入れて送り返します。前のターンの分をどう扱うかは、モデルごとの既定で決まります。
+
+- **残るモデル**：Opus 4.5 以降、Sonnet 4.6 以降、Haiku 5.5、Fable 5 以降、Mythos
+  - 後のリクエストの入力になります。場所を取り、入力の料金もかかります。
+  - 思考の文章が表示されていなくても、元の思考の長さで数えます。
+- **残らないモデル**：それより前の Opus と Sonnet、Haiku 4.5 まで
+  - 送り返しても、API が取り除きます。自分で消す必要はありません。取り除かれた分は、場所を取らず、料金もかかりません。
+  - ただし、ツールの結果を返している途中のターンの思考は残ります。
+
+思考 1 回分の数え方を並べると、次のようになります。
+
+- **思考したリクエスト**：`max_tokens` に数える。場所を取る。出力の料金
+- **後のターン、残るモデル**：`max_tokens` には数えない。場所を取る。入力の料金
+- **後のターン、残らないモデル**：どれにも数えない
+
+既定は、思考ブロックの消去（thinking block clearing）の設定で変えられます。残しておくと、会話の間でキャッシュが当たりやすくなりますが、場所は多く使います。
+
 ### 揺らぎとの付き合い方
 
 - API のバージョン `2026-10-21` 以降は、`temperature`、`top_p`、`top_k` を送ると 400 エラーです。**「temperature を 0 にして出力をそろえる」という方法は、使えません。**
@@ -159,6 +234,7 @@ response = client.messages.create(
 2. 「難しい問題で、答えが浅い」→ エフォートを上げる。文章で「よく考えて」と足すのは、その次。
 3. 「思考を有効にしたら、答えが途中で切れる」→ 思考が `max_tokens` を使っている。上限を上げるか、エフォートを下げる。
 4. 「モデルを替えたら、同じ文章なのにトークン数が増えた」→ トークナイザーの違い。
+5. 「`input_tokens` は小さいのに、窓が一杯になった」→ キャッシュの読み取りと書き込みも足す。`max_tokens` を上げても直らない。
 
 ### 紛らわしいもの
 
@@ -287,7 +363,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <g class="fig-teal"><rect x="256" y="244" width="270" height="28" rx="4"/><text class="fig-ts" x="391" y="258" text-anchor="middle" dominant-baseline="central">前回の会話の終わりまで読む</text></g>
 <g class="fig-gray"><rect x="532" y="244" width="108" height="28" rx="4"/><text class="fig-ts" x="586" y="258" text-anchor="middle" dominant-baseline="central">増えた分だけ</text></g>
 </svg>
-<figcaption>図 1　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
+<figcaption>図 2　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
 </figure>
 
 #### 同じ文章を 2 回送り、使用量を比べる {#run-cache-example}
@@ -310,7 +386,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <text class="fig-ts" x="234" y="268" text-anchor="middle" dominant-baseline="central">ブレークポイント（cache_control）</text>
 <text class="fig-ts" x="14" y="288" dominant-baseline="central">費用：0.000741 ドル</text>
 </svg>
-<figcaption>図 2　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 3　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 ##### コード {#cache-run-code}
@@ -536,7 +612,7 @@ messages=[{"role": "user", "content": f"現在の時刻: {datetime.now()}\n{ques
 <g class="fig-gray"><rect x="246" y="414" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="431" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="450" text-anchor="middle" dominant-baseline="central">41</text></g>
 <line class="fig-arr" x1="168" y1="482" x2="168" y2="468"/><text class="fig-ts" x="168" y="491" text-anchor="middle" dominant-baseline="central">印</text>
 </svg>
-<figcaption>図 3　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 4　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 - **直す前**：保存されるのは、「時刻 A と一覧」のひとまとまりです。2 回目に送るのは「時刻 B と一覧」なので、一致しません。**一覧の部分だけを取り出して使うことは、できません。**
@@ -611,10 +687,10 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 4. 「読み取りが 0」なら、寿命を延ばすより先に、一致しているかを疑う。一度も一致しないものは、長く残しても読まれない。
 5. 効果を問われたら、「対策が効く部分の割合 × 割引」で考える。入力が全体の 20% しかなければ、入力をゼロにしても、減るのは 20% まで。
 
-### 紛らわしいもの
+### 紛らわしいもの {#cache-lookalikes}
 
 - **キャッシュは、レート制限にも効く。** 1 分あたりの入力の上限（ITPM）には、多くの場合、キャッシュから読んだ分が数えられません。
-- **キャッシュは、コンテキストウィンドウを節約しない。** 読み取った分も、窓を占めます。
+- **キャッシュは、コンテキストウィンドウを節約しない。** 読み取った分も、窓を占めます（[場所、出力の上限、料金を分けて考える](#window-output-price)）。
 - **キャッシュは、ワークスペースごとに分かれる。** 同じ指示でも、別のワークスペースのキーでは当たりません。
 - **`max_tokens` を下げても、ふつうは費用の対策にならない。** 必要な答えが途中で切れるだけです。長さは、プロンプトとエフォートで決めます。
 
@@ -728,10 +804,27 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="長い物語を一緒に作るアプリで、答えが途中で切れるようになりました。コンテキストウィンドウが 200,000 トークンのモデルで、max_tokens は 20,000 です。usage は input_tokens が 400、cache_creation_input_tokens が 1,600、cache_read_input_tokens が 186,000 で、stop_reason は model_context_window_exceeded でした。原因と対策の組み合わせとして、正しいのはどれですか。"
+  :choices="['入力は 400 しかないので、max_tokens が足りない。max_tokens を 40,000 に上げる', 'キャッシュの読み取りは場所を取らないので、書き込みが多すぎる。キャッシュをやめる', '入力は合わせて 188,000 で、出力に使える残りが 12,000 しかない。古いやり取りを短くまとめる', 'キャッシュの寿命が切れている。寿命を 1 時間に延ばす']"
+  answer="C"
+>
+
+場所は、3 つの入力の合計と、出力で数えます。400 + 1,600 + 186,000 = 188,000 です。
+
+- **A（誤り）**：`max_tokens` を上げても、窓の残りは 12,000 のままです。
+- **B（誤り）**：読み取りも場所を取ります。キャッシュをやめても、同じ内容を送る限り、場所は変わらず、料金が上がります。
+- **C（正解）**：履歴を短くすると、窓に空きができます。
+- **D（誤り）**：186,000 を読めているので、寿命は切れていません。延ばしても、場所は変わりません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 出力は揺らぐ。`temperature` は今の API では使えない。形は構造化出力、判断は基準と例、深さはエフォートで整える。
 - `max_tokens` は切る、エフォートは力の入れ方、タスク予算は残りを見せる。
+- 場所、出力の上限、料金は、別々に数える。キャッシュは料金を下げるが、場所は減らさない。前のターンの思考が残るかは、モデルで違う。
 - モデルは、必須の条件で絞り、自分の評価で、成功 1 件あたりの費用を比べて選ぶ。更新は、回帰評価をしてから少しずつ。
 - `effort` は省かずに書く。省くと、モデルを替えたときに、既定値と一緒に考える量が変わることがある。
 - 費用は、`usage` の 4 つの数字から中心を見つける。質を変えない対策（キャッシュ、バッチ）を先に使う。
@@ -748,13 +841,13 @@ Sonnet 5.6 で、10,000 トークンの共通の指示、200 トークンの質�
 - [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（`end_turn` と `max_tokens` の意味）
 - [Effort（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/effort)、[Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)、[Thinking pricing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing)
 - [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)
-- [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows) と [Token counting（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/token-counting)
+- [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（場所に数えるもの、前のターンの思考）、[Thinking context and caching（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching)（思考が残るモデル、数え方と料金）と [Token counting（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/token-counting)
 - [Glossary（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/glossary)（`temperature` を 0 にしても、完全には決まらないこと）
 - [Using the Messages API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)（`temperature` などが 400 エラーになること）
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（キャッシュから読んだ分と ITPM）
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
+| 最終確認日 | 2026 年 12 月 30 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
