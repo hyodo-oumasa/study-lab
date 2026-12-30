@@ -784,7 +784,7 @@ work/drafts/report.md はあるか: False
 | セッションごと | `SessionStart` | 始まり、再開など | 情報を足す。**止められない** |
 | | `SessionEnd` | セッションの終わり | 記録、後始末だけ |
 | メッセージごと | `UserPromptSubmit` | 依頼が Claude に届く前 | 情報を足す、依頼を止める |
-| | `Stop` | Claude が応答を終えるたび | 条件を確かめ、足りなければ続けさせる |
+| | `Stop` | Claude が応答を終えるたび | 条件を確かめ、足りなければ続けさせる（[書き方](#stop-hook-until-pass)） |
 | ツールの呼び出しごと | `PreToolUse` | 実行の**前** | 拒否、入力の変更、許可 |
 | | `PostToolUse` | 実行が成功した**後** | 記録、結果の調整、情報を足す。起きたことは取り消せない |
 | サブエージェントごと | `SubagentStart` | 始まるとき | サブエージェントに情報を足す。止められない |
@@ -1058,6 +1058,118 @@ HookMatcher(matcher="Bash", hooks=[check_command], on_failure="block")
 | 確実に止めたい | `permissionDecision` を `"deny"` に。理由も書く |
 | 実行したあとに、記録する、結果を整える | `PostToolUse` |
 
+#### Stop フックで、条件を満たすまで終わらせない {#stop-hook-until-pass}
+
+「テストに合格するまで、作業を終わらせない」のような決まりは、`Stop` フックに書きます。Claude が答え終えようとするたびに自分のコードが動くので、テストを実行するかどうかが、Claude の判断に左右されません。試験ガイドの分野 1 が求める、「必要なアクションを、モデルの裁量ではなく決定論的に実行する」（同じ条件なら、必ず同じように動かす）ことの例です。
+
+##### 流れ
+
+<figure class="fig" id="fig-stop-hook" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 350" role="img" aria-labelledby="fig-stop-hook-title" style="min-width:0;max-width:460px">
+<title id="fig-stop-hook-title">Stop フックで終わりを止める流れ。Claude が作業し、答え終えようとすると、Stop フックがテストを実行する。失敗なら decision に block を入れて返し、Claude は作業に戻る。合格なら空の辞書を返し、作業が終わる</title>
+<g class="fig-purple"><rect x="50" y="10" width="290" height="48" rx="8"/><text class="fig-th" x="195" y="26" text-anchor="middle" dominant-baseline="central">Claude が作業する</text><text class="fig-ts" x="195" y="44" text-anchor="middle" dominant-baseline="central">ツールを呼んでいる間、Stop フックは動かない</text></g>
+<line class="fig-arr" x1="195" y1="58" x2="195" y2="77"/><path class="fig-head" d="M190 74 L195 82 L200 74"/>
+<g class="fig-purple"><rect x="50" y="84" width="290" height="32" rx="8"/><text class="fig-th" x="195" y="100" text-anchor="middle" dominant-baseline="central">Claude が答え終えようとする</text></g>
+<line class="fig-arr" x1="195" y1="116" x2="195" y2="135"/><path class="fig-head" d="M190 132 L195 140 L200 132"/>
+<g class="fig-teal"><rect x="50" y="142" width="290" height="48" rx="8"/><text class="fig-th" x="195" y="158" text-anchor="middle" dominant-baseline="central">Stop フックが、テストを実行する</text><text class="fig-ts" x="195" y="176" text-anchor="middle" dominant-baseline="central">自分のコードなので、Claude の判断によらない</text></g>
+<line class="fig-arr" x1="118" y1="190" x2="118" y2="227"/><path class="fig-head" d="M113 224 L118 232 L123 224"/>
+<line class="fig-arr" x1="272" y1="190" x2="272" y2="227"/><path class="fig-head" d="M267 224 L272 232 L277 224"/>
+<text class="fig-ts" x="130" y="210" dominant-baseline="central">失敗</text><text class="fig-ts" x="284" y="210" dominant-baseline="central">合格</text>
+<g class="fig-amber"><rect x="50" y="234" width="136" height="48" rx="8"/><text class="fig-th" x="118" y="250" text-anchor="middle" dominant-baseline="central">decision: "block"</text><text class="fig-ts" x="118" y="268" text-anchor="middle" dominant-baseline="central">reason に失敗の内容</text></g>
+<g class="fig-gray"><rect x="204" y="234" width="136" height="48" rx="8"/><text class="fig-th" x="272" y="250" text-anchor="middle" dominant-baseline="central">{} を返す</text><text class="fig-ts" x="272" y="268" text-anchor="middle" dominant-baseline="central">何も指示しない</text></g>
+<line class="fig-arr" x1="272" y1="282" x2="272" y2="301"/><path class="fig-head" d="M267 298 L272 306 L277 298"/>
+<g class="fig-gray"><rect x="204" y="308" width="136" height="32" rx="8"/><text class="fig-th" x="272" y="324" text-anchor="middle" dominant-baseline="central">作業が終わる</text></g>
+<line class="fig-arr" x1="50" y1="258" x2="20" y2="258"/><line class="fig-arr" x1="20" y1="258" x2="20" y2="34"/><line class="fig-arr" x1="20" y1="34" x2="43" y2="34"/><path class="fig-head" d="M40 29 L48 34 L40 39"/>
+<text class="fig-ts" x="20" y="300" dominant-baseline="central">終わらずに、作業に戻る</text>
+</svg>
+<figcaption>図 4　Stop フックで、テストに合格するまで続けさせる流れ。紫が Claude、緑が自分のコード。</figcaption>
+</figure>
+
+- **`decision: "block"` が止めるのは、「終わること」です。** 作業を止めるのではなく、逆に続けさせます。`PreToolUse` で `"deny"` を返すと操作が止まるのとは、向きが違います。
+- **`reason` は、続ける理由として Claude に届きます。** 失敗したテストの出力を入れると、Claude は、何を直せばよいかが分かります。
+- **`{}` は「何も指示しない」です。** そのまま終わります。
+
+##### コードの例：日時計の計算を直させる {#stop-hook-code}
+
+日時計の影の角度を計算するプログラムを、エージェントに直させる場面です。`sundial` は、プログラムとテストを置いたフォルダーです。
+
+```python
+import asyncio
+from pathlib import Path
+
+from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+PROJECT = Path("sundial")
+
+
+async def require_passing_tests(input_data, tool_use_id, context):
+    process = await asyncio.create_subprocess_exec(
+        "python3", "-m", "pytest", "-q",
+        cwd=PROJECT,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    output, _ = await process.communicate()
+
+    if process.returncode == 0:
+        return {}  # 合格。そのまま終わってよい
+
+    return {
+        "decision": "block",
+        "reason": "テストが失敗しています。直してから終えてください。\n"
+        + output.decode()[-3000:],
+    }
+
+
+options = ClaudeAgentOptions(
+    cwd=PROJECT,
+    allowed_tools=["Read", "Edit", "Bash"],
+    max_turns=40,
+    hooks={"Stop": [HookMatcher(hooks=[require_passing_tests], timeout=300)]},
+)
+```
+
+- **`returncode`**：プログラムの終了コードです。pytest は、すべて合格すると 0、失敗があると 0 以外を返します。
+- **`decision` と `reason` の場所**：戻り値の一番外側です。`PreToolUse` の `permissionDecision` のように、`hookSpecificOutput` の中には入れません。
+- **`output.decode()[-3000:]`**：出力の最後の 3000 文字だけを渡し、コンテキストが膨らむのを防ぎます。
+- **`timeout=300`**：フックを待つ秒数です。テストにかかる時間より、長くします。
+- **`max_turns=40`**：直せないまま作業が続くときの上限です。
+
+フックの関数だけを本物の pytest で動かし、失敗で `"block"`、合格で `{}` が返ることを確かめました。エージェントを通しては動かしていません。
+
+##### ほかの方法との違い
+
+- **`PostToolUse` フック**：ツールが成功するたびに動きます。編集のたびにテストして、結果を早く知らせるのに向きます。終わる時点では動かないので、失敗したまま終わることは防げません。
+- **システムプロンプト**：「終える前にテストを実行して」と書いても、従うかどうかは Claude の判断です。
+- **`max_turns`**：作業を**終わらせる**ための上限です。テストに合格したかどうかは見ません。
+
+##### Stop フックでも、合格しないまま終わることがある {#stop-hook-limits}
+
+- **続けて止められる回数に、上限があります。** Claude がツールを 1 つも呼ばないまま、フックが 8 回続けて終わりを止めると、Claude Code は次の `"block"` を無視して、終わらせます。ツールを呼ぶと、数え直しになります。上限は、環境変数 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` で変えられます。
+- **フックが時間切れになると、「止めない」と扱われます。** `timeout` を書かないときは、600 秒です。
+- **フックの関数が例外で失敗したときも、終わります。** `Stop` では、`on_failure="block"` を書いても無視されます。
+- **利用者が中断したときは、動きません。** API のエラーで終わるときも、`Stop` ではなく `StopFailure` という別のイベントになります。
+- **`max_turns` などの上限で終わることもあります。** 上限に達したときは、フックが動かない場合があります。
+
+そのため、マージの前などに自動で実行する **CI のテストも残します**。この 1 文は、公式の記述ではなく、上の限界をもとにした設計上の補足です。
+
+##### `stop_hook_active` で、すぐに終わりを許してよいか {#stop-hook-active}
+
+`stop_hook_active` は、`input_data` に入っている項目です。`Stop` フックに止められて、作業を続けている途中なら `True` になります。公式ガイドは、止め続けるのを防ぐために、`true` ならすぐ終わりを許す書き方を紹介しています。Python のフックでは、次の形です。
+
+```python
+if input_data["stop_hook_active"]:
+    return {}  # テストを実行せずに、終わりを許す
+```
+
+この 2 行を関数の最初に置くと、止め続けることはなくなります。しかし、**止めるのは 1 回だけになり、2 回目は、テストが失敗していても終われます**。
+
+ここからは、公式の記述にない補足です。「合格するまで終わらせない」が条件なら、この 2 行は入れず、毎回テストを実行します。止め続ける心配には、上で説明した続けて止められる回数の上限と、`max_turns` で備えます。上限で終わったときは、完了として扱わず、テストの結果を確かめます。
+
+##### 終わらないくり返しは、止められない
+
+ツールを呼び続けている間、`Stop` フックは動きません。くり返しを止めたいときに選ぶものは、[Architect 分野 3 の「`Stop` フックでは、くり返しを止められない」](./architect-3-claude-code#引っ掛けに注意-stop-フックでは、くり返しを止められない)で説明しています。
+
 ### 自分でループを書くとき
 
 Messages API でループを書くなら、次をすべて自分で行います。
@@ -1073,7 +1185,7 @@ Messages API でループを書くなら、次をすべて自分で行います�
 ### 試験での見分け方
 
 1. 「必ず」「毎回」「例外なく」→ フックかコード。プロンプトの強調は外す。
-2. 「実行を防ぐ」→ `PreToolUse`。「記録する」→ `PostToolUse`。
+2. 「実行を防ぐ」→ `PreToolUse`。「記録する」→ `PostToolUse`。「条件を満たすまで終わらせない」→ `Stop`。
 3. 「サブエージェントが、前の話を知らない」→ 正常な動き。任せる文章に書く。
 4. 「会話の始まりに一度だけ」→ `SessionStart`。「サブエージェントにも伝えたい」→ `SubagentStart`。
 5. 「CLI では動くのに、SDK では動きが違う」→ システムプロンプトの既定の違いを疑う。
@@ -1097,7 +1209,7 @@ Messages API でループを書くなら、次をすべて自分で行います�
 |---|---|---|
 | 1 回目のツールの呼び出しのあと、途中の文章で終わる | 終了の判定。文章の有無で終わりとしている | `stop_reason` で判定する |
 | 終わりのないくり返し。同じツールを、同じ引数で呼ぶ | 回数の上限、役に立つエラーの文、進み具合の確認 | 上限を付ける。エラーに、直し方を書く |
-| 「終わりました」と言うが、できていない | 完了の確認 | テストや最終の状態で確かめる。`Stop` のフックで調べる |
+| 「終わりました」と言うが、できていない | 完了の確認 | テストや最終の状態で確かめる。[`Stop` のフック](#stop-hook-until-pass)で調べる |
 | サブエージェントが、的外れなことを調べる | 任せる文章の目的、範囲、前提 | 必要な情報を、すべて書いて渡す |
 | 調整役の文脈が、調べた中身で一杯になる | サブエージェントの分離。または、返す形の指定 | 読む仕事を任せ、結論だけを返させる |
 | 2 人の担当が、同じことを調べている | 範囲の分け方 | 重ならない範囲を、調整役が決める |
@@ -1341,6 +1453,22 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="星座早見盤のプログラムを、Agent SDK のエージェントに直させています。システムプロンプトに「最後にテストを実行し、失敗したら直すこと」と書きましたが、ときどき、テストを実行せずに「直しました」と答えて終わります。テストが失敗している間は、作業を続けさせたいと考えています。最も適切な直し方はどれですか。"
+  :choices="['システムプロンプトの指示を大文字にし、「必ず」を足す', 'Stop フックでテストを実行し、失敗なら decision に block を入れ、reason に失敗の内容を書いて返す', 'PostToolUse フックで、Edit が成功するたびにテストを実行し、結果を記録する', 'max_turns を 2 倍にし、テストを実行する余裕を持たせる']"
+  answer="B"
+>
+
+「終わる時点で」「Claude の判断によらずに」確かめることが条件です。
+
+- **A（誤り）**：言い方を強めても、実行するかどうかは Claude の判断のままです。
+- **B（正解）**：答え終えようとするたびにテストが動き、失敗なら、その内容を受け取って作業を続けます。
+- **C（誤り）**：記録は残りますが、失敗したまま終わるのを止めません。
+- **D（誤り）**：上限を広げても、上限の前に自分で終わることは防げません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
@@ -1349,6 +1477,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
 - 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
+- 条件を満たすまで終わらせないなら、`Stop` フックで確かめ、`decision` に `"block"` を返す。続けて止められる回数には、上限がある。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
 - 調整役には、分ける、任せるに加えて、作業量の上限と、次へ渡す前の確認を持たせる。
 
@@ -1361,10 +1490,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`、`Stop` の入力と `decision`）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
+| 最終確認日 | 2026 年 12 月 31 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
 | 確かめていない内容 | 条件で選ぶ表、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
