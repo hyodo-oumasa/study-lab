@@ -768,7 +768,7 @@ JSON の形は、Messages API、Agent SDK、Claude Code のどれでも指定で
 
 ##### Agent SDK：できたものを検証し、やり直させる {#guarantee-agent-sdk}
 
-`output_format`（TypeScript では `outputFormat`）にスキーマを渡します。SDK は、できた JSON をスキーマと照らし合わせ、合わなければ、エージェントにやり直させます。合ったものは、結果のメッセージの `structured_output` に入ります。
+`output_format`（TypeScript では `outputFormat`）にスキーマを渡します。SDK は、できた JSON をスキーマと照らし合わせ、合わなければ、エージェントにやり直させます。合ったものは、結果のメッセージの `structured_output` に入ります。MCP のツールの結果に入る `structuredContent` とは、別のものです（[名前の似た 3 つを見分ける](./developer-8-tools-mcp#similar-structured-names)）。
 
 やり直しには上限があります。合うものがないまま上限に達すると、`subtype` が `error_max_structured_output_retries` になります。
 

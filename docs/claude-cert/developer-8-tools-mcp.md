@@ -617,6 +617,18 @@ MCP のツールの結果は、Claude が読むだけとは限りません。画
 
 直す前は、文章としては正しくても、`structuredContent` がないので決まりに反します。`content` の文章を JSON に変えるだけでも足りません。
 
+#### 必須なのに、エラーにならないことがある {#output-schema-not-checked}
+
+直す前のような結果を返しても、何のエラーも出ないことがあります。
+
+仕様の MUST は、**サーバーを作る人が守る決まり**です。書いてあるだけでは、違反は止まりません。違反が見つかるのは、サーバーの側か受け取る側のプログラムが、結果を宣言と照らして検証したときです。受け取る側の検証は SHOULD（勧められている）なので、検証しない相手には、そのまま通ります。
+
+原因と、見え方を分けて考えます。
+
+- **不具合の原因は、人のミスです。** 宣言（`outputSchema`）だけを書き、そのとおりに返すコード（`structuredContent`）を書いていません。
+- **気づけないのは、決まりだけではミスを止められないからです。** 検証しない相手では、不具合が見えないまま残ります。エラーが出ないことは、正しく返している証拠にはなりません。
+- **防ぐには、1 つの型から、宣言と結果の両方を SDK に作らせます。** 別々に書かないので、片方だけを書き忘れることがなくなります。次の書き方です。
+
 #### 戻り値に型を付けると、SDK が作る {#typed-tool-result}
 
 Python の SDK では、戻り値に Pydantic の型を付けます。Pydantic は、データの形をクラスで書き、値が合うかを確かめるライブラリです。
@@ -680,12 +692,21 @@ Invalid structured content returned by tool get_high_tide: '高い' is not of ty
 
 検証で分かるのは、形が合うかどうかだけです。潮位の 182 が正しいかは、分かりません。
 
-#### Claude の構造化出力とは別のもの {#not-structured-outputs}
+#### Claude Code と Agent SDK での扱い {#structured-content-support}
 
-- **`structuredContent`**：**MCP サーバーのコード**が作る、ツールの結果です。
-- **構造化出力（`output_config.format`）**：**Claude が書く答え**を、スキーマに合わせる機能です。説明は、[分野 2 の「構造化出力」](./developer-2-integration#structured-output)にあります。
+`structuredContent` を返しても、Claude に何が届くかは、つなぐ側で変わります。
 
-名前は似ていますが、片方を設定しても、もう片方の形は決まりません。
+- **Claude Code**：MCP サーバーが返した `structuredContent` を受け取れます。
+- **Agent SDK の TypeScript の `tool()`**：`structuredContent` を返せます。**そのとき、`content` の文章は Claude に届きません。** 届くのは、`structuredContent` の JSON と、`content` の画像とリソースです。Claude に読ませたい説明は、JSON の項目に入れます。
+- **Agent SDK の Python の `@tool`**：`structuredContent` を渡せません。渡るのは `content` と `is_error` だけです。必要なら、独立した MCP サーバーとして作り、つなぎます。
+
+#### 名前の似た 3 つを見分ける {#similar-structured-names}
+
+- **`output_config.format`**：**Claude が書く答え**の形を指定します。Messages API のリクエストに書きます。
+- **`structured_output`**：**Agent SDK と `claude -p` の結果**が入る場所です。検証を通った、エージェントの最後の答えが入ります。
+- **`structuredContent`**：**MCP サーバーのツールの結果**が入る場所です。作るのは Claude ではなく、サーバーのコードです。
+
+どれか 1 つを設定しても、ほかの形は決まりません。はじめの 2 つが何を保証するかは、[分野 2 の「形の指定は、どこまで結果を保証するか」](./developer-2-integration#schema-guarantee)にあります。
 
 ### 通信方法の選び方
 
@@ -1001,7 +1022,7 @@ response = client.messages.create(
 - Claude は頼むだけで、実行するのは自分のコードか Anthropic。検査と承認は、実行する側で行う。
 - 多くの照会や大きな結果は、コードから呼ばせると、Claude が読む前に絞り込める。ツールを実行するのは、自分のアプリのまま。
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
-- `outputSchema` を宣言したら、合う形の `structuredContent` を必ず返す。同じ JSON を `content` にも入れる。
+- `outputSchema` を宣言したら、合う形の `structuredContent` を必ず返す。同じ JSON を `content` にも入れる。検証しない相手には違反も通るので、1 つの型から宣言と結果を作らせる。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
 - スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
@@ -1015,10 +1036,11 @@ response = client.messages.create(
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
 - [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）
+- [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools#return-structured-data)（`structuredContent` を返せる言語と、Claude に届くもの）、[Changelog（Claude Code Docs）](https://code.claude.com/docs/en/changelog)（Claude Code が `structuredContent` に対応したこと）
 - [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない |
-| 確かめていない内容 | 「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
