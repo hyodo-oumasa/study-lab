@@ -298,6 +298,134 @@ Manual モードで、動く前に確認が出るかどうかは、ツールの�
 | 認証情報 | エージェントに見せない。外側のプロキシが、通信に付ける |
 | 操作 | 「何でもできる SQL」ではなく、「注文を 1 件調べる」のように、狭いツールにする |
 
+### コンテナには、必要なフォルダーだけを渡す {#container-mounts}
+
+エージェントをコンテナの中で動かすときは、**渡すフォルダーで、触れる範囲が決まります。** 表の「ファイル」の行を、Docker の場合で見ます。
+
+#### 先に知っておく言葉 {#container-terms}
+
+- **コンテナ**：プログラムを、ほかから切り離して動かす環境です。中からは、専用のファイルの一覧と、専用のネットワークが見えます。**Docker** は、コンテナを作って動かすソフトウェアです。[コード実行ツールのコンテナ](./developer-glossary#container)は Anthropic の側にありますが、ここで扱うのは、自分で動かすコンテナです。
+- **ホスト**：コンテナを動かしている、元のコンピューターです。
+- **マウント**：ホストのフォルダーを、コンテナの中の場所につなぐことです。写しではなく、同じファイルです。中で書き換えると、ホストのファイルも変わります。
+- **`docker run`**：コンテナを作って動かすコマンドです。最後に、元になる**イメージ**（プログラムと必要なファイルをまとめたもの）の名前を書きます。
+- **`-v ホスト側:コンテナ側`**：マウントの指定です。何も付けなければ、読み書きできます。
+- **`:ro`**：`-v` の最後に付けると、読み取り専用（read-only）になります。
+- **`--network none`**：コンテナを、外のネットワークから切り離します。
+
+#### 直す前と、直した後 {#container-before-after}
+
+毎日の天気の記録を読み、月ごとのまとめを書き出すエージェントを例にします。要るのは、記録のフォルダー `weather/logs` と、書き出す場所 `weather/report` の 2 つです。
+
+**直す前**は、ホームフォルダーを丸ごと渡しています。
+
+<figure class="fig" id="fig-mount-home" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 252" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-mount-home-title">
+<title id="fig-mount-home-title">直す前。ホストのホームフォルダーを丸ごと、コンテナの /workspace に、読み書きできる形で渡す。weather/logs と weather/report のほかに、.ssh の鍵とほかの書類も、コンテナの中に見えて、書き換えられる。</title>
+<rect class="fig-box" x="4" y="4" width="152" height="244" rx="8"/><text class="fig-th" x="80" y="24" text-anchor="middle" dominant-baseline="central">ホスト</text><text class="fig-ts" x="80" y="46" text-anchor="middle" dominant-baseline="central">ホームフォルダー</text>
+<rect class="fig-box" x="212" y="4" width="144" height="244" rx="8"/><text class="fig-th" x="284" y="24" text-anchor="middle" dominant-baseline="central">コンテナ</text>
+<text class="fig-ts" x="284" y="46" text-anchor="middle" dominant-baseline="central">/workspace</text>
+<g class="fig-teal"><rect x="14" y="70" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="87" text-anchor="middle" dominant-baseline="central">weather/logs</text></g>
+<g class="fig-teal"><rect x="222" y="70" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="87" text-anchor="middle" dominant-baseline="central">weather/logs</text></g>
+<g class="fig-teal"><rect x="14" y="112" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="129" text-anchor="middle" dominant-baseline="central">weather/report</text></g>
+<g class="fig-teal"><rect x="222" y="112" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="129" text-anchor="middle" dominant-baseline="central">weather/report</text></g>
+<g class="fig-amber"><rect x="14" y="154" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="171" text-anchor="middle" dominant-baseline="central">.ssh（鍵）</text></g>
+<g class="fig-amber"><rect x="222" y="154" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="171" text-anchor="middle" dominant-baseline="central">.ssh（鍵）</text></g>
+<g class="fig-amber"><rect x="14" y="196" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="213" text-anchor="middle" dominant-baseline="central">ほかの書類</text></g>
+<g class="fig-amber"><rect x="222" y="196" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="213" text-anchor="middle" dominant-baseline="central">ほかの書類</text></g>
+<text class="fig-ts" x="184" y="128" text-anchor="middle" dominant-baseline="central">読み書き</text>
+<line class="fig-arr" x1="170" y1="146" x2="162" y2="146"/><path class="fig-head" d="M167 141 L158 146 L167 151"/>
+<line class="fig-arr" x1="170" y1="146" x2="206" y2="146"/><path class="fig-head" d="M201 141 L210 146 L201 151"/>
+</svg>
+<figcaption>図 1　直す前。仕事に要らない鍵や書類（黄色）も、コンテナの中で読み書きできる。</figcaption>
+</figure>
+
+```bash
+docker run \
+  -v /home/user:/workspace \
+  agent-image
+```
+
+記録に悪意のある指示が混ざっていて、エージェントが従うと、鍵を読むことも、書類を消すこともできます。
+
+**直した後**は、要る 2 つだけを、別々に渡します。
+
+<figure class="fig" id="fig-mount-needed" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 252" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-mount-needed-title">
+<title id="fig-mount-needed-title">直した後。weather/logs を /input に読み取り専用で渡し、weather/report を /output に読み書きできる形で渡す。.ssh の鍵とほかの書類は渡さないので、コンテナの中には存在しない。</title>
+<rect class="fig-box" x="4" y="4" width="152" height="244" rx="8"/><text class="fig-th" x="80" y="24" text-anchor="middle" dominant-baseline="central">ホスト</text><text class="fig-ts" x="80" y="46" text-anchor="middle" dominant-baseline="central">ホームフォルダー</text>
+<rect class="fig-box" x="212" y="4" width="144" height="244" rx="8"/><text class="fig-th" x="284" y="24" text-anchor="middle" dominant-baseline="central">コンテナ</text>
+<g class="fig-teal"><rect x="14" y="70" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="87" text-anchor="middle" dominant-baseline="central">weather/logs</text></g>
+<g class="fig-teal"><rect x="14" y="112" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="129" text-anchor="middle" dominant-baseline="central">weather/report</text></g>
+<g class="fig-gray"><rect x="14" y="154" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="171" text-anchor="middle" dominant-baseline="central">.ssh（鍵）</text></g>
+<g class="fig-gray"><rect x="14" y="196" width="132" height="34" rx="6"/><text class="fig-ts" x="80" y="213" text-anchor="middle" dominant-baseline="central">ほかの書類</text></g>
+<g class="fig-teal"><rect x="222" y="70" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="87" text-anchor="middle" dominant-baseline="central">/input</text></g>
+<g class="fig-teal"><rect x="222" y="112" width="124" height="34" rx="6"/><text class="fig-ts" x="284" y="129" text-anchor="middle" dominant-baseline="central">/output</text></g>
+<text class="fig-ts" x="184" y="76" text-anchor="middle" dominant-baseline="central">読む</text>
+<line class="fig-arr" x1="148" y1="90" x2="216" y2="90"/><path class="fig-head" d="M211 85 L220 90 L211 95"/>
+<text class="fig-ts" x="184" y="118" text-anchor="middle" dominant-baseline="central">書く</text>
+<line class="fig-arr" x1="220" y1="132" x2="152" y2="132"/><path class="fig-head" d="M157 127 L148 132 L157 137"/>
+<text class="fig-ts" x="284" y="182" text-anchor="middle" dominant-baseline="central">鍵と書類は</text>
+<text class="fig-ts" x="284" y="200" text-anchor="middle" dominant-baseline="central">中に存在しない</text>
+</svg>
+<figcaption>図 2　直した後。渡すのは、読む記録と、書き出す場所だけ。</figcaption>
+</figure>
+
+```bash
+docker run \
+  -v /home/user/weather/logs:/input:ro \
+  -v /home/user/weather/report:/output \
+  agent-image
+```
+
+- **1 つ目の `-v`**：記録を、`/input` に読み取り専用で渡します。コンテナの中からは、元の記録を書き換えられません。
+- **2 つ目の `-v`**：書き出す場所を、`/output` に渡します。`:ro` がないので、書き込めます。
+
+#### なぜ、これが強いのか {#container-why}
+
+**渡していないファイルは、コンテナの中に存在しません。** 鍵を読もうとしても、開くファイルがありません。エージェントがだまされたかどうかに、結果が左右されません。どのツールで開こうとしても同じです。
+
+:::warning 隔離は、完全ではない
+コンテナは、ホストと同じカーネル（OS の中心のプログラム）を使います。カーネルに弱点があると、外に出られるおそれがあります。信頼できないコードを動かすなら、gVisor や仮想マシンのような、より強い隔離も検討します。
+:::
+
+#### これだけでは足りない対策 {#container-not-enough}
+
+次の 3 つは、どれも役に立ちます。ただし、**ホームフォルダーを丸ごと渡したままでは、代わりになりません。** 渡す範囲を絞ったうえで、重ねます。
+
+- **`Read` の deny**：`Read(~/.ssh/**)` のように、読ませないパスを挙げます。
+  - 足りない理由：止まるのは、挙げたパスだけです。Python などのスクリプトが自分でファイルを開くと、この規則では止まりません。
+- **`--cap-drop ALL` と `--read-only`**：前者は、コンテナから管理者用の細かい権限を外します。後者は、コンテナ自身のファイルを、書き換えられなくします。
+  - 足りない理由：固めるのは、コンテナ自体です。読み書きできる形でマウントしたフォルダーは、`--read-only` を付けても書き換えられます。
+- **別のモデルで、入力を事前に調べる**：悪意のある指示が入っていないかを、先に判定させます。
+  - 足りない理由：判定するのもモデルなので、見逃しが残ります。
+
+重ねると、次の形になります。
+
+```bash
+docker run \
+  --cap-drop ALL \
+  --read-only \
+  --tmpfs /tmp \
+  --network none \
+  -v /home/user/weather/logs:/input:ro \
+  -v /home/user/weather/report:/output \
+  -v /var/run/proxy.sock:/var/run/proxy.sock:ro \
+  agent-image
+```
+
+`--tmpfs /tmp` は、止めると消える、一時的な書き込み場所を作ります。`--read-only` でも、作業用のファイルを置けるようにするためです。
+
+#### 渡すときの注意 {#container-cautions}
+
+- **読み取り専用でも、読むことはできます。** 渡すフォルダーの中に `.env` や鍵のファイルがあれば、エージェントに見えます。渡す前に除くか、要るファイルだけを別のフォルダーに写して渡します。
+- **`--network none` では、Claude API にもつながりません。** エージェントは Claude を呼べなくなるので、通り道を 1 つだけ作ります。
+  - ホストの側で、プロキシ（通信を中継するプログラム）を動かします。
+  - プロキシの **Unix ソケット**（同じコンピューターの中のプログラムどうしが通信するための、ファイルの形をした窓口）を、`-v` で渡します。上の例の `proxy.sock` です。
+  - `ANTHROPIC_BASE_URL` に `localhost` のポートを書くなら、コンテナの中で、そのポートからソケットへ中継します。
+  - プロキシで、つなぐ相手を絞り、API キーを付け、通信を記録できます。キーは、コンテナに入れずに済みます。
+
+**試験との関係**：試験ガイドには、Docker やコンテナという言葉は出てきません。当てはまるのは、「決定論的なガードレールと最小権限」の考え方です。オプションの名前を覚えるより、「モデルの判断に頼らず、触れられる範囲を先に絞る」を押さえます。
+
 ### 試験での見分け方
 
 1. 「必ず」「絶対に」「規則として」とあれば、プロンプトではなく、コードで守る選択肢。
@@ -305,6 +433,7 @@ Manual モードで、動く前に確認が出るかどうかは、ツールの�
 3. 権限を外せるなら、確認を足すより先に外す。
 4. 1 つの対策だけでなく、種類の違う守りを重ねている選択肢を選ぶ。
 5. 「設定したのに、外に書かれた」→ どの道で書いたかを見る。`Write` や `Edit` なら `blockWritesOutsideWorkingDirectories`、シェルコマンドならサンドボックス、MCP のツールならその deny（[どの設定が、どのツールに効くか](#which-setting-which-tool)）。
+6. 「広く渡して、あとから禁止を足す」より、「要るものだけを渡す」（[コンテナには、必要なフォルダーだけを渡す](#container-mounts)）。
 
 ### 紛らわしいもの
 
@@ -383,7 +512,7 @@ Files API で保存したファイルは、ワークスペースに属します�
 <line class="fig-arr" x1="260" y1="365" x2="430" y2="365"/><path class="fig-head" d="M424 360 L433 365 L424 370"/><text class="fig-ts" x="345" y="354" text-anchor="middle" dominant-baseline="central">使える</text>
 <text class="fig-ts" x="340" y="303" text-anchor="middle" dominant-baseline="central">キー C で本番用のファイルを指定すると、404（見つからない）</text>
 </svg>
-<figcaption>図 1　キーだけを分けると、どのキーでも同じファイルを使える。ワークスペースも分けると、別のワークスペースのファイルは使えない。</figcaption>
+<figcaption>図 3　キーだけを分けると、どのキーでも同じファイルを使える。ワークスペースも分けると、別のワークスペースのファイルは使えない。</figcaption>
 </figure>
 
 #### キーだけを分ける
@@ -630,12 +759,29 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="8"
+  question="合唱の楽譜のファイルを読み、曲ごとの音域の一覧を書き出すエージェントを、コンテナで動かしています。今は、ホームフォルダーを丸ごと、読み書きできる形で渡しています。楽譜に悪意のある指示が混ざっていても、ほかのファイルを読まれず、楽譜も書き換えられないようにします。最も確実な方法はどれですか。"
+  :choices="['Read の deny に、鍵や書類のパスを挙げる', '楽譜のフォルダーだけを読み取り専用で渡し、一覧の書き出し先は別のフォルダーを渡す', 'ホームフォルダーの渡し方は変えずに、--cap-drop ALL と --read-only を付ける', '楽譜を別のモデルで調べ、怪しいものを除いてから渡す']"
+  answer="B"
+>
+
+触れられる範囲を、モデルの判断と関係なく決める方法を選びます。
+
+- **A（誤り）**：挙げ忘れたパスは止まりません。スクリプトが自分でファイルを開く道も残ります。楽譜の書き換えも防げません。
+- **B（正解）**：ほかのファイルは、コンテナの中に存在しません。楽譜は、読み取り専用なので書き換えられません。
+- **C（誤り）**：固めるのは、コンテナ自体です。読み書きできる形で渡したホームフォルダーは、そのまま読み書きできます。
+- **D（誤り）**：重ねる対策としては役に立ちます。ただし、見逃した指示にエージェントが従うと、ホームフォルダー全体に触れられます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - だまされることを前提に、被害が出ない仕組みを Claude の外に作る。
 - 信頼できない内容は、`tool_result` に、データとして入れる。読む、秘密に触れる、外に送る、の 3 つがそろわないようにする。
 - 必ず守ることは、フック、拒否の規則、権限、サンドボックスで守る。止めるのは、実行の前。フックは終了コード 2 か `deny`。
 - 設定ごとに、効くツールが違う。作業ディレクトリの外への書き込みは、ファイル編集ツールを `blockWritesOutsideWorkingDirectories` で、シェルコマンドをサンドボックスで止める。MCP サーバーとフックには、どちらも効かない。
+- コンテナで動かすなら、要るフォルダーだけを渡す。読むだけなら読み取り専用にする。渡していないファイルは、中に存在しない。
 - キーはサーバーに置き、ワークスペースと期限で範囲を狭くする。Admin キーは管理だけ。漏れたら、まず止める。
 
 ## 確認の記録
@@ -643,7 +789,8 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 7 の出題目標
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（2 つの脅威、データとしての渡し方、検査役と `refusal`）
 - [Reduce prompt leak（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-prompt-leak)
-- [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー）
+- [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー、コンテナのオプション、読み取り専用のマウント、Unix ソケット）
+- [Bind mounts（Docker Docs）](https://docs.docker.com/engine/storage/bind-mounts/) と [docker container run（Docker Docs）](https://docs.docker.com/reference/cli/docker/container/run/)（`-v` の書き方と既定の読み書き、`--read-only` の範囲）
 - [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)（確認の順番、`allowed_tools` の意味、`Bash(rm *)` の範囲）
 - [Configure permissions（Claude Code Docs、Claude Code の設定）](https://code.claude.com/docs/en/permissions)（ツールの種類と確認の要否、規則の順番、`Edit(パス)` の範囲、MCP サーバーのファイル）、[Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)（deny と allow が効くモード）、[All settings（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories)（作業ディレクトリの外を断る 2 つの設定、サンドボックスの設定）
 - [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（ファイル編集ツールの働きと入力、`--tools`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--allowedTools` と `--disallowedTools`）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
@@ -655,5 +802,5 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、「コンテナには、必要なフォルダーだけを渡す」の `docker run` の例も、動かしていない |
 | 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
