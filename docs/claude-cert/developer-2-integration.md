@@ -520,7 +520,7 @@ Claude の答え:
 
 構造化出力で使えるのは、JSON Schema の一部だけです。使えない書き方を入れると、Claude が動く前に 400 エラーになります。`properties`、`required`、`anyOf` などの意味は、[用語集の「データの形を決める」](./developer-glossary#json-schema)にあります。
 
-##### 3 つに分けて覚える
+##### 3 つに分けて覚える {#schema-three-kinds}
 
 | 扱い | 書き方 |
 |---|---|
@@ -568,7 +568,92 @@ Claude の答え:
 
 **SDK の補助の機能**の多くは、使えない制約をスキーマから外し、その内容を `description` に移してから送ります。応答を検査する補助の機能なら、返ってきた値を、元の制約とも照らし合わせます。Java の SDK は書き換えず、使えない制約があると、送る前にエラーにします。
 
-##### 値がないこともある項目
+##### 日付の書き方をそろえる {#date-format}
+
+古い写真の裏書きから、撮影した日を取り出すとします。裏書きには、「昭和62年4月5日」「1987.4.5」のように、いろいろな書き方があります。
+
+`"type": "string"` だけでは、**どの書き方の文字列でも、スキーマに合います。** `"format": "date"` を足すと、`1987-04-05` のような、年-月-日（YYYY-MM-DD）の形にそろいます。
+
+これは、Messages API の `output_config.format` に渡すスキーマの話です。Agent SDK と Claude Code では、`format` を書いても形は守られません（[同じ `format` でも、守られ方が違う](#format-enforcement)）。
+
+直す前：
+
+```json
+"taken_on": { "type": "string" }
+```
+
+直した後：
+
+```json
+"taken_on": {
+  "type": ["string", "null"],
+  "format": "date",
+  "description": "写真を撮影した日。現像した日や、贈った日ではない。和暦は西暦に直す。撮影した日が書かれていなければ null"
+}
+```
+
+決めたいことごとに、書く場所を分けます。
+
+- **形**：`format` に書きます。
+- **意味**：`description` に書きます。どの日付を取るか、和暦をどう直すかは、`format` では伝わりません。
+- **値の正しさ**：自分のコードで確かめます。形が合っていても、読み違えた日付かもしれません。
+- **書かれていないとき**：`null` を許し、`required` に残します。理由は、次の[値がないこともある項目](#optional-values)にあります。
+
+**存在しない日付にも気をつけます。** `2025-02-30` は、形だけなら YYYY-MM-DD です。`format` がこのような日付まで防ぐとは、確かめた範囲の公式ドキュメントには書かれていません。そこで、受け取ったあとに、コードで日付に直します。
+
+```python
+import json
+from datetime import date
+
+import anthropic
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "taken_on": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": (
+                "写真を撮影した日。現像した日や、贈った日ではない。"
+                "和暦は西暦に直す。撮影した日が書かれていなければ null"
+            ),
+        }
+    },
+    "required": ["taken_on"],
+    "additionalProperties": False,
+}
+
+
+def read_taken_on(client, note):
+    response = client.messages.create(
+        model="claude-opus-5-6",
+        max_tokens=4000,
+        messages=[
+            {
+                "role": "user",
+                "content": f"写真の裏書きから、撮影した日を取り出してください。\n\n{note}",
+            }
+        ],
+        output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+    )
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"最後まで答えていません: {response.stop_reason}")
+
+    text = next(b.text for b in response.content if b.type == "text")
+    value = json.loads(text)["taken_on"]
+    return None if value is None else date.fromisoformat(value)
+```
+
+- **`stop_reason` を確かめる**：`max_tokens` などで途中で終わると、JSON が最後まで書かれていないことがあります。読む前に止めます。
+- **`json.loads`**：文字列の JSON を、Python の辞書に直します。
+- **`date.fromisoformat`**：文字列を日付に直します。`2025-02-30` のように存在しない日付なら、`ValueError` になります。
+- **`None` を先に分ける**：書かれていなかったときは、日付に直さず、そのまま返します。
+
+`ValueError` になった裏書きは、人が見直すものとして分けておきます。
+
+`format` は守られる決まりですが、`maxLength` のように、受け付けるだけで守らせない決まりもあります（[3 つに分けて覚える](#schema-three-kinds)）。
+
+##### 値がないこともある項目 {#optional-values}
 
 修理の受付のメールから、機器の名前とエラー番号を取り出すとします。エラー番号は、書かれていないこともあります。
 
@@ -639,6 +724,104 @@ Claude の答え:
 
 ツールの `input_schema` も、`strict: true` を付けると、同じ規則で調べられます。付けずに動いていたツールに `strict: true` を足すと、`minimum` や `nullable` のために 400 になることがあります。MCP サーバーから受け取ったスキーマを、そのまま厳格なツールとして送るときも同じです。
 
+#### 形の指定は、どこまで結果を保証するか {#schema-guarantee}
+
+JSON の形は、Messages API、Agent SDK、Claude Code のどれでも指定できます。ただし、**形を守らせる方法と、失敗の伝わり方が違います。** どれも、値が正しいことまでは保証しません。
+
+間に Claude Code が入るかどうかで、形を守る場所が変わります。
+
+<figure class="fig" id="fig-schema-layers" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 586" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-schema-layers-title">
+<title id="fig-schema-layers-title">形を守る場所の違い。Messages API では、自分のアプリが Claude API を直接呼び、API が、Claude が書いている間に形を守らせる。Agent SDK と claude -p では、間に Claude Code が入り、ツールの実行とくり返しを受け持ち、できた JSON を検証して、合わなければやり直させる。Claude Code が Claude API を何度も呼ぶ</title>
+<text class="fig-th" x="8" y="14" text-anchor="start" dominant-baseline="central">1. Messages API</text>
+<g class="fig-purple"><rect x="8" y="30" width="344" height="68" rx="8"/><text class="fig-th" x="180.0" y="48" text-anchor="middle" dominant-baseline="central">自分のアプリ</text><text class="fig-ts" x="180.0" y="67" text-anchor="middle" dominant-baseline="central">ツールの実行と、くり返しを書く</text><text class="fig-ts" x="180.0" y="86" text-anchor="middle" dominant-baseline="central">stop_reason を確かめて、JSON を読む</text></g>
+<line class="fig-arr" x1="24" y1="98" x2="24" y2="132"/><path class="fig-head" d="M19 129 L24 137 L29 129"/><text class="fig-ts" x="34" y="118" text-anchor="start" dominant-baseline="central">output_config.format</text>
+<line class="fig-arr" x1="336" y1="138" x2="336" y2="104"/><path class="fig-head" d="M331 107 L336 99 L341 107"/><text class="fig-ts" x="326" y="118" text-anchor="end" dominant-baseline="central">JSON の文章</text>
+<g class="fig-teal"><rect x="8" y="138" width="344" height="88" rx="8"/><text class="fig-th" x="180.0" y="156" text-anchor="middle" dominant-baseline="central">Claude API</text><text class="fig-ts" x="180.0" y="175" text-anchor="middle" dominant-baseline="central">Claude が答えを書く</text></g>
+<g class="fig-amber"><rect x="30" y="188" width="300" height="28" rx="6"/><text class="fig-ts" x="180" y="202" text-anchor="middle" dominant-baseline="central">書いている間に、形を守らせる</text></g>
+<text class="fig-th" x="8" y="258" text-anchor="start" dominant-baseline="central">2. Agent SDK と Claude Code</text>
+<g class="fig-purple"><rect x="8" y="274" width="168" height="68" rx="8"/><text class="fig-th" x="92.0" y="292" text-anchor="middle" dominant-baseline="central">自分のアプリ</text><text class="fig-ts" x="92.0" y="311" text-anchor="middle" dominant-baseline="central">Agent SDK</text><text class="fig-ts" x="92.0" y="330" text-anchor="middle" dominant-baseline="central">output_format</text></g>
+<g class="fig-purple"><rect x="184" y="274" width="168" height="68" rx="8"/><text class="fig-th" x="268.0" y="292" text-anchor="middle" dominant-baseline="central">ターミナル</text><text class="fig-ts" x="268.0" y="311" text-anchor="middle" dominant-baseline="central">claude -p</text><text class="fig-ts" x="268.0" y="330" text-anchor="middle" dominant-baseline="central">--json-schema</text></g>
+<line class="fig-arr" x1="24" y1="342" x2="24" y2="376"/><path class="fig-head" d="M19 373 L24 381 L29 373"/><text class="fig-ts" x="34" y="362" text-anchor="start" dominant-baseline="central">依頼とスキーマ</text>
+<line class="fig-arr" x1="336" y1="382" x2="336" y2="348"/><path class="fig-head" d="M331 351 L336 343 L341 351"/><text class="fig-ts" x="326" y="362" text-anchor="end" dominant-baseline="central">structured_output</text>
+<g class="fig-gray"><rect x="8" y="382" width="344" height="108" rx="8"/><text class="fig-th" x="180.0" y="400" text-anchor="middle" dominant-baseline="central">Claude Code（別のプロセス）</text><text class="fig-ts" x="180.0" y="419" text-anchor="middle" dominant-baseline="central">ツールを実行し、終わるまでくり返す</text><text class="fig-ts" x="180.0" y="438" text-anchor="middle" dominant-baseline="central">合わない JSON は、やり直させる</text></g>
+<g class="fig-amber"><rect x="30" y="452" width="300" height="28" rx="6"/><text class="fig-ts" x="180" y="466" text-anchor="middle" dominant-baseline="central">できた JSON を検証する</text></g>
+<line class="fig-arr" x1="24" y1="490" x2="24" y2="524"/><path class="fig-head" d="M19 521 L24 529 L29 521"/><text class="fig-ts" x="34" y="510" text-anchor="start" dominant-baseline="central">何度も呼ぶ</text>
+<line class="fig-arr" x1="336" y1="530" x2="336" y2="496"/><path class="fig-head" d="M331 499 L336 491 L341 499"/><text class="fig-ts" x="326" y="510" text-anchor="end" dominant-baseline="central">答え、ツールの呼び出し</text>
+<g class="fig-teal"><rect x="8" y="530" width="344" height="48" rx="8"/><text class="fig-th" x="180.0" y="548" text-anchor="middle" dominant-baseline="central">Claude API</text><text class="fig-ts" x="180.0" y="567" text-anchor="middle" dominant-baseline="central">Claude が、次にすることや答えを書く</text></g>
+</svg>
+<figcaption>図 2　形を守る場所の違い。黄色が、形を守るところ。紫は使う側、灰色は Claude Code、緑は API。</figcaption>
+</figure>
+
+- **Messages API**：自分のアプリが、Claude API を直接呼びます。ツールの実行とくり返しは自分で書くか、SDK のツールランナー（tool runner。ツールの実行とくり返しを代わりに行う、ベータの機能）に任せます。
+- **Agent SDK**：`claude` の CLI を、**別のプロセスとして起動する**ライブラリです。`claude -p` と同じ Claude Code が間に入り、ツールの実行、くり返し、JSON の検証とやり直しを受け持ちます。Claude API を呼ぶのも、Claude Code です。
+
+##### Messages API：書くときに守らせる {#guarantee-messages-api}
+
+`output_config.format` にスキーマを渡すと、API が、Claude が答えを書くときに形を守らせます。
+
+**JSON として読むのは、`stop_reason` が `end_turn` のときだけです。** ほかの終わり方では、スキーマに合わないことがあります。
+
+- **`max_tokens`**：上限で切れています。JSON が途中までのことがあります。
+- **`refusal`**：Claude が断りました。断る文章は、スキーマより優先されます。
+- **`schema_enforcement_failed`**：まれに、形を守らせきれなかったときの値です。Claude 5.5 より後のモデルで返ることがあります。
+
+##### Agent SDK：できたものを検証し、やり直させる {#guarantee-agent-sdk}
+
+`output_format`（TypeScript では `outputFormat`）にスキーマを渡します。SDK は、できた JSON をスキーマと照らし合わせ、合わなければ、エージェントにやり直させます。合ったものは、結果のメッセージの `structured_output` に入ります。MCP のツールの結果に入る `structuredContent` とは、別のものです（[名前の似た 3 つを見分ける](./developer-8-tools-mcp#similar-structured-names)）。
+
+やり直しには上限があります。合うものがないまま上限に達すると、`subtype` が `error_max_structured_output_retries` になります。
+
+**`subtype` が `success` でも、それだけでは成功と決めません。** 次のどちらかなら、失敗として扱います。
+
+- `is_error` が `true`（最後のリクエストが API のエラーや拒否で終わったときなど）
+- `structured_output` がない
+
+```python
+def read_result(message):
+    """Agent SDK の結果のメッセージから、検証済みの値を取り出す。"""
+    if message.subtype == "error_max_structured_output_retries":
+        raise RuntimeError("スキーマに合う JSON ができませんでした")
+    if (
+        message.subtype != "success"
+        or message.is_error
+        or message.structured_output is None
+    ):
+        raise RuntimeError(f"結果を使えません: {message.subtype}")
+    return message.structured_output
+```
+
+##### Claude Code：項目があるかを確かめる {#guarantee-claude-code}
+
+`claude -p` に、`--output-format json` と `--json-schema` を一緒に付けます。形を決めた答えは、`structured_output` に入ります。
+
+```bash
+claude -p "README.md から、題名と、最後に更新した日を取り出して" \
+  --output-format json \
+  --json-schema '{"type":"object","properties":{"title":{"type":"string"},"updated_on":{"type":["string","null"],"format":"date"}},"required":["title","updated_on"]}'
+```
+
+Claude が断ったときなど、合う出力がないまま終わると、**`structured_output` の項目そのものがありません。** スクリプトでは、使う前に項目があるかを確かめます。
+
+##### 同じ `format` でも、守られ方が違う {#format-enforcement}
+
+`"format": "date"` や `"format": "email"` は、渡す場所で扱いが変わります。
+
+- **Messages API**：対応している `format` なら、形を守らせます。
+- **Agent SDK と Claude Code**：受け付けますが、**注釈（説明のための情報）として扱うだけで、守らせません。**
+
+上の `claude -p` の例では、`updated_on` が「12月5日」でも検証を通ることになります。Agent SDK と Claude Code では、日付の形も `description` に書いて伝え、受け取ったあとに自分のコードで確かめます。
+
+##### 値の正しさは、どれも保証しない {#values-not-guaranteed}
+
+形が合っていても、次の誤りは残ります。
+
+- 読み間違えた数字や日付
+- 別の項目の値
+- 元の文章にないのに、作られた値
+
+値がないこともある項目は `null` を許し、受け取った値は、自分のコードで元の資料や決まりと照らし合わせます。
+
 #### `null` で「値がない」を受け取る例を動かす {#run-null-example}
 
 電話番号が書かれていない文章から、名前と電話番号を取り出させます。確かめることは 1 つです。**`phone` を `required` に残し、型を `["string", "null"]` にすると、値がなくても `phone` の項目は残ります。**
@@ -669,7 +852,7 @@ Claude の答え:
 <line class="fig-arr" x1="180" y1="390" x2="180" y2="400"/><path class="fig-head" d="M175 397 L180 405 L185 397"/>
 <g class="fig-teal"><rect x="20" y="406" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="422" text-anchor="middle" dominant-baseline="central">Claude（claude-haiku-4-5）</text><text class="fig-ts" x="180" y="440" text-anchor="middle" dominant-baseline="central">文章を読んで、返答を作る</text></g>
 </svg>
-<figcaption>図 2　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
+<figcaption>図 3　システム構造。スキーマを守らせるのは API の側、返ってきた JSON を使うのは <code>json1.py</code> の側。</figcaption>
 </figure>
 
 文章とスキーマは、1 回のリクエストで一緒に送ります。返ってくるのは辞書ではなく、JSON の形をした**文字列**です。
@@ -776,7 +959,7 @@ phone の値: None
 <line class="fig-arr" x1="180" y1="396" x2="180" y2="410"/><path class="fig-head" d="M175 407 L180 415 L185 407"/>
 <g class="fig-purple"><rect x="20" y="416" width="320" height="48" rx="8"/><text class="fig-th" x="180" y="432" text-anchor="middle" dominant-baseline="central">7. data["phone"] を読む</text><text class="fig-ts" x="180" y="450" text-anchor="middle" dominant-baseline="central">json1.py。None なら、値がないと分かる</text></g>
 </svg>
-<figcaption>図 3　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
+<figcaption>図 4　処理の流れ。紫は自分のパソコンの側、緑は API の側。灰色は、本番で足す処理。</figcaption>
 </figure>
 
 `json1.py` は、停止理由を表示するだけで、分岐していません。断りや、トークンの上限で応答が途中で終わると、JSON として読めないことがあります。公式ドキュメントは、解析の前に停止理由を確かめるように勧めています。本番では、`print("停止理由:", …)` の次に、次の処理を足します。
@@ -928,7 +1111,7 @@ python json3.py
 <g class="fig-amber"><rect x="70" y="396" width="276" height="48" rx="8"/><text class="fig-th" x="208" y="412" text-anchor="middle" dominant-baseline="central">json2.py は、ここで失敗</text><text class="fig-ts" x="208" y="430" text-anchor="middle" dominant-baseline="central">KeyError。API の呼び出しは成功している</text></g>
 <line class="fig-arr" x1="50" y1="386" x2="50" y2="420"/><line class="fig-arr" x1="50" y1="420" x2="64" y2="420"/><path class="fig-head" d="M61 415 L69 420 L61 425"/>
 </svg>
-<figcaption>図 4　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
+<figcaption>図 5　2 つの実行が失敗した場所。紫は自分のパソコンの側、緑は API の側、黄色は失敗。</figcaption>
 </figure>
 
 - **`json3.py`**：API が、リクエストを受け付けませんでした。Claude は返答を作っていません。直すのは、送ったスキーマです。
@@ -995,6 +1178,7 @@ phone の値: None
 2. 「利用者が待っている」「対話の中で」とあれば、バッチは外す。「翌朝まで」「夜間に」とあれば、バッチを選ぶ。
 3. 「200 が返っているのに、内容がおかしい」とあれば、`stop_reason` を読んでいないことを疑う。
 4. 「最初のブロックを読む」というコードがあれば、思考のブロックを文章と取り違えている可能性を疑う。
+5. 形を指定したのに結果が使えないときは、どこで指定したかを見る。Messages API なら `stop_reason`、Agent SDK なら `subtype` と `is_error` と `structured_output`、Claude Code なら `structured_output` があるか（[形の指定は、どこまで結果を保証するか](#schema-guarantee)）。
 
 ### 紛らわしいもの
 
@@ -1166,7 +1350,7 @@ Python 3.13 で動かした出力です。
 
 CI の列は、「CI の機械には、リポジトリを取り出したものしかない」ことから、このサイトで整理したものです。
 
-「手元では動くのに、CI で許可を求められて失敗する」なら、許可のルールが手元だけのファイルにあります。コミットする `.claude/settings.json` に移すか、CI のコマンドで `--allowedTools` を渡します。
+「手元では動くのに、CI で許可を求められて失敗する」なら、許可のルールが手元だけのファイルにあります。CI のコマンドで、`--allowedTools` を渡します。コミットする `.claude/settings.json` に移すだけでは、足りないことがあります。ファイルは届いても、信頼していないフォルダーの `claude -p` では、その `allow` が使われないからです（[気をつけること](#managed-rules-cautions)）。
 
 ### `CLAUDE.md` と `settings.json` の使い分け
 
@@ -1174,6 +1358,105 @@ CI の列は、「CI の機械には、リポジトリを取り出したもの�
 - **`settings.json`**：Claude Code が実行する設定。許可と拒否、フック、環境変数、モデル。仕組みとして働く。
 
 詳しくは、[Architect 分野 3](./architect-3-claude-code) の「CLAUDE.md に残すものと、設定へ移すもの」にあります。
+
+### 設定が重なったとき、上書きされる項目と、合わさる項目 {#settings-merge}
+
+同じ項目を、2 つの層の設定ファイルに書いたとき、どうなるかは項目の種類で決まります。層の順番は、[分野 3 の「CLAUDE.md と設定の優先順位」](./developer-3-claude-code#claude-md-と設定の優先順位)にあります。
+
+- **値が 1 つの項目**（`model` など）：優先順位の高い層の値だけが使われます。
+- **一覧の項目**（`permissions.allow` など）：**全部の層の一覧が合わさります。** 上の層に書いても、下の層の分は消えません。
+
+#### 2 つの層に書いた例 {#settings-merge-example}
+
+自分の設定（`~/.claude/settings.json`）：
+
+```json
+{
+  "model": "opus",
+  "permissions": {
+    "allow": ["Bash(npm run lint)"]
+  }
+}
+```
+
+プロジェクトの設定（`.claude/settings.json`）。こちらの層が上です：
+
+```json
+{
+  "model": "sonnet",
+  "permissions": {
+    "allow": ["Bash(npm run test)"]
+  }
+}
+```
+
+このプロジェクトで使われる設定は、次のようになります。
+
+```json
+{
+  "model": "sonnet",
+  "permissions": {
+    "allow": ["Bash(npm run lint)", "Bash(npm run test)"]
+  }
+}
+```
+
+- **`model`**：値は 1 つなので、上の層の `sonnet` だけが残ります。
+- **`permissions.allow`**：一覧なので、両方のコマンドが、確認なしで通ります。
+
+**合わさり方が違う一覧もあります。** モデルに関わる項目です。
+
+- **`fallbackModel`**（代わりに使うモデルを、試す順に並べたもの）：順番に意味があるので、いちばん上の層の一覧だけを使います。
+- **`modelPicker`**（モデルを選ぶ画面に出す行）：合わさりません。いちばん上の層のものを使います。プロジェクトの設定に書いても、読まれません。
+- **`availableModels`**（選べるモデル）：管理者の設定にあれば、その一覧だけを使います。管理者の設定になければ、ほかの層の一覧が合わさります。
+- **`modelSettings`**（モデルごとの設定）：モデル 1 つずつ、どの層の値を使うかが決まります。
+
+#### 管理者のルールだけを使わせる {#managed-rules-only}
+
+一覧は合わさるので、**管理者の設定に `allow` を書いただけでは、開発者が足した `allow` も使われます。** 管理者の設定の優先順位がいちばん高くても、同じです。
+
+絞るには、管理者の設定の**最上位**に、`allowManagedPermissionRulesOnly` を書きます。`permissions` の中の項目ではありません。
+
+```json
+{
+  "allowManagedPermissionRulesOnly": true,
+  "permissions": {
+    "allow": ["Bash(npm run test)"],
+    "deny": ["Bash(git push *)"]
+  }
+}
+```
+
+開発者の設定には、次のルールがあるとします。
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm publish *)"],
+    "ask": ["Bash(git commit *)"],
+    "deny": ["Read(./.env)"]
+  }
+}
+```
+
+使われるルールは、次のように変わります。
+
+- **書く前**
+  - `allow`：`Bash(npm run test)` と `Bash(npm publish *)`
+  - `ask`：`Bash(git commit *)`
+  - `deny`：`Bash(git push *)` と `Read(./.env)`
+- **書いた後**
+  - `allow`：`Bash(npm run test)`
+  - `ask`：なし
+  - `deny`：`Bash(git push *)`
+
+#### 気をつけること {#managed-rules-cautions}
+
+- **開発者の `deny` と `ask` も、使われなくなります。** 上の例では、`.env` を読ませない規則が消えています。要るものは、管理者の設定に移します。
+- **`allow` は、「確認なしで通す」一覧です。「これ以外は禁止」という意味ではありません。** 書いた後の `npm publish` は、`allow` から外れただけです。確認が出るか、断られるか、そのまま通るかは、`ask` の規則と権限モードで決まります（[分野 3 の「権限モード」](./developer-3-claude-code#権限モード)）。禁止したいものは、`deny` に書きます。
+- **すべてを締め切るキーではありません。** コマンドの `--disallowedTools` と、そのセッションの `deny` と `ask` は、引き続き効きます。サンドボックスを使っているときは、開発者の `Edit` と `WebFetch` の `allow` が、シェルコマンドの書き込み先や通信先を広げることもあります。
+- **プロジェクトの `allow` は、フォルダーを信頼するまで使われません。** `.claude/settings.json` は、リポジトリを作った人が書いたものだからです。`deny` と `ask` は、信頼する前から効きます。
+- **`claude -p` では、信頼を確かめる画面が出ません。** 一度も信頼していないフォルダーでは、プロジェクトの `allow` は使われず、警告が標準エラー出力に出ます。
 
 ### モデルの固定
 
@@ -1257,6 +1540,7 @@ curl https://api.anthropic.com/v1/messages \
 2. 「何も変えていないのに、動作が変わった」→ 固定していないもの（モデルの別名、範囲のない依存、指定のないモデル）を探す。
 3. 「全員に、例外なく」→ 管理の設定。利用者の設定では上書きできない。
 4. 設定を直したのに効かない → 強い層に同じ項目がないかを見る。`/status` で、読み込まれた設定の元が分かる。
+5. 「管理者が許可したものだけを使わせたい」→ 管理者の設定の最上位に、`allowManagedPermissionRulesOnly`。管理者の `allow` に書くだけでは、開発者の分も合わさる（[管理者のルールだけを使わせる](#managed-rules-only)）。
 
 ### 紛らわしいもの
 
@@ -1327,7 +1611,7 @@ SDK を使えば、`stream.get_final_message()` が、イベントを 1 つの�
 <line class="fig-arr" x1="145" y1="228" x2="145" y2="256"/><path class="fig-head" d="M140 253 L145 261 L150 253"/>
 <line class="fig-arr" x1="145" y1="294" x2="145" y2="306"/><path class="fig-head" d="M140 303 L145 311 L150 303"/>
 </svg>
-<figcaption>図 5　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
+<figcaption>図 6　左が届くイベント、右が自分のコードがすること。時間は、上から下へ進む。</figcaption>
 </figure>
 
 ##### 1 つの断片は、JSON として読めない
@@ -1501,7 +1785,7 @@ if message.stop_reason == "tool_use":
 <line class="fig-arr" x1="380" y1="204" x2="380" y2="164"/><path class="fig-head" d="M375 168 L380 159 L385 168"/>
 <line class="fig-arr" x1="595" y1="204" x2="595" y2="164"/><path class="fig-head" d="M590 168 L595 159 L600 168"/>
 </svg>
-<figcaption>図 6　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
+<figcaption>図 7　既定（<code>max_retries=2</code>）で 429 が続いた場合。自分のコードに例外が届くのは、3 回の試行がすべて失敗したあと。</figcaption>
 </figure>
 
 - 途中で成功すれば、自分のコードには、ふつうの応答だけが返ります。途中の 429 は見えません。
@@ -1627,7 +1911,7 @@ def ask(messages):
 <line class="fig-arr" x1="520" y1="290" x2="456" y2="290"/><path class="fig-head" d="M461 285 L452 290 L461 295"/>
 <text class="fig-ts" x="484" y="306" text-anchor="middle" dominant-baseline="central">回答</text>
 </svg>
-<figcaption>図 7　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
+<figcaption>図 8　Files API の構成。③ で送るのは <code>file_id</code> だけで、ファイルの中身は、Anthropic の側で読み込まれる。</figcaption>
 </figure>
 
 - **Files API** は、保存、一覧、削除などの窓口です。保存すると、ファイルの ID（`file_id`）が返ります。
@@ -1660,10 +1944,10 @@ def ask(messages):
 <line class="fig-arr" x1="100" y1="376" x2="334" y2="376"/><path class="fig-head" d="M329 371 L338 376 L329 381"/>
 <text class="fig-ts" x="220" y="362" text-anchor="middle" dominant-baseline="central">不要なら、削除する</text>
 </svg>
-<figcaption>図 8　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
+<figcaption>図 9　送るのは 1 回、使うのは何回でも。時間は、上から下へ進む。</figcaption>
 </figure>
 
-次は、図 8 と同じ流れのコードです。
+次は、図 9 と同じ流れのコードです。
 
 ```python
 # 1 回だけ送り、file_id を控える
@@ -1937,14 +2221,14 @@ while True:
 <QuizQuestion
   :number="3"
   question="あるチームは、開発者の手元で claude -p を使い、依存パッケージの更新を確かめています。同じコマンドを CI に入れると、npm のコマンドが許可されずに失敗しました。調べると、許可のルールは、開発者の .claude/settings.local.json にありました。最も適切な対応はどれですか。"
-  :choices="['CLAUDE.md に「npm のコマンドは許可されている」と書く', '許可のルールを、コミットする .claude/settings.json に移す', '開発者の ~/.claude/settings.json に、同じルールを書き足す', 'CI で使うモデルを、上位のモデルに変える']"
+  :choices="['CLAUDE.md に「npm のコマンドは許可されている」と書く', 'CI のコマンドに --allowedTools を付け、許可するコマンドを渡す', '開発者の ~/.claude/settings.json に、同じルールを書き足す', 'CI で使うモデルを、上位のモデルに変える']"
   answer="B"
 >
 
-CI の機械にあるのは、リポジトリにコミットされたものだけです。
+CI の機械にあるのは、リポジトリにコミットされたものだけです。`.claude/settings.local.json` は届きません。
 
 - **A（誤り）**：`CLAUDE.md` は Claude が読む文章で、許可の仕組みは変わりません。
-- **B（正解）**：コミットした設定は、同僚と CI の両方に届きます。
+- **B（正解）**：許可が、コマンドと一緒に CI へ届きます。コミットする `.claude/settings.json` に移すだけでは、CI がそのフォルダーを信頼していないと、`allow` は使われません。
 - **C（誤り）**：これも開発者の手元だけのファイルです。
 - **D（誤り）**：モデルの力ではなく、許可の設定の問題です。
 
@@ -2090,14 +2374,63 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="天文台の見学案内のサイトを、複数の開発者が Claude Code で作っています。管理者の設定の permissions.allow には、Bash(npm run build) だけを書きました。ところが、ある開発者の手元では、自分の設定の allow に足した Bash(npm publish *) も、確認なしで動きます。許可のルールを、管理者の設定のものだけにする方法はどれですか。"
+  :choices="['管理者の設定は優先順位が最も高いので、allow をもう一度配れば、開発者の一覧は上書きされる', '管理者のルールだけを使うためのキーを、プロジェクトの .claude/settings.json に書く', '管理者のルールだけを使うためのキーを、管理者の設定の最上位に書く', '管理者の設定の permissions.allow から Bash(npm run build) を消す']"
+  answer="C"
+>
+
+`permissions.allow` は一覧の項目なので、全部の層のものが合わさります。
+
+- **A（誤り）**：上書きされるのは、値が 1 つの項目です。一覧は、何度配っても合わさります。
+- **B（誤り）**：このキーが働くのは、管理者の設定に書いたときだけです。
+- **C（正解）**：キーは `allowManagedPermissionRulesOnly` です。`true` にすると、開発者の設定の `allow` が使われなくなります。`ask` と `deny` も対象なので、要るものは管理者の設定に移します。
+- **D（誤り）**：管理者が許したコマンドに、確認が出るようになるだけです。開発者の `allow` は残ります。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="14"
+  question="家族の古い手紙から、書かれた日を取り出すプログラムを作っています。スキーマの letter_date は type が string だけです。返る値は「大正12年5月3日」「1923/5/3」「1923-05-03」のようにばらばらで、日付の順に並べられません。最も適切な直し方はどれですか。"
+  :choices="['maxLength を 10 にして、短い書き方だけにする', 'format に date を指定し、和暦は西暦に直すと description に書き、受け取った値をコードで日付に直して確かめる', 'letter_date を required から外し、書き方が違うときは省かせる', 'format に date を指定すれば日付の正しさも決まるので、確かめるコードをなくす']"
+  answer="B"
+>
+
+形、意味、値の正しさを、別々の場所で受け持ちます。
+
+- **A（誤り）**：`maxLength` は、受け付けられても守られません。守られたとしても、書き方はそろいません。
+- **B（正解）**：`format` が形をそろえ、`description` が和暦の直し方を伝え、コードが日付として正しいかを確かめます。
+- **C（誤り）**：項目が無くなることがあるだけで、書き方はそろいません。
+- **D（誤り）**：形がそろっても、日付を読み違えることはあります。存在しない日付まで防ぐとも、書かれていません。
+
+</QuizQuestion>
+
+<QuizQuestion
+  :number="15"
+  question="Agent SDK で、昆虫の観察ノートのファイルを読み、観察した日を取り出すエージェントを作りました。output_format のスキーマで、observed_on を string、format を date にしています。結果は subtype が success、is_error が false で、structured_output もありますが、observed_on が「6月の終わりごろ」になっていることがあります。最も適切な説明と対策はどれですか。"
+  :choices="['再試行の上限に達したので、上限を増やす', 'subtype が success なので値は正しい。そのまま保存する', 'Agent SDK では format は守られない。書き方を description で伝え、受け取った値をコードで日付に直して確かめる', 'format の date は使えない書き方なので、スキーマを直さない限り 400 エラーになる']"
+  answer="C"
+>
+
+- **A（誤り）**：上限に達したときの `subtype` は、`error_max_structured_output_retries` です。
+- **B（誤り）**：検証を通ったのは、文字列だという形だけです。値の正しさは保証されません。
+- **C（正解）**：Agent SDK は `format` を注釈として受け付けるだけです。Messages API で直接指定したときとは、扱いが違います。
+- **D（誤り）**：`format` を含むスキーマは受け付けられます。この例でも、結果は返っています。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
 - 並列に動かした結果は、終わった順に返ることがある。`id` と結果を一緒に扱い、並び順で組み合わせない。取り違えても、エラーにはならない。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
+- 日付の形は `format`、どの日付かは `description`、正しい日付かは自分のコードで決める。
+- 形の指定は、Messages API では書くときに守らせ、Agent SDK では検証してやり直させる。Agent SDK と Claude Code は `format` を守らせない。値の正しさは、どれも保証しない。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - 画面で選んだ設定は、リクエストに入れなければ届かない。選べる値の一覧から `system` の文を作り、毎回送る。
+- 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
@@ -2117,6 +2450,8 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
 - [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
+- [Agent SDK overview（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/overview)（ツールのくり返しをだれが受け持つか）、[Hosting the Agent SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)（`claude` の CLI を別のプロセスとして起動すること）
+- [Get structured output from agents（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)（検証とやり直し、失敗の見分け方、`format` の扱い）、[Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`--json-schema`、`structured_output` がないとき、`format` の扱い）
 - [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
 - [Files API の Migrate from files-api-2025-04-14（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files#migrate-from-files-api-2025-04-14)（ヘッダーの有無での形の違い、移行の手順、SDK の版による違い）
 - [API overview の Pagination（Claude API Docs）](https://platform.claude.com/docs/en/api/overview#pagination)、[Python SDK の Auto-pagination（Claude API Docs）](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python#auto-pagination)（2 つのページ送り、SDK の自動のページ送り）
@@ -2130,11 +2465,11 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定、`temperature` などの削除）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
-- [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
+- [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)（優先順位、一覧が合わさることと例外）、[All settings の allowManagedPermissionRulesOnly（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)、[Managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)（開発者が足せるもの）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)（フォルダーの信頼とプロジェクトの `allow`）、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
 - [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
-| 確かめていない内容 | 「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 30 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
+| 確かめていない内容 | 「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |

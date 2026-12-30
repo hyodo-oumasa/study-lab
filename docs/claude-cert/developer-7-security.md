@@ -508,8 +508,18 @@ Developer API キーには、さらに種類があります。
 ### 環境を分ける
 
 - **開発、確認用、本番で、ワークスペースとキーを分ける。** 開発のキーが漏れても、本番には使えません。
-- ワークスペースごとに、**1 か月の利用額と、レートの上限**を決められます。開発の暴走で、本番の枠を使い切ることを防げます。
+- ワークスペースごとに、**1 か月の利用額と、レートの上限**を決められます。**開発のワークスペースに低い上限を設定すると**、開発の使いすぎが、組織の枠を使い切ることを防げます。
 - 使用量も分けて見られるので、おかしな増え方に気づけます。
+
+**ワークスペースを分けただけでは、使いすぎは防げません。**
+
+- **上限を設定しないワークスペースは、組織の上限と同じになります。** 開発だけで、組織の枠を使い切ることもできます。
+- **組織全体の上限は、どのワークスペースにも、いつも適用されます。** 開発が枠を使い切ると、本番も止まります。
+- ワークスペースの上限で、組織の上限より多く使えるようにはできません。
+
+たとえば、組織の上限が 1 か月 1,000 ドルのとき、開発のワークスペースに 100 ドルの上限を設定します。開発が使えるのは 100 ドルまでなので、残りの 900 ドルを開発が使うことはありません。
+
+キーだけを分けた場合との違いは、[次の節](#keys-or-workspaces)にあります。
 
 ### キーを分けることと、ワークスペースを分けること {#keys-or-workspaces}
 
@@ -828,7 +838,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（終了コード、`onFailure`）
 - [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
 - [Workload Identity Federation（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
-- [Workspaces（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workspaces)（環境の分離、上限）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの範囲、顧客ごとの分け方、404 の意味）
+- [Workspaces（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workspaces)（環境の分離、上限と、設定しないときの扱い）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの範囲、顧客ごとの分け方、404 の意味）
 
 | 項目 | 内容 |
 |---|---|
