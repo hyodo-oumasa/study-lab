@@ -157,6 +157,137 @@ outline: [2, 4]
 - 必要なら、サンドボックスで、書き込める場所とつながる先を制限する。
 - 消えて困るものは、エージェントの環境に置かない。
 
+### どの設定が、どのツールに効くか {#which-setting-which-tool}
+
+Claude Code では、設定ごとに、効くツールが違います。**1 つの設定で、全部のツールは止まりません。** まず、Claude がどの道で操作するかを見ます。
+
+#### ツールの種類と、確認の要否 {#tool-types}
+
+Manual モードで、動く前に確認が出るかどうかは、ツールの種類で決まります。
+
+- **読み取り**（`Read`、`Grep` など）：作業ディレクトリの中は、確認なし
+- **シェルコマンド**（`Bash` など）：確認が要る。`ls` や `cat` のような、組み込みの読み取り専用のコマンドは除く
+- **ファイルの変更**（`Edit`、`Write` など）：確認が要る。Claude Code 自身の計画のファイルなどは除く
+- **`WebFetch`**：確認が要る。先に認められている、組み込みのドキュメントのドメインは除く
+- **`WebSearch`**：確認が要る
+- **MCP のツール**：先に許可していなければ、確認が要る
+
+**作業ディレクトリ**は、Claude Code を起動したフォルダーと、`/add-dir` などで加えたフォルダーです。
+
+モードを変えると、この基本が変わります。モードごとの違いは、[分野 3 の「権限モード」](./developer-3-claude-code#権限モード)にあります。
+
+#### ファイル編集ツールと、シェルコマンドの違い {#file-tools}
+
+**ファイル編集ツール**は、ファイルを書き換えるための、Claude Code の組み込みのツールです。次の 3 つがあります。
+
+- **`Edit`**：ファイルの一部を置き換える
+- **`Write`**：新しいファイルを作る。または、今あるファイルの全体を上書きする
+- **`NotebookEdit`**：Jupyter ノートブックを、セルごとに変える
+
+どれも、Claude が渡すのは、変える場所と内容だけです。**ファイルに書き込むのは、Claude Code 自身**です。
+
+同じ書き換えは、シェルコマンドでもできます。`plan.txt` の「開始 21:00」を「開始 20:30」に変えるとき、Claude がツールに渡す入力は、次のように違います。
+
+`Edit` の入力：
+
+```json
+{
+  "file_path": "/path/to/project/plan.txt",
+  "old_string": "開始 21:00",
+  "new_string": "開始 20:30"
+}
+```
+
+`Bash` の入力（Linux の `sed` の書き方）：
+
+```json
+{
+  "command": "sed -i 's/開始 21:00/開始 20:30/' plan.txt"
+}
+```
+
+- **`Edit`**：Claude Code が、`file_path` のファイルを開いて書き込みます。
+- **`Bash`**：Claude Code はシェルを起動し、書き込むのは `sed` というプログラムです。
+
+ファイルの中身は、どちらも同じになります。**書き込むプログラムが違うので、効く設定も違います。**
+
+#### 4 つの設定の役割 {#setting-roles}
+
+- **権限モード**：確認するかどうかの、基本を決めます。上の「許可の確認の順番」では「許可モード」と書いたものです。
+- **権限の規則**：ツールやパスを指定して、基本を変えます。
+  - 拒否（deny）、確認（ask）、許可（allow）の順に調べ、先に合ったもので決まります。
+  - deny は、どのモードでも効きます。allow は、`bypassPermissions` では効果がありません。もともと確認なしで通るからです。
+- **作業ディレクトリの外を断る設定**：ファイルを扱うツールに、外のパスを断らせます。どのモードでも効きます。
+  - `permissions.blockWritesOutsideWorkingDirectories`：書き込みを断る
+  - `permissions.blockReadsOutsideWorkingDirectories`：読み取りを断る
+- **サンドボックス**：シェルコマンドと、そこから起動したプログラムを、OS の仕組みで制限します。既定では無効です。有効にすると、書き込めるのは、既定では、起動したフォルダーと、専用の一時フォルダーだけになります。
+
+#### 書き込みを止めるとき、何が効くか {#write-controls}
+
+- **ファイル編集ツール**（`Write`、`Edit`、`NotebookEdit`）
+  - 効く：deny の規則（`Edit(パス)` で、指定した場所を止める）
+  - 効く：`blockWritesOutsideWorkingDirectories`（作業ディレクトリの外を、まとめて止める）
+  - 効かない：サンドボックス。このツールは、Claude Code が自分で動かすからです
+- **シェルコマンド**
+  - 効く：サンドボックス
+  - 効かない：`blockWritesOutsideWorkingDirectories`
+  - 一部だけ効く：`Edit(パス)` の deny。Claude Code が見分けられるコマンドと、`>` の書き込み先には効きます。Python などのプログラムが中で書き込むと、deny だけでは止まりません。サンドボックスを有効にすると、このパスは、サンドボックスの書き込みの制限にも加わります
+- **ローカルの MCP サーバーと、コマンドのフック**
+  - 効かない：`blockWritesOutsideWorkingDirectories` も、サンドボックスも。利用者と同じ権限で動きます
+  - MCP のツールは、`mcp__サーバー名__ツール名` の deny で、呼び出しを止めます。フックは、動かすプログラムそのものを見直します
+
+`Write(パス)` と書いた deny は、パスに合いません。`Write` を止めるときも、`Edit(パス)` と書きます。
+
+#### 使うツールを指定する {#choose-tools}
+
+「シェルコマンドではなく、ファイル編集ツールで書いてほしい」というように、使うツールを決めたいときの方法です。
+
+- **言葉で頼む**：「`Edit` で直して」と、プロンプトや `CLAUDE.md` に書きます。必ず守られるとは限りません。
+- **`--tools`**：使える組み込みのツールを、並べたものだけに絞ります。起動するときに `claude --tools "Read,Edit"` のように書きます。MCP のツールは、この指定では絞れません。
+- **deny にツールの名前だけを書く**：`"deny": ["Bash"]` のように、括弧を付けずに書きます。そのツールは Claude から見えなくなります。`Bash(rm *)` のように括弧を付けると、ツールは残り、合う呼び出しだけが止まります。
+
+**`--allowedTools` は、ツールを絞りません。** 確認なしで使えるツールの指定です。`--allowedTools "Edit"` と書いても、`Bash` は残ります。
+
+#### 作業ディレクトリの外への書き込みを断る {#block-writes-outside}
+
+```json
+{
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true
+  }
+}
+```
+
+- **対象**：`Write`、`Edit`、`NotebookEdit` の 3 つです。
+- **モード**：`bypassPermissions` を含む、すべてのモードで効きます。
+- **版**：Claude Code v2.1.314 以降で使えます。
+- **例外**：計画のファイルなど、Claude Code 自身の一部のファイルには書けます。
+- **設定ファイルにも書けなくなる**：Claude Code の設定ファイルへの書き込みは、作業ディレクトリの中でも断られます。書き換えると、この制限を外せるからです。設定は、人が直します。
+- **`false` では解除できない**：どれか 1 つの設定ファイルで `true` なら、有効です。別のファイルに `false` と書いても、書いていないのと同じ扱いです。解除するには、`true` と書いたすべてのファイルからこの項目を消し、Claude Code を起動し直します。
+- **1 か所だけ通す**：そのフォルダーを、作業ディレクトリに加えます。`/add-dir`、起動するときの `--add-dir`、利用者の設定か管理設定の `additionalDirectories` を使います。**allow の規則では、通せません。** リポジトリの設定だけに書いた `additionalDirectories` も、この制限では数えません。
+
+#### 両方を重ねる {#combine-write-controls}
+
+同じファイルでも、書き込む道は 2 つあります。`Write` で書く道と、`echo … > ファイル` のようなシェルコマンドで書く道です。片方だけを止めても、もう片方が残ります。
+
+```json
+{
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false
+  }
+}
+```
+
+- **`blockWritesOutsideWorkingDirectories`**：ファイル編集ツールの道を止めます。
+- **`sandbox.enabled`**：シェルコマンドの道を制限します。
+- **`sandbox.allowUnsandboxedCommands`**：`false` にすると、止められたコマンドを、Claude がサンドボックスの外でやり直せなくなります。既定は `true` です。
+
+**これで全部が止まるわけではありません。** MCP サーバーとフックは、残ります。公式ドキュメントは、Bash のサンドボックスを、安全の境界とは位置づけていません。信頼できない内容を扱うなら、Claude Code ごと、コンテナーや仮想マシンの中で動かします。
+
 ### 最小権限の渡し方
 
 | 対象 | 絞り方 |
@@ -173,6 +304,7 @@ outline: [2, 4]
 2. **実行の前**に止まる場所を選ぶ。記録や、あとからの検査は、防ぐ仕組みではない。
 3. 権限を外せるなら、確認を足すより先に外す。
 4. 1 つの対策だけでなく、種類の違う守りを重ねている選択肢を選ぶ。
+5. 「設定したのに、外に書かれた」→ どの道で書いたかを見る。`Write` や `Edit` なら `blockWritesOutsideWorkingDirectories`、シェルコマンドならサンドボックス、MCP のツールならその deny（[どの設定が、どのツールに効くか](#which-setting-which-tool)）。
 
 ### 紛らわしいもの
 
@@ -492,11 +624,28 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="7"
+  question="星図を作るプロジェクトで、Claude Code を使っています。blockWritesOutsideWorkingDirectories を true にし、サンドボックスも有効にしました。それでも、ホームフォルダーに画像が書き出されました。記録を見ると、ローカルの MCP サーバー charts のツール export_image が書いたものでした。このツールは、今の仕事には要りません。同じことを確実に防ぐ設定はどれですか。"
+  :choices="['作業ディレクトリの外への書き込みを断る同じ設定を、利用者の設定ファイルにも書く', '権限モードを acceptEdits に変える', 'deny に Edit(~/**) を加える', 'deny に mcp__charts__export_image を加える']"
+  answer="D"
+>
+
+書いたのは、ファイル編集ツールでも、シェルコマンドでもありません。MCP サーバーのプログラムです。
+
+- **A（誤り）**：この設定は、1 つのファイルで `true` なら、もう有効です。対象も `Write`、`Edit`、`NotebookEdit` だけで、MCP のツールには効きません。
+- **B（誤り）**：ファイルの編集を、確認なしで通すモードです。MCP のツールを止めるものではありません。
+- **C（誤り）**：Claude の組み込みのツールに効く規則です。MCP サーバーが自分で開くファイルには、効きません。
+- **D（正解）**：ツールの呼び出しそのものを止めます。deny は、どのモードでも効きます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - だまされることを前提に、被害が出ない仕組みを Claude の外に作る。
 - 信頼できない内容は、`tool_result` に、データとして入れる。読む、秘密に触れる、外に送る、の 3 つがそろわないようにする。
 - 必ず守ることは、フック、拒否の規則、権限、サンドボックスで守る。止めるのは、実行の前。フックは終了コード 2 か `deny`。
+- 設定ごとに、効くツールが違う。作業ディレクトリの外への書き込みは、ファイル編集ツールを `blockWritesOutsideWorkingDirectories` で、シェルコマンドをサンドボックスで止める。MCP サーバーとフックには、どちらも効かない。
 - キーはサーバーに置き、ワークスペースと期限で範囲を狭くする。Admin キーは管理だけ。漏れたら、まず止める。
 
 ## 確認の記録
@@ -506,6 +655,8 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Reduce prompt leak（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-prompt-leak)
 - [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー）
 - [Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)（確認の順番、`allowed_tools` の意味、`Bash(rm *)` の範囲）
+- [Configure permissions（Claude Code Docs、Claude Code の設定）](https://code.claude.com/docs/en/permissions)（ツールの種類と確認の要否、規則の順番、`Edit(パス)` の範囲、MCP サーバーのファイル）、[Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)（deny と allow が効くモード）、[All settings（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories)（作業ディレクトリの外を断る 2 つの設定、サンドボックスの設定）
+- [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（ファイル編集ツールの働きと入力、`--tools`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--allowedTools` と `--disallowedTools`）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（終了コード、`onFailure`）
 - [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
 - [Workload Identity Federation（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
@@ -513,6 +664,6 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 26 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない |
+| 最終確認日 | 2026 年 12 月 30 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、動かしていない |
 | 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
