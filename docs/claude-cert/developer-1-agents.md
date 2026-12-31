@@ -973,6 +973,8 @@ SDK への指示は、**戻り値**で伝えます。`input_data` の中身を�
 
 `continue_` の末尾の `_` は、Python に `continue` という予約語（名前に使えない語）があるために付いています。SDK が `continue` に直して送ります。
 
+これは `PreToolUse` の形です。ほかのイベントの形は、[フックの返し方は、イベントで違う](#hook-return-values)で整理しています。
+
 ##### 書き方
 
 Bash ツールの入力は、`{"command": "npm test", "timeout": 600000}` のような形です。`timeout` は、コマンドを打ち切るまでの時間（ミリ秒）です。次のフックは、`timeout` だけを 60 秒に決め、ほかの項目はそのまま残します。
@@ -1130,7 +1132,7 @@ options = ClaudeAgentOptions(
 ```
 
 - **`returncode`**：プログラムの終了コードです。pytest は、すべて合格すると 0、失敗があると 0 以外を返します。
-- **`decision` と `reason` の場所**：戻り値の一番外側です。`PreToolUse` の `permissionDecision` のように、`hookSpecificOutput` の中には入れません。
+- **`decision` と `reason` の場所**：戻り値の一番外側です。`PreToolUse` の `permissionDecision` のように、`hookSpecificOutput` の中には入れません（[イベントごとの形](#hook-return-values)）。
 - **`output.decode()[-3000:]`**：出力の最後の 3000 文字だけを渡し、コンテキストが膨らむのを防ぎます。
 - **`timeout=300`**：フックを待つ秒数です。テストにかかる時間より、長くします。
 - **`max_turns=40`**：直せないまま作業が続くときの上限です。
@@ -1169,6 +1171,64 @@ if input_data["stop_hook_active"]:
 ##### 終わらないくり返しは、止められない
 
 ツールを呼び続けている間、`Stop` フックは動きません。くり返しを止めたいときに選ぶものは、[Architect 分野 3 の「`Stop` フックでは、くり返しを止められない」](./architect-3-claude-code#引っ掛けに注意-stop-フックでは、くり返しを止められない)で説明しています。
+
+#### フックの返し方は、イベントで違う {#hook-return-values}
+
+`Stop` では `decision`、`PreToolUse` では `permissionDecision` というように、判断を書く項目の名前と場所は、イベントで決まっています。違うイベントの形で書くと、意図したとおりに伝わりません。
+
+##### 判断を書く場所は 3 通り
+
+**1. いちばん外側の `decision`**：`Stop`、`SubagentStop`、`UserPromptSubmit`、`PostToolUse`、`PreCompact` など
+
+```python
+return {"decision": "block", "reason": "理由"}
+```
+
+値は `"block"` だけです。進めてよいときは、`"allow"` のような値を書くのではなく、`decision` そのものを書きません。
+
+**2. `hookSpecificOutput` の中の `permissionDecision`**：`PreToolUse`
+
+```python
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "理由",
+    }
+}
+```
+
+値は `"allow"`、`"deny"`、`"ask"`、`"defer"` の 4 つです。意味は、[用語集の `permissionDecision`](./developer-glossary#permission-decision) にあります。`PreToolUse` でトップレベルの `decision` を使う書き方は、非推奨です。
+
+**3. `hookSpecificOutput` の中の `decision` の `behavior`**：`PermissionRequest`（許可を求める確認が出るときに動くイベント）
+
+```python
+return {
+    "hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {"behavior": "deny", "message": "理由"},
+    }
+}
+```
+
+値は `"allow"` と `"deny"` の 2 つです。同じ `decision` という名前でも、`"block"` を入れる 1 つ目の `decision` とは、場所も中身も違います。
+
+##### 同じ `"block"` でも、止めるものが違う {#block-by-event}
+
+- **`Stop`**：終わることを止めます。Claude は作業を続けます。
+- **`UserPromptSubmit`**：送った依頼を受け付けません。`reason` は利用者に表示され、Claude には渡りません。
+- **`PreCompact`**：会話の圧縮を止めます。
+- **`PostToolUse`**：何も止めません。ツールは実行し終わっているので、`reason` をツールの結果に添えて、Claude に伝えるだけです。
+
+##### 終了コードで伝えるのは、コマンドのフック {#hook-exit-codes}
+
+設定ファイルに書くコマンドのフックは、別のプログラムとして動くので、**終了コード**（プログラムが終わるときに返す数字）でも結果を伝えます。Agent SDK の関数は、終了コードを使わず、上の形の辞書を返します。
+
+- **0**：成功です。標準出力に JSON を書いていれば、その項目が使われます。
+- **2**：止めます。標準エラー出力に書いた文が、理由になります。効くのは、止められるイベントだけです。たとえば `PostToolUse` では、文が Claude に伝わるだけです。`PermissionRequest` では、判断として読まれないので、3 つ目の形の JSON で返します。
+- **それ以外**：止めない失敗として扱われ、操作は進みます。例外は 2 つです。形の正しい JSON を出力していれば、JSON の内容で決まります。`onFailure` を `"block"` にしていれば、JSON を出力していても失敗とみなし、操作を止めます（`Stop` のように、この設定が効かないイベントもあります）。
+
+危ない操作を止めるフックでの注意は、[分野 7 の「フックを、守りとして使うときの注意」](./developer-7-security#フックを、守りとして使うときの注意)にあります。
 
 ### 自分でループを書くとき
 
@@ -1490,7 +1550,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`、`Stop` の入力と `decision`）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`、`Stop` の入力と `decision`、イベントごとの判断の書き方、終了コード）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
