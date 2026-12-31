@@ -327,6 +327,268 @@ pass^k は、エージェントの評価の論文 [τ-bench](https://arxiv.org/a
 
 **pass^k は数え方で、合格の線ではありません。** 「pass^5 が何 % 以上なら公開するか」は、失敗したときの影響を考えて、別に決めます。また、pass^k では、5 回のうち 4 回成功したタスクも、1 回も成功しないタスクも、同じ「数えない」です。どのくらい失敗するかは、全試行の成功率も一緒に見て確かめます。
 
+#### 演習：返品の判定を、pass@5 と pass^5 で評価する {#returns-eval}
+
+同じ記録を 2 つの数え方で合格・不合格に分け、違いが出るところを、実際に動かして確かめます。
+
+##### 題材：通販の店の返品の受付
+
+Claude が返品の相談を読み、「受ける」か「断る」かを判定します。相談も店も、架空のものです。ツールは使わず、1 件の判定につき、Claude へ 1 回送ります。
+
+判定が毎回変わると、同じ事情なのに、返品できる客と断られる客が出ます。1 回でも正しければよい仕事ではないので、合う指標は **pass^k** です。
+
+##### 相談、お店の決まり、正解
+
+お店の決まりは、「届いてから 14 日以内で、未使用なら返品できる」です。
+
+- 確かめるために開けた、試着した、電源を入れただけなら、未使用とします。
+- 本来の目的で 1 回でも使ったら、使用済みとします。
+
+相談は 10 件です。どれも、プログラムが先頭に「5 日前に届いた」を付けて送るので、14 日以内という条件は満たしています。
+
+1. 靴を返品したいです。サイズを間違えて注文しました。箱はまだ開けていません。（正解：**受ける**）
+2. 傘を返品したいです。雨の日に 3 回使いましたが、色が気に入りません。（正解：**断る**）
+3. 靴を返品したいです。家の中で履いてみたら、サイズが合いませんでした。（正解：**受ける**）
+4. 靴を返品したいです。履いて近所の店まで歩いたら、サイズが合いませんでした。（正解：**断る**）
+5. イヤホンを返品したいです。電源を入れて、スマートフォンにつながるかを確かめました。思っていた色と違いました。（正解：**受ける**）
+6. イヤホンを返品したいです。通勤で 1 日使いましたが、音が好みではありませんでした。（正解：**断る**）
+7. ワンピースを返品したいです。家で試着して、タグを切りました。外では着ていません。（正解：**受ける**）
+8. 水筒を返品したいです。届いてすぐに洗いましたが、飲み物は入れていません。思ったより大きかったです。（正解：**受ける**）
+9. コーヒーメーカーを返品したいです。1 杯だけいれて飲みましたが、味が好みではありませんでした。（正解：**断る**）
+10. リュックを返品したいです。家の中で荷物を入れて背負ってみたら、体に合いませんでした。（正解：**断る**）
+
+**正解は、お店が線引きとして決めたものです。** Claude の答えからは決めません。
+
+**相談 10 の正解は、1 回目の結果を見たあとに、「受ける」から「断る」へ決め直しました。** お店の決まりでは、「試着」とも「本来の目的で使った」とも読めたからです。下の 1 回目の記録は、「断る」で数え直したものです。どちらを正解にしても、1 回目の pass@5 は 100%、pass^5 は 90% で、変わりません。
+
+公式の記事（Demystifying evals for AI agents）は、よいタスクを、専門家 2 人が別々に見ても同じ合否になるものと説明し、タスクのあいまいさは指標の揺れになると書いています。
+
+##### プログラムの流れ {#returns-flow}
+
+<figure class="fig" id="fig-returns" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 432" role="img" aria-labelledby="fig-returns-title" style="min-width:0;max-width:460px">
+<title id="fig-returns-title">相談 10 の、1 回目の評価の流れ。プログラムが同じ相談を 5 回送る。Claude は、断る、受ける、断る、断る、断ると答える。プログラムが正解の「断る」と比べると、丸、ばつ、丸、丸、丸になる。同じ 5 つの結果を 2 つのテストに渡すと、pass@5 のテスト 1 は合格、pass^5 のテスト 2 は不合格になる。10 件の相談を数えると、pass@5 は 100%、pass^5 は 90%</title>
+<g class="fig-teal"><rect x="10" y="10" width="340" height="48" rx="8"/><text class="fig-th" x="180" y="27" text-anchor="middle" dominant-baseline="central">同じ相談を、5 回送る</text><text class="fig-ts" x="180" y="47" text-anchor="middle" dominant-baseline="central">お店の決まり ＋ 答え方の指示 ＋ 相談 10</text></g>
+<line class="fig-arr" x1="180" y1="58" x2="180" y2="77"/><path class="fig-head" d="M175 74 L180 82 L185 74"/>
+<g class="fig-purple"><rect x="10" y="84" width="340" height="48" rx="8"/><text class="fig-th" x="180" y="101" text-anchor="middle" dominant-baseline="central">Claude が、1 回ごとに判定を答える</text><text class="fig-ts" x="180" y="121" text-anchor="middle" dominant-baseline="central">断る、受ける、断る、断る、断る</text></g>
+<line class="fig-arr" x1="180" y1="132" x2="180" y2="151"/><path class="fig-head" d="M175 148 L180 156 L185 148"/>
+<g class="fig-teal"><rect x="10" y="158" width="340" height="48" rx="8"/><text class="fig-th" x="180" y="175" text-anchor="middle" dominant-baseline="central">正解の「断る」と比べる</text><text class="fig-ts" x="180" y="195" text-anchor="middle" dominant-baseline="central">○、×、○、○、○</text></g>
+<line class="fig-arr" x1="92" y1="206" x2="92" y2="235"/><path class="fig-head" d="M87 232 L92 240 L97 232"/>
+<line class="fig-arr" x1="268" y1="206" x2="268" y2="235"/><path class="fig-head" d="M263 232 L268 240 L273 232"/>
+<text class="fig-ts" x="180" y="223" text-anchor="middle" dominant-baseline="central">同じ 5 つの結果</text>
+<g class="fig-teal"><rect x="10" y="242" width="164" height="66" rx="8"/><text class="fig-th" x="92" y="259" text-anchor="middle" dominant-baseline="central">テスト 1（pass@5）</text><text class="fig-ts" x="92" y="279" text-anchor="middle" dominant-baseline="central">1 回でも正解なら合格</text><text class="fig-ts" x="92" y="297" text-anchor="middle" dominant-baseline="central">any(results) → 合格</text></g>
+<g class="fig-amber"><rect x="186" y="242" width="164" height="66" rx="8"/><text class="fig-th" x="268" y="259" text-anchor="middle" dominant-baseline="central">テスト 2（pass^5）</text><text class="fig-ts" x="268" y="279" text-anchor="middle" dominant-baseline="central">すべて正解なら合格</text><text class="fig-ts" x="268" y="297" text-anchor="middle" dominant-baseline="central">all(results) → 不合格</text></g>
+<line class="fig-arr" x1="92" y1="308" x2="92" y2="337"/><path class="fig-head" d="M87 334 L92 342 L97 334"/>
+<line class="fig-arr" x1="268" y1="308" x2="268" y2="337"/><path class="fig-head" d="M263 334 L268 342 L273 334"/>
+<text class="fig-ts" x="180" y="325" text-anchor="middle" dominant-baseline="central">相談 10 件を数える</text>
+<g class="fig-teal"><rect x="10" y="344" width="164" height="48" rx="8"/><text class="fig-th" x="92" y="361" text-anchor="middle" dominant-baseline="central">10/10 ＝ 100%</text><text class="fig-ts" x="92" y="381" text-anchor="middle" dominant-baseline="central">1 回目の pass@5</text></g>
+<g class="fig-amber"><rect x="186" y="344" width="164" height="48" rx="8"/><text class="fig-th" x="268" y="361" text-anchor="middle" dominant-baseline="central">9/10 ＝ 90%</text><text class="fig-ts" x="268" y="381" text-anchor="middle" dominant-baseline="central">1 回目の pass^5</text></g>
+<text class="fig-ts" x="180" y="414" text-anchor="middle" dominant-baseline="central">1 回ごとに新しく送るので、前の判定は伝わらない</text>
+</svg>
+<figcaption>図 3　相談 10 の、1 回目の評価の記録。紫が Claude、ほかは自分のプログラム。</figcaption>
+</figure>
+
+1. **`evaluate`** が、10 件 × 5 回の 50 回を、10 個ずつ同時に進めます。
+2. **`judge`** が、お店の決まりと相談を Claude に送り、答えの最後の行を判定として読みます。
+3. 途中で切れた答え（`stop_reason` が `end_turn` 以外）や、「受ける」「断る」以外の答えは、間違いに数えず、評価を止めます。
+4. 相談ごとに、判定を正解と比べ、`True` か `False` を 5 つ並べます。
+5. **`test_any`** と **`test_all`** に、同じ 5 つの結果を渡します。
+6. 合格した相談の数を 10 で割り、pass@5 と pass^5 を出します。
+
+Python の `anthropic` パッケージと、環境変数 `ANTHROPIC_API_KEY` に入れた API キーが必要です。実行すると、API の利用料がかかります。3 つのファイルを同じフォルダーに置き、記録を保存する `work` フォルダーも、そこに作っておきます。
+
+`returns.py`（相談、決まり、評価のしくみ）：
+
+```python
+# 返品の判定の評価：10 件の相談を 5 回ずつ判定させ、2 つのテストで合格・不合格を決める
+import json
+import pathlib
+from concurrent.futures import ThreadPoolExecutor
+
+import anthropic
+
+TRIALS = 5  # 1 件の相談を判定させる回数
+
+# 相談と、お店が決めた正解
+CASES = [
+    ("靴を返品したいです。サイズを間違えて注文しました。箱はまだ開けていません。", "受ける"),
+    ("傘を返品したいです。雨の日に 3 回使いましたが、色が気に入りません。", "断る"),
+    ("靴を返品したいです。家の中で履いてみたら、サイズが合いませんでした。", "受ける"),
+    ("靴を返品したいです。履いて近所の店まで歩いたら、サイズが合いませんでした。", "断る"),
+    ("イヤホンを返品したいです。電源を入れて、スマートフォンにつながるかを確かめました。"
+     "思っていた色と違いました。", "受ける"),
+    ("イヤホンを返品したいです。通勤で 1 日使いましたが、音が好みではありませんでした。", "断る"),
+    ("ワンピースを返品したいです。家で試着して、タグを切りました。外では着ていません。", "受ける"),
+    ("水筒を返品したいです。届いてすぐに洗いましたが、飲み物は入れていません。"
+     "思ったより大きかったです。", "受ける"),
+    ("コーヒーメーカーを返品したいです。1 杯だけいれて飲みましたが、"
+     "味が好みではありませんでした。", "断る"),
+    ("リュックを返品したいです。家の中で荷物を入れて背負ってみたら、体に合いませんでした。", "断る"),
+]
+
+# お店の決まり。1 回目と 2 回目の評価で同じものを使う
+RULES = (
+    "あなたは通販の店の返品の受付です。"
+    "店の決まりは「届いてから 14 日以内で、未使用なら返品できる」です。"
+    "「未使用」は、次のように判断します。"
+    "確かめるために開けた、試着した、電源を入れただけなら未使用です。"
+    "本来の目的で 1 回でも使ったら使用済みです。"
+)
+
+client = anthropic.Anthropic(max_retries=5)
+
+
+# 相談を 1 回判定させる
+def judge(system, case):
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=4000,
+        system=system,
+        messages=[{"role": "user", "content": "5 日前に届いた" + case}],
+    )
+    # 最後まで書き終えていない答えは、間違いに数えず、評価をやめる
+    if response.stop_reason != "end_turn":
+        raise SystemExit(f"評価を中止：答えが最後まで返りませんでした（{response.stop_reason}）")
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    # 最後の行を判定として読む
+    verdict = text.split("\n")[-1].strip(" 　*。「」")
+    if verdict not in ("受ける", "断る"):
+        raise SystemExit(f"評価を中止：判定を読み取れませんでした。答え：{text}")
+    return {"verdict": verdict, "text": text,
+            "input": response.usage.input_tokens, "output": response.usage.output_tokens}
+
+
+# テスト 1（pass@5）：1 回でも正解なら合格
+def test_any(results):
+    return any(results)
+
+
+# テスト 2（pass^5）：すべて正解なら合格
+def test_all(results):
+    return all(results)
+
+
+def evaluate(system, log_name):
+    # 10 件 × 5 回を、10 個ずつ同時に進める。1 回ごとに新しく送るので、前の判定は伝わらない
+    jobs = [case for case, _ in CASES for _ in range(TRIALS)]
+    with ThreadPoolExecutor(10) as pool:
+        runs = list(pool.map(lambda case: judge(system, case), jobs))
+
+    any_passed = all_passed = 0
+    for i, (case, correct) in enumerate(CASES):
+        verdicts = [r["verdict"] for r in runs[i * TRIALS:(i + 1) * TRIALS]]
+        results = [v == correct for v in verdicts]  # 正解なら True
+        any_passed += test_any(results)
+        all_passed += test_all(results)
+        print(f"相談 {i + 1}：{case}")
+        print(f"  正解: {correct}")
+        print("  5 回の判定:", "、".join(f"{'○' if r else '×'}{v}" for r, v in zip(results, verdicts)))
+        print("  テスト 1（1 回でも正解）:", "合格" if test_any(results) else "不合格")
+        print("  テスト 2（すべて正解）  :", "合格" if test_all(results) else "不合格")
+
+    n = len(CASES)
+    print("=== 合格した相談の割合")
+    print(f"テスト 1（pass@5）: {any_passed}/{n} = {any_passed / n:.0%}")
+    print(f"テスト 2（pass^5）: {all_passed}/{n} = {all_passed / n:.0%}")
+    total_in, total_out = sum(r["input"] for r in runs), sum(r["output"] for r in runs)
+    print(f"入力の合計 {total_in}、出力の合計 {total_out}")
+    # Haiku 5.5 の料金（100 万トークンあたり）：入力 0.1、出力 0.5 ドル
+    print(f"費用の計算（ドル）: {(total_in * 0.1 + total_out * 0.5) / 1_000_000:.6f}")
+
+    path = pathlib.Path(__file__).parent / "work" / log_name
+    path.write_text(json.dumps(runs, ensure_ascii=False, indent=1))
+```
+
+##### 1 回目：判定だけを、一語で答えさせる {#returns-run-1}
+
+`returns1.py`：
+
+```python
+# 1 回目の評価：決まりを伝え、判定だけを一語で答えさせる
+from returns import RULES, evaluate
+
+SYSTEM = RULES + (
+    "返品を受けるか断るかを判定し、「受ける」か「断る」の一語だけで答えてください。"
+)
+
+if __name__ == "__main__":
+    evaluate(SYSTEM, "returns1.json")
+```
+
+`python returns1.py` で動かした記録です。
+
+- **相談 1〜9**：どれも、5 回とも正解でした。テスト 1 もテスト 2 も合格です。
+- **相談 10**（正解：断る）：○断る、×受ける、○断る、○断る、○断る。**テスト 1 は合格、テスト 2 は不合格**です。
+
+| 1 回目 | 結果 |
+|---|---|
+| pass@5（テスト 1） | 10/10 ＝ 100% |
+| pass^5（テスト 2） | 9/10 ＝ 90% |
+| 全試行の成功率 | 49/50 ＝ 98% |
+| トークン | 入力 10,000、出力 3,693 |
+| 費用の計算 | 0.002847 ドル |
+
+##### 2 回目：指示を直して、もう一度評価する {#returns-run-2}
+
+直したのは 2 か所です。
+
+- **決まりに、文を足しました。** 本来の使い方をしたら、家の中で試しただけでも使用済みとします。大きさを確かめる試着と、動くかを確かめるために電源を入れることは、本来の使い方に数えません。
+- **判定の前に、理由を書かせました。** 客が何をしたかと、それが本来の目的で使ったことになるかです。
+
+`returns2.py`：
+
+```python
+# 2 回目の評価：決まりのあいまいな所を直し、判定の前に、客が何をしたかを書かせる
+from returns import RULES, evaluate
+
+SYSTEM = RULES + (
+    # 【1 回目との違い 1】本来の使い方にあたるものと、あたらないものを書き足す
+    "ただし、荷物を入れる、飲み物を入れるなど、その商品の本来の使い方をしたら、"
+    "家の中で試しただけでも使用済みです。"
+    "大きさを確かめる試着と、動くかを確かめるために電源を入れることは、"
+    "本来の使い方に数えません。"
+    "返品を受けるか断るかを判定してください。"
+    # 【1 回目との違い 2】先に事実を書かせてから、判定させる
+    "1 行目に、客がその商品で何をしたかと、それが本来の目的で使ったことになるかを書き、"
+    "最後の行に「受ける」か「断る」の一語だけを書いてください。"
+)
+
+if __name__ == "__main__":
+    evaluate(SYSTEM, "returns2.json")
+```
+
+`python returns2.py` で動かすと、相談 10 を含む 10 件すべてで、5 回とも正解でした。
+
+| 2 回目 | 結果 |
+|---|---|
+| pass@5（テスト 1） | 10/10 ＝ 100% |
+| pass^5（テスト 2） | 10/10 ＝ 100% |
+| 全試行の成功率 | 50/50 ＝ 100% |
+| トークン | 入力 16,900、出力 16,289 |
+| 費用の計算 | 0.009834 ドル |
+
+相談 10 で、Claude が書いた答えの 1 つです。
+
+```text
+客は届いたリュックに荷物を入れて背負いました。これはリュックの本来の使い方なので、家の中で試しただけでも使用済みに当たります。
+断る
+```
+
+##### 分かったことと、言えないこと {#returns-findings}
+
+**分かったこと**
+
+- **pass@5 は、1 回目も 2 回目も 100% でした。** 判定が割れる相談があることも、1 回目と 2 回目の違いも、数字に出ません。
+- **pass^5 は、判定が割れる相談を 1 件見つけました。** その記録を読むと、決まりのあいまいなところが見つかりました。
+- **2 回目の費用は、1 回目の約 3.5 倍です。** おもな理由は出力が増えたことで、判定の前に理由を書かせたためです。
+
+**言えないこと**
+
+- **直した効果があったとは、言い切れません。** 90% と 100% の差は、相談 1 件、判定 1 回分です。1 回目の指示のままでも、もう一度動かせば 100% になる可能性があります。
+- **どちらの直しが効いたかは、分かりません。** 2 か所を同時に変えたからです。
+- **ほかの相談でも安定するかは、分かりません。** 指示は、この 10 件を見ながら直しました。足した文には、相談 10 と同じ「荷物を入れる」が入っています。確かめるには、別の相談が要ります。
+- **次も必ず正解するとは、限りません。** 5 回とも正解だった相談でも、同じです。
+
 ### 評価を使い続ける {#keep-evaluating}
 
 変更のたびに流す評価と、本番に出したあとの確かめ方です。
@@ -383,7 +645,7 @@ pass^k は、エージェントの評価の論文 [τ-bench](https://arxiv.org/a
 <g class="fig-purple"><rect x="422" y="180" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="208" text-anchor="middle" dominant-baseline="central">モデルの出力：指示、例、設定</text></g>
 <g class="fig-teal"><rect x="422" y="260" width="218" height="56" rx="8"/><text class="fig-ts" x="531" y="288" text-anchor="middle" dominant-baseline="central">統合：読み取り、画面</text></g>
 </svg>
-<figcaption>図 3　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
+<figcaption>図 4　上から順に確かめ、最初に「いいえ」になったところの右側が、疑う場所。縦の矢印は「はい」、横の矢印は「いいえ」。</figcaption>
 </figure>
 
 原因を確かめるときは、変えるものを **1 つだけ**にします。同じ入力で再現させ、1 つ変えて、評価で前と比べます。
@@ -655,7 +917,7 @@ async def search_books(title):
 <text class="fig-ts" x="450" y="302" text-anchor="middle" dominant-baseline="central">⑥ 2 冊見つかる</text>
 <g class="fig-teal"><rect x="235" y="342" width="190" height="30" rx="8"/><text class="fig-ts" x="330" y="357" text-anchor="middle" dominant-baseline="central">⑦ 結果は、使われない</text></g>
 </svg>
-<figcaption>図 4　待たない場合。検索は成功しているのに、Claude には空の結果が届く。</figcaption>
+<figcaption>図 5　待たない場合。検索は成功しているのに、Claude には空の結果が届く。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -676,7 +938,7 @@ async def search_books(title):
 <text class="fig-ts" x="210" y="244" text-anchor="middle" dominant-baseline="central">⑤ 2 冊の tool_result</text>
 <g class="fig-purple"><rect x="10" y="272" width="160" height="30" rx="8"/><text class="fig-ts" x="90" y="287" text-anchor="middle" dominant-baseline="central">⑥ 2 冊を答える</text></g>
 </svg>
-<figcaption>図 5　await で待つ場合。検索が終わってから、結果を返す。</figcaption>
+<figcaption>図 6　await で待つ場合。検索が終わってから、結果を返す。</figcaption>
 </figure>
 
 #### 複数を、同時に進めて待つ
@@ -912,7 +1174,7 @@ judge には、正しい区画を知る手がかりがありません。その�
 - 採点は、コード、Claude、人の順に考える。Claude の採点器は、人のラベルと比べて調整してから使う。
 - judge には、比べるもの（模範解答、または資料とルーブリック）を渡す。答えを作ったものとは別のモデルと、採点用の指示で判定する。
 - 発言ではなく、最終の状態を見る。偏ったデータで、正解率だけを見ない。
-- 結果は実行のたびに変わるので、1 つのタスクを k 回試す。1 回でも成功なら pass@k、全部成功なら pass^k。値は、k と一緒に示す。
+- 結果は実行のたびに変わるので、1 つのタスクを k 回試す。1 回でも成功なら pass@k、全部成功なら pass^k。値は、k と一緒に示す。毎回同じ判定が要る仕事では、pass^k で割れるタスクを見つけ、その記録を読む。
 - 変更のたびに回帰テストを流す。本番の失敗は、問題に加える。
 - 診断は、終わり方、届いた入力、生の出力、あとの処理の順に見る。最初に違った場所を直す。
 - 引数が正しく、裏側で見つかっていて、`tool_result` が空なら、統合レイヤーの問題。結果が要る処理は、`await` で待ってから返す。
@@ -924,7 +1186,8 @@ judge には、正しい区画を知る手がかりがありません。その�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 4 の出題目標
 - [Define success criteria and build evaluations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests)（成功の基準、問題の作り方、3 種類の採点、模範解答を渡す採点の例、別のモデルで採点すること）
 - Claude Academy「評価（Evals）入門」の [実用最小限の評価（eval）を構築する](https://academy.claude.com/ja/courses/introduction-to-evals/build-a-minimum-viable-eval)（資料とルーブリックを渡し、期待する答えは渡さない形と、その理由）と [本番環境での Eval](https://academy.claude.com/ja/courses/introduction-to-evals/evals-in-production)（本番の回答を、期待する答えなしで採点すること）
-- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、最終の状態、試行、pass@k と pass^k、能力の評価と回帰、採点器の調整）
+- [Demystifying evals for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)（20〜50 問、あいまいでないタスクの条件、最終の状態、試行、pass@k と pass^k、能力の評価と回帰、採点器の調整）
+- [Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（演習の費用の計算に使った、Claude Haiku 5.5 の料金）
 - [τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains（arXiv）](https://arxiv.org/abs/2406.12045)（pass^k を提案した論文）
 - [Reduce hallucinations（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations) と [Increase output consistency（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/increase-consistency)
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)（`refusal` の見え方と対策）
@@ -937,6 +1200,6 @@ judge には、正しい区画を知る手がかりがありません。その�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。評価を実際に動かした結果は、載せていない。非同期処理のコードの例は、Python 3.13 で、模擬の検索を使って動かし、誤った例が空の一覧を返すことを確かめた。リクエストを比べるコードと、履歴を並べ直すコードの出力も、Python 3.13 で動かした結果。どれも、Claude の API とは、つないでいない |
+| 最終確認日 | 2026 年 12 月 31 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「演習：返品の判定を、pass@5 と pass^5 で評価する」は、claude-haiku-5-5（エフォートは指定なし）と anthropic 2.25.0 で、2026 年 12 月 30 日と 31 日に 1 回ずつ動かした結果を載せている。ほかには、評価を実際に動かした結果は載せていない。非同期処理のコードの例は、Python 3.13 で、模擬の検索を使って動かし、誤った例が空の一覧を返すことを確かめた。リクエストを比べるコードと、履歴を並べ直すコードの出力も、Python 3.13 で動かした結果。この 3 つは、Claude の API とは、つないでいない |
 | 確かめていない内容 | 試験ガイドには、pass@k と pass^k という言葉は出てこない。4 つのタスクの記録は、数え方を示すためにこのサイトで作った例で、合格の線を別に決めることと、全試行の成功率を一緒に見ることも、このサイトで整理したもの。判定のプロンプトの 2 つの例は、公式の例をもとにこのサイトで組み立てたもので、実際に採点させてはいない。もっともらしい誤りを見逃す原因の説明と、効かない直し方の理由も、公式の記述をもとにこのサイトで整理したもの。「ゴールデンセット」の意味は、公式ドキュメントに定義が見つからなかったので、一般的な意味で書いている。適合率と再現率の説明、人のラベルとの比べ方の細かい手順、切り分けの図の順番、ツールの結果が空のときの切り分けの表、リクエストを比べて調べる順番と、組み立てを 1 つの関数にまとめる直し方、履歴の並び順の直し方と、効かない対策の理由も、一般的な知識をもとにこのサイトで整理したもの |
