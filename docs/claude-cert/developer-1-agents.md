@@ -159,8 +159,26 @@ outline: [2, 4]
 - **「結果は後でよい」「翌日までにあればよい」**：その場で返事を待たなくてよい（非同期でよい）、という意味です。**夜間に自分のマシンで動かす、という指定ではありません。** 動かす場所は、ほかの条件で決めます。
 - **「数分から数時間かかる」「ツールを何度も使う」**：公式ドキュメントが、Managed Agents の向く場面に挙げているものです。
 - **「基盤を持ちたくない」「サーバーの運用に人を割けない」**：3 つとも任せられる、Managed Agents のクラウド環境に寄ります。
+- **「既存のアプリケーションに組み込む」「Claude Code と同じ組み込みツール、権限、フックを使う」**：Agent SDK に寄ります。自分が動かすプロセスの中で、Claude Code の機能を使う形です。サーバーの運用は、自分に残ります。
+- **「内部のネットワークからしか届かないシステムを使う」**：ツールを動かす場所で決まります（[次の項](#reach-internal-systems)）。
 - **「毎週決まった時刻に動かす」**：これだけでは決まりません。自分のマシンの定期実行でも、Managed Agents の定期実行（scheduled deployments）でもできます。
 - **「ZDR が必須」「HIPAA の対象のデータを扱う」**：上の「選ぶときの順」の 1 番目です。ほかの条件が Managed Agents に向いていても、原則として外します。セルフホストのサンドボックスにしても、対象にはなりません。ZDR の例外は、サービスの全体を自分で動かす形です。HIPAA には、この例外の記載がありません。
+
+#### 内部のシステムに、ツールが届くか {#reach-internal-systems}
+
+インターネットに公開していないデータベースや API を使うなら、**そのツールが、どこから接続するか**を見ます。
+
+- **Agent SDK**：カスタムツールと `Bash` は自分のマシンで動きます。そのマシンから届くシステムなら、使えます。
+- **Messages API で自作したツール**：実行するのは自分のコードなので、同じです。
+- **Messages API の `web_fetch`**：届きません。サーバーツールといって、取得するのは Anthropic の側です。Agent SDK の `WebFetch` は、名前の似た別のツールです。こちらも、`localhost` や、名前に「.」のないホストの取得は断ります。公式ドキュメントは、`Bash` から `curl` で取る方法を案内しています。
+- **Managed Agents のクラウド環境**：そのままでは届きません。ツールは、Anthropic が動かすサンドボックスで動きます。
+
+運用を Anthropic に任せながら、内部のシステムにも届かせる方法は、2 つあります。
+
+- **セルフホストのサンドボックス**：Managed Agents のツールの実行を、自分の環境に移します。`web_fetch` と `web_search` は、この形でも Anthropic の側で動きます。
+- **MCP トンネル**：内部の MCP サーバーへの通り道を作ります。接続は内側から始めるので、外からの通信を受け入れる設定は要りません。Claude Platform ではリサーチプレビューで、利用には申し込みが要ります。
+
+そのため、「内部のシステムに届く必要がある」だけでは、Agent SDK には決まりません。「既存のアプリケーションに組み込む」「運用できる人がいる」などの、ほかの条件と合わせて選びます。
 
 #### Managed Agents で、1 件の仕事を動かす流れ {#managed-agents-flow}
 
@@ -339,7 +357,55 @@ tools=[
 
 ### Agent SDK を自分で動かすときの注意
 
-- 1 つのセッションが、1 つのプロセス（動いているプログラム）になります。会話の記録、`CLAUDE.md`、作ったファイルは、**そのサーバーのディスク**にあります。
+#### 動いているときの構成 {#agent-sdk-processes}
+
+Agent SDK は、`claude` というプログラムを、別のプロセス（動いているプログラム）として起動して使うライブラリです。動いている間、自分のマシンには 2 つのプロセスがあります。
+
+<figure class="fig" id="fig-sdk-processes" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 500" role="img" aria-labelledby="fig-sdk-processes-title" style="min-width:0;max-width:460px">
+<title id="fig-sdk-processes-title">Agent SDK が動くときの構成。Anthropic の側にあるのは、モデルの Claude。自分のマシンには、アプリのプロセスと claude のプロセスの 2 つがある。アプリのプロセスには、自分のコードと Agent SDK、カスタムツールがある。claude のプロセスには、ループと組み込みツールがある。Agent SDK が claude のプロセスを起動する。ループは、組み込みツールと、アプリの中のカスタムツールを呼ぶ。カスタムツールは、内部のシステムに届く。ループは、会話とツールの結果を Claude に送り、返事を受け取る</title>
+<g class="fig-gray"><rect x="8" y="8" width="344" height="84" rx="10"/><text class="fig-th" x="20" y="26" dominant-baseline="central">Anthropic の側</text></g>
+<g class="fig-purple"><rect x="206" y="38" width="138" height="42" rx="8"/><text class="fig-th" x="275" y="59" text-anchor="middle" dominant-baseline="central">Claude（モデル）</text></g>
+<g class="fig-gray"><rect x="8" y="156" width="344" height="262" rx="10"/><text class="fig-th" x="20" y="174" dominant-baseline="central">自分のマシン</text></g>
+<g class="fig-gray"><rect x="16" y="194" width="148" height="212" rx="10"/><text class="fig-th" x="28" y="212" dominant-baseline="central">アプリのプロセス</text></g>
+<g class="fig-gray"><rect x="206" y="194" width="138" height="212" rx="10"/><text class="fig-th" x="218" y="212" dominant-baseline="central">claude のプロセス</text></g>
+<g class="fig-teal"><rect x="26" y="232" width="128" height="52" rx="8"/><text class="fig-ts" x="90" y="248" text-anchor="middle" dominant-baseline="central">自分のコード</text><text class="fig-ts" x="90" y="268" text-anchor="middle" dominant-baseline="central">と Agent SDK</text></g>
+<g class="fig-teal"><rect x="26" y="352" width="128" height="42" rx="8"/><text class="fig-ts" x="90" y="373" text-anchor="middle" dominant-baseline="central">カスタムツール</text></g>
+<g class="fig-amber"><rect x="216" y="232" width="118" height="52" rx="8"/><text class="fig-ts" x="275" y="258" text-anchor="middle" dominant-baseline="central">ループ</text></g>
+<g class="fig-amber"><rect x="216" y="352" width="118" height="42" rx="8"/><text class="fig-ts" x="275" y="373" text-anchor="middle" dominant-baseline="central">組み込みツール</text></g>
+<line class="fig-arr" x1="154" y1="258" x2="212" y2="258"/><path class="fig-head" d="M207 253 L216 258 L207 263"/>
+<text class="fig-ts" x="185" y="246" text-anchor="middle" dominant-baseline="central">起動</text>
+<line class="fig-arr" x1="236" y1="284" x2="157" y2="349"/><path class="fig-head" d="M157.6 341.9 L154 351 L163.8 349.6"/>
+<text class="fig-ts" x="180" y="310" text-anchor="middle" dominant-baseline="central">呼ぶ</text>
+<line class="fig-arr" x1="290" y1="284" x2="290" y2="348"/><path class="fig-head" d="M285 343 L290 352 L295 343"/>
+<text class="fig-ts" x="298" y="316" text-anchor="start" dominant-baseline="central">呼ぶ</text>
+<line class="fig-arr" x1="246" y1="194" x2="246" y2="84"/><path class="fig-head" d="M241 89 L246 80 L251 89"/>
+<text class="fig-ts" x="238" y="124" text-anchor="end" dominant-baseline="central">会話とツールの結果</text>
+<line class="fig-arr" x1="308" y1="80" x2="308" y2="190"/><path class="fig-head" d="M303 185 L308 194 L313 185"/>
+<text class="fig-ts" x="316" y="124" text-anchor="start" dominant-baseline="central">返事</text>
+<line class="fig-arr" x1="90" y1="394" x2="90" y2="446"/><path class="fig-head" d="M85 441 L90 450 L95 441"/>
+<g class="fig-gray"><rect x="26" y="450" width="128" height="40" rx="8"/><text class="fig-ts" x="90" y="470" text-anchor="middle" dominant-baseline="central">内部のシステム</text></g>
+</svg>
+<figcaption>図 1　Agent SDK が動くときの構成。自分のマシンには、2 つのプロセスがある。モデルは、自分のマシンにはない。</figcaption>
+</figure>
+
+1. 自分のコードが、SDK の `query` などを呼ぶ。
+2. SDK が、`claude` を子プロセスとして起動する。
+3. **`claude` のプロセス**が、ループを回す。`Read` や `Bash` などの組み込みツールも、こちらの側で動く。
+4. `@tool` で作った**カスタムツールは、アプリのプロセスの中**で動く。自分のアプリの関数なので、アプリの中の変数や、開いているデータベースの接続を使える。
+5. ツールの結果は、次のリクエストで Claude に送られる。
+
+**自分のマシンで動くのは、ループとツールです。モデルではありません。** Agent SDK を自分のサーバーに置いても、会話とツールの結果は、モデルを動かしている側に送られます。「データを外に一切出さない」という条件は、Agent SDK を選ぶだけでは満たせません。ツールの結果からは、送ってよい項目だけを返すようにします。
+
+この構成は、Python の Agent SDK（0.2.205）を、まねた応答を返す手元のサーバーにつないで確かめました。本物の API では動かしていません。
+
+- カスタムツールの中で調べたプロセスの番号は、アプリと同じでした。
+- アプリの子プロセスとして、`claude` が動いていました。`Bash` のコマンドを起動したのも、この `claude` でした。
+- カスタムツールが返した文は、次のリクエストに入っていました。
+
+#### 記録と、作ったファイルの置き場所 {#agent-sdk-local-state}
+
+- 1 つのセッションが、1 つの `claude` のプロセスになります。会話の記録、`CLAUDE.md`、作ったファイルは、**そのサーバーのディスク**にあります。
 - コンテナ（中身をまとめて動かす、使い捨ての環境）を作り直すと、消えます。続きから再開したいなら、記録を外に保存します（`SessionStore`）。
 
 ### 試験での見分け方
@@ -348,7 +414,8 @@ tools=[
 2. 「監査で、承認の前に支払いがないことを示す」→ その部分は、コードで順番を固定する。記録だけでは、防いだことにならない。
 3. 「小さなチームで、基盤を持ちたくない」「長時間」→ マネージド。「データを残せない」→ マネージドを外す。
 4. 担当を増やす選択肢は、増やす理由が問題文になければ外す。
-5. 「1 つ変えると、ほかも決め直しになる」→ 並列の担当に分けず、1 つのエージェントで進める。
+5. 「既存のアプリケーションの中で」「Claude Code と同じツールとフックで」→ Agent SDK。ただし、モデルは自分のサーバーでは動かない。
+6. 「1 つ変えると、ほかも決め直しになる」→ 並列の担当に分けず、1 つのエージェントで進める。
 
 ### 紛らわしいもの
 
@@ -986,7 +1053,7 @@ work/drafts/report.md はあるか: False
 <g class="fig-gray"><rect x="470" y="250" width="200" height="78" rx="10"/><text class="fig-ts" x="484" y="267" dominant-baseline="central">会話の圧縮の前</text></g>
 <g class="fig-teal"><rect x="485" y="284" width="170" height="30" rx="8"/><text class="fig-th" x="570" y="299" text-anchor="middle" dominant-baseline="central">PreCompact</text></g>
 </svg>
-<figcaption>図 1　フックが動く時点。枠は、くり返す範囲。緑がフックのイベント。</figcaption>
+<figcaption>図 2　フックが動く時点。枠は、くり返す範囲。緑がフックのイベント。</figcaption>
 </figure>
 
 | 動く回数 | イベント | 時点 | できること |
@@ -1135,7 +1202,7 @@ options = ClaudeAgentOptions(
 <line class="fig-arr" x1="530" y1="200" x2="414" y2="200"/><path class="fig-head" d="M419 195 L410 200 L419 205"/>
 <text class="fig-ts" x="469" y="214" text-anchor="middle" dominant-baseline="central">結果</text>
 </svg>
-<figcaption>図 2　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
+<figcaption>図 3　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -1161,7 +1228,7 @@ options = ClaudeAgentOptions(
 <line class="fig-arr" x1="260" y1="394" x2="86" y2="394"/><path class="fig-head" d="M91 389 L82 394 L91 399"/>
 <text class="fig-ts" x="170" y="380" text-anchor="middle" dominant-baseline="central">⑧ 結果を渡す</text>
 </svg>
-<figcaption>図 3　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
+<figcaption>図 4　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
 </figure>
 
 ##### 引数は 3 つ、指示は戻り値で伝える
@@ -1294,7 +1361,7 @@ HookMatcher(matcher="Bash", hooks=[check_command], on_failure="block")
 <line class="fig-arr" x1="50" y1="258" x2="20" y2="258"/><line class="fig-arr" x1="20" y1="258" x2="20" y2="34"/><line class="fig-arr" x1="20" y1="34" x2="43" y2="34"/><path class="fig-head" d="M40 29 L48 34 L40 39"/>
 <text class="fig-ts" x="20" y="300" dominant-baseline="central">終わらずに、作業に戻る</text>
 </svg>
-<figcaption>図 4　Stop フックで、テストに合格するまで続けさせる流れ。紫が Claude、緑が自分のコード。</figcaption>
+<figcaption>図 5　Stop フックで、テストに合格するまで続けさせる流れ。紫が Claude、緑が自分のコード。</figcaption>
 </figure>
 
 - **`decision: "block"` が止めるのは、「終わること」です。** 作業を止めるのではなく、逆に続けさせます。`PreToolUse` で `"deny"` を返すと操作が止まるのとは、向きが違います。
@@ -1753,11 +1820,26 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="美術館のチームは、Python で作った収蔵品の管理アプリに、修復の記録をまとめるエージェントを組み込みます。修復の記録は、館内のネットワークからしか届かないデータベースにあります。Claude Code と同じファイルのツールとフックも使います。サーバーは、チームがすでに運用しています。最も適切な設計はどれですか。"
+  :choices="['Messages API の web_fetch に、館内のデータベースの URL を渡す', 'Managed Agents のクラウド環境で、Bash から館内のデータベースにつなぐ', 'Agent SDK をアプリに組み込み、データベースを調べるカスタムツールを作る', 'Agent SDK をアプリに組み込み、モデルも館内で動かして外への通信をなくす']"
+  answer="C"
+>
+
+- **A（誤り）**：`web_fetch` で取得するのは、Anthropic の側です。館内にしかないデータベースには届きません。
+- **B（誤り）**：サンドボックスは Anthropic の側にあるので、そのままでは届きません。
+- **C（正解）**：カスタムツールはアプリのプロセスの中で動くので、アプリから届くデータベースを使えます。ファイルのツールとフックも付いてきます。
+- **D（誤り）**：Agent SDK で自分の側に置けるのは、ループとツールです。モデルは館内では動きません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
 - ほかの結果を待たずに最後まで進められる仕事は、分けて並列に。互いに依存する工程は、1 つのエージェントで進める。
 - 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。ループ、隔離、保存の 3 つを、だれが受け持つかで見る。
+- Agent SDK では、ループと組み込みツールは `claude` のプロセス、カスタムツールはアプリのプロセスで動く。モデルは自分のマシンにはなく、ツールの結果は次のリクエストで送られる。
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
 - 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
@@ -1773,6 +1855,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
 - [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、ストリーミング、`stop_reason`）、[Build in Console（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/onboarding)（画面で試してからコードで使う流れ）、[Tools（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/tools)（ツールの無効化、カスタムツール）、[Permission policies（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/permission-policies)、[Subscribe to webhooks（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/webhooks)、[Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（費用と計算例）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`claude -p`、`--continue`、`--resume`）
+- [Self-hosted sandboxes（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes)、[MCP tunnels（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/overview)、[Web fetch tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)（内部のシステムに届くか）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（`WebFetch` が断る取得先）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
@@ -1781,5 +1864,5 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 31 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない |
-| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた |
+| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
