@@ -488,12 +488,69 @@ Claude の答え:
 - **結果ごとに、`user` メッセージを分ける**：組は違うままです。並列の呼び出しも減ります。
 - **`disable_parallel_tool_use: true` にする**：`tool_choice` の中に書く設定で、1 回の応答の呼び出しを 1 つまでにします。取り違えは起きにくくなりますが、同時に進められないので遅くなります。組み合わせ方の誤りも、コードに残ります。
 
-### 画像とファイルの渡し方
+### 画像とファイルの渡し方 {#image-input}
 
 - 画像の渡し方は 3 つです。`base64`（中身を文字に変えて埋め込む）、`url`、`file`（Files API で先に送り、`file_id` で指す）。
 - 使える形式は、JPEG、PNG、GIF、WebP です。
-- 画像は、質問の文章より**前**に置くと、結果が良くなります。
+- 画像は、質問の文章より**前**に置くのが、公式の勧める並べ方です（[並べ方の例](#image-before-text)）。
 - 会話が続くと、履歴の画像も毎回送り直します。base64 ではリクエストが大きくなるので、何度も使う画像は **Files API** に置きます。小さくなるのはリクエストの大きさで、画像のトークン数は変わりません。
+
+試験ガイドでは、分野 2 の「Messages API の仕組み」に、画像を扱う**ビジョン**が入っています。
+
+#### 画像を先に、質問を後に置く {#image-before-text}
+
+`content` の配列に、画像のブロック、文章のブロックの順で並べます。
+
+```python
+import base64
+from pathlib import Path
+
+
+def image_block(path):
+    data = base64.standard_b64encode(Path(path).read_bytes()).decode("ascii")
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+    }
+
+
+# 1 枚のとき：画像、質問の順
+content = [
+    image_block("shell.jpg"),
+    {"type": "text", "text": "この貝殻の、模様の特徴を説明してください。"},
+]
+
+# 複数枚のとき：それぞれの直前に名前を置き、質問は最後
+content = [
+    {"type": "text", "text": "Image 1:"},
+    image_block("shell_a.jpg"),
+    {"type": "text", "text": "Image 2:"},
+    image_block("shell_b.jpg"),
+    {"type": "text", "text": "Image 1 と Image 2 の貝殻の、模様の違いを説明してください。"},
+]
+
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=16000,
+    messages=[{"role": "user", "content": content}],
+)
+```
+
+- **名前を付けると、質問や次の会話で「Image 2」のように指せます。**
+- **この順番は推奨で、必須ではありません。** 画像を文章の後や間に置いてもエラーにはならず、公式ドキュメントは、それでも十分に働くと書いています。
+- **長い文書を質問より前に置くのと、同じ考え方です。** 公式ドキュメントも、この 2 つを並べて説明しています。
+
+#### 間違えやすい渡し方 {#image-input-mistakes}
+
+- **`system` に画像を入れる**：`system` に書けるのは、文字列か `text` のブロックだけです。画像は `user` のメッセージに入れます。
+- **base64 の文字列を、`text` に書く**：ただの長い文字列として届き、画像としては扱われません。`image` ブロックの `source` に入れます。
+- **先に別の呼び出しで説明文にし、次の呼び出しには説明文だけを渡す**：貝殻の写真で、2 回の呼び出しを順に見ます。
+  1. **1 回目：写真を渡し、説明文を書かせます。** 説明文に「茶色のしま模様」とだけ書かれ、縁の小さな欠けが書かれなければ、欠けの情報はここで落ちます。
+  2. **2 回目：説明文と、「欠けはありますか」という質問だけを渡します。** 写真は渡らないので、Claude は、落ちた情報があることを知らないまま答えます。
+
+  1 回目に質問を渡していないと、何が大事かを知らずに説明文を書くので、必要な細部が抜けやすくなります（公式ドキュメントにはない、このページの補足です）。
+
+  この方法は、呼び出しの順だけを見ると「画像が先、質問が後」に見えます。しかし、公式の勧める順番は、**同じリクエストの `content` の中での並び**のことです。見分けるときは、並びに加えて、**質問に答えるリクエストに、画像そのものが入っているか**を確かめます。
 
 ### その場で呼ぶか、まとめて預けるか
 
@@ -2561,7 +2618,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 - [Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)（`id` と `tool_use_id` の対応、結果を置く場所）
 - [コルーチンとタスク（Python のドキュメント）](https://docs.python.org/ja/3/library/asyncio-task.html)（`gather` は渡した順、`as_completed` は終わった順に結果を返すこと）
-- [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー）
+- [Vision（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/vision) と [Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（構成、ブロックの種類、料金、上限、ダウンロード、エラー、画像と文章の順番、複数枚の名前）、[Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（長い文書を質問より前に置くこと）、[Create a Message（Claude API Docs）](https://platform.claude.com/docs/en/api/messages/create)（`system` に書ける形）
 - [Multilingual support（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/multilingual-support)（答える言語の指定、`system` に置く理由）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
