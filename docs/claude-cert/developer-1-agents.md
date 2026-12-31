@@ -127,6 +127,135 @@ outline: [2, 4]
 
 **セルフホストのサンドボックス**は、Managed Agents のツールの実行だけを、自分の環境に移す形です。ファイルは手元に残りますが、**ツールの結果と会話の記録は、Anthropic に届きます**。記録の保存の条件は、変わりません。ループを含むサービスの全体を自分で動かす形（self-hosted Claude Managed Agents）は別のもので、利用には申し込みが要ります。
 
+#### 任せられるものは 3 つ {#three-things-to-run}
+
+エージェントを動かすには、Claude を呼ぶコードのほかに、次の 3 つが要ります。どれをだれが受け持つかで見ると、上の表の違いがつかめます。
+
+- **ループ**：Claude の返事を受け取り、頼まれたツールを動かし、結果を返すことを、仕事が終わるまでくり返す部分です。
+- **隔離された実行環境（サンドボックス）**：コマンドやファイルの操作を、ほかのシステムから切り離して行う場所です。
+- **会話の履歴とファイルの保存**：続きから再開したり、成果物を取り出したりするための置き場所です。
+
+選ぶ形によって、自分に残るものが違います。
+
+- **Messages API で自作**：3 つとも、自分で用意します。
+- **Agent SDK**：ループは SDK が持っています。隔離と保存は、自分で用意します。
+- **Claude Code の `claude -p`**：Agent SDK と同じです。
+- **Managed Agents のクラウド環境**：3 つとも、Anthropic に任せます。
+- **Managed Agents のセルフホストのサンドボックス**：ループと会話の履歴は Anthropic に任せ、隔離された実行環境と、その中のファイルは自分で受け持ちます。
+
+初めの 3 つは、書くコードの量は違っても、ループとツールが動くのは**自分が用意したマシン**です。「Agent SDK にすれば、サーバーの運用も任せられる」とは考えないようにします。
+
+#### `claude -p` で動かす場合 {#claude-p-runtime}
+
+`claude -p "依頼"` は、Claude Code を、対話の画面を出さずに動かすコマンドです。依頼を 1 つ渡すと、終わるまでツールを使って進め、結果を出力して終了します。スクリプトや CI から呼ぶときに使います。公式ドキュメントは、これを「Agent SDK を、コマンドラインから使う形」と説明しています。
+
+- **付いてくるもの**：ループと、ファイルの読み書きやコマンドの実行などの、Claude Code のツール。
+- **自分で用意するもの**：動かすマシン、隔離、保存。会話の記録は、そのマシンのディスクに残ります。`--continue` や `--resume` で続きを頼めますが、使い捨てのコンテナなら、記録もいっしょに消えます。
+
+`-p` が省くのは画面でのやり取りで、マシンの用意ではありません。終わるまで、そのマシンを動かしておく必要があります。CI での使い方は、[Developer 分野 2 の「CI への組み込み」](./developer-2-integration#ci-への組み込み) にあります。
+
+#### 問題文の条件を読み分ける {#read-runtime-conditions}
+
+- **「結果は後でよい」「翌日までにあればよい」**：その場で返事を待たなくてよい（非同期でよい）、という意味です。**夜間に自分のマシンで動かす、という指定ではありません。** 動かす場所は、ほかの条件で決めます。
+- **「数分から数時間かかる」「ツールを何度も使う」**：公式ドキュメントが、Managed Agents の向く場面に挙げているものです。
+- **「基盤を持ちたくない」「サーバーの運用に人を割けない」**：3 つとも任せられる、Managed Agents のクラウド環境に寄ります。
+- **「毎週決まった時刻に動かす」**：これだけでは決まりません。自分のマシンの定期実行でも、Managed Agents の定期実行（scheduled deployments）でもできます。
+- **「ZDR が必須」「HIPAA の対象のデータを扱う」**：上の「選ぶときの順」の 1 番目です。ほかの条件が Managed Agents に向いていても、原則として外します。セルフホストのサンドボックスにしても、対象にはなりません。ZDR の例外は、サービスの全体を自分で動かす形です。HIPAA には、この例外の記載がありません。
+
+#### Managed Agents で、1 件の仕事を動かす流れ {#managed-agents-flow}
+
+Managed Agents は、次の 4 つの要素でできています。
+
+- **エージェント（agent）**：モデル、システムプロンプト、使えるツールなどの設定。
+- **環境（environment）**：ツールとコードが動く場所の設定。`cloud` なら、Anthropic が動かすサンドボックスです。
+- **セッション（session）**：エージェントを環境の中で動かす、1 件分の実行。会話の履歴と、専用のサンドボックスを持ちます。
+- **イベント（event）**：自分のアプリケーションとエージェントの間で送り合う、依頼、結果、状態の知らせ。
+
+流れは、次のとおりです。**1 と 2 は初めに 1 回だけ**行い、ID を保存して使い回します。**3 から 5 は、依頼のたびに**行います。
+
+1. `agents.create` で、エージェントを作る。
+2. `environments.create` で、環境を作る。
+3. `sessions.create` で、セッションを作る。`initial_events` に依頼を入れると、**作成と開始が 1 回の呼び出しで済みます**。入れなければ、セッションができるだけで、仕事は始まりません。
+4. 終わるのを待つ。
+5. エージェントが `/mnt/session/outputs/` に書いたファイルを、Files API で一覧にして、取り出す。
+
+次は、1 年分の日の出の時刻を計算させ、CSV とグラフを受け取る例です。
+
+```python
+import time
+
+import anthropic
+
+client = anthropic.Anthropic()
+
+# 1. エージェントを作る（初めに 1 回）
+agent = client.beta.agents.create(
+    name="sunrise-chart",
+    model="claude-opus-5-6",
+    system="計算は Python で行い、成果物は /mnt/session/outputs/ に保存する。",
+    tools=[{"type": "agent_toolset_20260401"}],
+)
+
+# 2. 環境を作る（初めに 1 回）
+environment = client.beta.environments.create(
+    name="python-cloud",
+    config={
+        "type": "cloud",
+        "networking": {"type": "limited", "allow_package_managers": True},
+    },
+)
+
+# 3. 依頼ごとにセッションを作り、同時に始める
+session = client.beta.sessions.create(
+    agent=agent.id,
+    environment_id=environment.id,
+    initial_events=[
+        {
+            "type": "user.message",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "北緯 35 度、東経 135 度の、2027 年の日の出の時刻を"
+                    "毎日分計算し、sunrise.csv と sunrise.png に保存して。",
+                }
+            ],
+        }
+    ],
+)
+
+# 4. 終わるのを待つ
+while session.status in ("running", "rescheduling"):
+    time.sleep(10)
+    session = client.beta.sessions.retrieve(session.id)
+print(session.status)
+
+# 5. 成果物を一覧にして、取り出す
+expected = {"sunrise.csv", "sunrise.png"}
+for _ in range(6):
+    files = list(
+        client.beta.files.list(
+            scope_id=session.id,
+            betas=["managed-agents-2026-04-01"],
+        )
+    )
+    if expected <= {file.filename for file in files}:
+        break
+    time.sleep(5)  # 一覧に出るまで、数秒かかることがある
+
+for file in files:
+    if file.filename in expected:
+        client.files.download(file.id).write_to_file(file.filename)
+```
+
+- **`agent_toolset_20260401`**：コマンドの実行、ファイルの操作、Web の検索と取得をまとめた、組み込みのツールです。
+- **`networking`**：サンドボックスから出られる通信先です。`limited` は、許した相手だけに絞ります。この例では、パッケージの配布元だけを許しています。省くと `unrestricted` になり、ほぼ制限なく外へ出られます。
+- **`scope_id`**：セッションの ID を渡すと、そのセッションのファイルに絞れます。この絞り込みにはベータのヘッダーが要るので、`betas` を書きます。`agents`、`environments`、`sessions` の呼び出しでは、SDK が自動で付けます。
+- **一覧に出る時期**：ファイルが一覧に出るのは、書き終えた少しあとです。セッションが `idle`（待機中）になってから、数秒かかることもあります。見つからなければ、少し待って一覧を取り直します。
+
+**`idle` は、「成功した」という意味ではありません。** エージェントが止まって、次の入力を待っている状態です。仕事を終えたときのほか、ツールの確認への返事を待つときなどにも `idle` になります。理由は、`session.status_idle` イベントの `stop_reason` で確かめます。`end_turn` は、エージェントが自分の番を終えたか、こちらが中断させたときの値です。成果物の中身が正しいかは、別に確かめます。
+
+このコードは、本物の API では動かしていません。まねた応答を返すサーバーを手元に用意し、呼び出しの順番と、ファイルを取り出すところまでを確かめました。
+
 ### Agent SDK を自分で動かすときの注意
 
 - 1 つのセッションが、1 つのプロセス（動いているプログラム）になります。会話の記録、`CLAUDE.md`、作ったファイルは、**そのサーバーのディスク**にあります。
@@ -1529,11 +1658,25 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="天文の愛好会が、公開されている観測データを集めて整理し、図表の付いた資料を作る仕事を、Claude に任せます。1 件に 2 時間ほどかかり、結果は翌日までにあれば足ります。会にはサーバーがなく、実行環境の管理もしたくありません。データの保存に、特別な条件はありません。「会員のパソコンで、夜のうちに claude -p を動かす」という案について、最も適切な判断はどれですか。"
+  :choices="['採用する。翌日までという条件は、夜間に手元で動かす指定にあたる', '採用する。claude -p なら、ツールは Anthropic のサンドボックスで動く', '採用しない。claude -p にはループがなく、ツールを続けて使えない', '採用しない。マシンと隔離の管理が残るので、Managed Agents のクラウド環境を使う']"
+  answer="D"
+>
+
+- **A（誤り）**：「翌日までにあればよい」は、その場で待たなくてよいという意味です。動かす場所は決めていません。
+- **B（誤り）**：`claude -p` のツールは、コマンドを動かしたマシンで動きます。
+- **C（誤り）**：`claude -p` にも、ループは付いています。採用しない理由が違います。
+- **D（正解）**：`claude -p` では、パソコンを動かし続けることも、隔離も、会の仕事に残ります。クラウド環境なら、ループ、隔離、保存を任せられます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
 - ほかの結果を待たずに最後まで進められる仕事は、分けて並列に。互いに依存する工程は、1 つのエージェントで進める。
-- 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。
+- 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。ループ、隔離、保存の 3 つを、だれが受け持つかで見る。
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
 - 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
@@ -1546,7 +1689,9 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 1 の出題目標
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、単純な形から始めること）
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
-- [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、データの保存、セルフホストのサンドボックス）
+- [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
+- [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、`stop_reason`）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
+- [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`claude -p`、`--continue`、`--resume`）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
@@ -1555,5 +1700,5 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2026 年 12 月 31 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた |
-| 確かめていない内容 | 条件で選ぶ表、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない |
+| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
