@@ -1370,9 +1370,80 @@ Python 3.13 で動かした出力です。
 | 利用者ごとに会話を続ける | セッションの ID を利用者と対応させて保存し、`resume` に渡す |
 | 直前の会話だけを続ける | `continue`。最も新しいセッションを選ぶので、**複数の利用者がいるサーバーには向かない** |
 | 別のサーバーでも会話を続ける | 履歴を共有の置き場に写す（`SessionStore`）。ファイルは、その機械にしかない |
-| 会話を残さない | 書き込みを止める（TypeScript では `persistSession: false`） |
+| 会話を残さない | 書き込みを止める（[止め方](#no-session-persistence)） |
 
 セッションが残すのは会話だけです。エージェントが変えたファイルは、戻りません。
+
+#### 会話の記録を、ディスクに残さない {#no-session-persistence}
+
+「会話の内容を、サーバーに残してはいけない」という要件なら、**書き込みそのものを止めます**。続きから再開しないことや、あとで消すことでは、書き込みは止まりません。
+
+##### 何も設定しないと、記録が残る {#session-files-default}
+
+Agent SDK は、セッションの記録（トランスクリプト）を、自動でファイルに書きます。
+
+- **中身**：プロンプト、ツールの呼び出しと結果、Claude の応答。ツールが読んだファイルの内容や、コマンドの出力も入ります。
+- **場所**：`~/.claude/projects/` の下の、作業ディレクトリごとのフォルダー。1 つのセッションが、1 つの `.jsonl` ファイルになります。
+- **保護**：暗号化されていません。守っているのは、OS のファイルの権限だけです。
+- **期間**：既定では、30 日より古くなると、掃除の対象になります。
+
+##### 書き込みを止める方法 {#stop-session-write}
+
+使うものによって、書き方が違います。
+
+- **TypeScript の Agent SDK**：`options` に `persistSession: false` を渡します。
+- **Python の Agent SDK**：同じオプションはありません。`env` で、環境変数 `CLAUDE_CODE_SKIP_PROMPT_HISTORY` を `"1"` にします。
+- **`claude -p`**：`--no-session-persistence` を付けます。
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions
+
+options = ClaudeAgentOptions(
+    env={"CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1"},
+)
+```
+
+```typescript
+const options = { persistSession: false };
+```
+
+```bash
+claude -p "この相談に答えて" --no-session-persistence
+```
+
+どの方法でも、止めたセッションは、あとから再開できません。会話の続きが要るなら、1 つのプロセスが動いている間に続けるか、必要な情報だけを自分で保存します。
+
+##### 似ているが、書き込みが止まらない対策 {#not-stopping-write}
+
+- **`resume` や `continue` を使わない**：前の会話を引き継がないだけです。新しいセッションの記録は、毎回書かれます。
+- **`maxTurns`（Python では `max_turns`）を減らす**：減るのはくり返しの回数です。1 ターンで終わっても、最初のプロンプトが記録されます。
+- **`cwd` を一時的なディレクトリにして、終わったら消す**：記録の保存先は、`cwd` の中ではありません。`cwd` を消しても、`~/.claude/projects/` に残ります。
+- **`cleanupPeriodDays` を短くする**：消えるまでの日数が変わるだけです。最小は 1 日で、`0` はエラーになります。
+
+##### 止めても、残るもの {#still-saved}
+
+- **一部のファイル**：公式ドキュメントは、止めても一部のセッションのファイルは保存される、としています。例は、デバッグログを有効にしているときのログです。
+- **エージェントが自分で書いたファイル**：ツールで作ったり変えたりしたファイルは、会話の記録とは別です。
+- **API に送った内容**：ローカルの記録を止めても、Anthropic の側での保持は変わりません。そちらは、契約とゼロデータ保持（ZDR）の話です。
+
+##### `SessionStore` を使っている場合 {#store-and-persistence}
+
+`SessionStore` は、会話の記録を、自分で用意した保存先にも写すしくみです。ローカルに書いた記録をもとに写すので、TypeScript で `persistSession: false` と一緒に使うと、起動時にエラーになります。
+
+Python で `CLAUDE_CODE_SKIP_PROMPT_HISTORY` と一緒に使ったときの動きは、公式ドキュメントでは見つけていません。0.2.205 で試すと、エラーは出ず、**保存先にも何も写りませんでした**。
+
+記録を自分の保存先だけに置き、ローカルに残したくないときは、公式ドキュメントは、環境変数 `CLAUDE_CONFIG_DIR` で、記録の置き場所を新しい一時ディレクトリに変える方法を案内しています。書き込みは止まらないので、終わったらそのディレクトリを自分で消します。
+
+##### 動かして確かめたこと {#persistence-check}
+
+Python の Agent SDK（0.2.205）を、まねた応答を返す手元のサーバーにつなぎました。どれも、実行のあとに作業ディレクトリを消し、プロンプトの本文が入った `.jsonl` ファイルを数えた結果です。
+
+- 既定のまま：1 件
+- `max_turns=1`：1 件
+- `CLAUDE_CODE_SKIP_PROMPT_HISTORY` を `"1"`：0 件
+- `--no-session-persistence` を付ける：0 件
+
+本物の API と、TypeScript の `persistSession` は動かしていません。
 
 ### 試験での見分け方
 
@@ -2578,6 +2649,20 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="17"
+  question="家系図の調査を手伝うサービスを、Python の Agent SDK で作っています。相談は 1 回で終わり、続きから再開することはありません。相談の内容を、サーバーのディスクに会話の記録として残さないことが要件です。最も適切な設計はどれですか。"
+  :choices="['resume と continue を使わず、相談のたびに新しいセッションで始める', '相談ごとに一時的なディレクトリを cwd にし、終わったら消す', 'env の環境変数で、記録を書かないように設定する', 'cleanupPeriodDays を最小の 1 にして、早く消えるようにする']"
+  answer="C"
+>
+
+- **A（誤り）**：前の会話を引き継がないだけで、新しいセッションの記録は書かれます。
+- **B（誤り）**：記録の保存先は `cwd` の中ではないので、消しても残ります。
+- **C（正解）**：`CLAUDE_CODE_SKIP_PROMPT_HISTORY` を `"1"` にすると、記録の書き込みそのものが止まります。再開はできなくなりますが、この要件では困りません。
+- **D（誤り）**：書き込みは止まりません。消えるまでの間、ディスクに残ります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2589,6 +2674,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
 - 画面で選んだ設定は、リクエストに入れなければ届かない。選べる値の一覧から `system` の文を作り、毎回送る。
 - 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
+- 会話の記録を残さないなら、書き込みを止める。再開しない、`cwd` を消す、保存の日数を短くする、では止まらない。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
@@ -2624,12 +2710,13 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Mid-conversation system messages（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
 - [Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（世代による ID の形の違い、固定の意味、周りの仕組みの更新）、[Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（廃止の予定、`temperature` などの削除）
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（場所の間で同期されないこと、実行環境の違い）、[Using Skills in Claude（Claude ヘルプセンター）](https://support.claude.com/en/articles/12512180-using-skills-in-claude)（claude.ai での共有）
-- [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)
+- [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)（記録の場所、記録を残さない方法）
+- [Explore the .claude directory の Plaintext storage（Claude Code Docs）](https://code.claude.com/docs/en/claude-directory#plaintext-storage)（記録の中身、暗号化されないこと、掃除の期間、書き込みを止める方法と残るもの）、[Agent SDK reference - TypeScript（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/typescript)（`persistSession`）、[Persist sessions to external storage（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/session-storage)（`SessionStore` との組み合わせ、`CLAUDE_CONFIG_DIR`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_SKIP_PROMPT_HISTORY`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--no-session-persistence`）、[Data usage（Claude Code Docs）](https://code.claude.com/docs/en/data-usage)（Anthropic の側での保持）
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)（優先順位、一覧が合わさることと例外）、[All settings の allowManagedPermissionRulesOnly（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)、[Managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)（開発者が足せるもの）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)（フォルダーの信頼とプロジェクトの `allow`）、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
 - [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 30 日 |
+| 最終確認日 | 2026 年 12 月 31 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
 | 確かめていない内容 | 「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
