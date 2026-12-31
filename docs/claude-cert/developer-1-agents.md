@@ -171,12 +171,29 @@ Managed Agents は、次の 4 つの要素でできています。
 - **セッション（session）**：エージェントを環境の中で動かす、1 件分の実行。会話の履歴と、専用のサンドボックスを持ちます。
 - **イベント（event）**：自分のアプリケーションとエージェントの間で送り合う、依頼、結果、状態の知らせ。
 
-流れは、次のとおりです。**1 と 2 は初めに 1 回だけ**行い、ID を保存して使い回します。**3 から 5 は、依頼のたびに**行います。
+エージェントと環境は、一度作れば ID で使い回せます。依頼ごとに作るのは、セッションだけです。
+
+##### 画面で試してから、コードで使う {#console-to-code}
+
+エージェントは、Claude Console（API を管理する Web の画面）でも作れます。公式ドキュメントが案内している進め方は、次のとおりです。
+
+1. Console の画面で、エージェントを設定する。
+2. 同じ画面でセッションを試しに動かし、システムプロンプトとツールの選び方が、期待どおりに働くかを見る。
+3. 期待どおりになったら、エージェントの ID と環境の ID を写し、自分のコードの `sessions.create` に渡す。
+
+画面でできることと、コードが要ることは、次のように分かれます。
+
+- **画面で決められる**：モデル、システムプロンプト、組み込みのツール、MCP サーバー、Skills。
+- **コードが要る**：自分のアプリケーションから自動で仕事を頼むこと、結果を別のしくみに渡すこと、カスタムツールの実行。カスタムツールは自分で定義するツールで、Claude は「この引数で使いたい」と求めるだけです。実行して結果を返すのは、自分のコードです。
+
+##### 呼び出しの順番と、コードの例 {#managed-agents-code}
+
+コードだけで行うときの流れは、次のとおりです。**1 と 2 は初めに 1 回だけ**行います。画面で作ったものを使うなら、省けます。**3 から 5 は、依頼のたびに**行います。
 
 1. `agents.create` で、エージェントを作る。
 2. `environments.create` で、環境を作る。
 3. `sessions.create` で、セッションを作る。`initial_events` に依頼を入れると、**作成と開始が 1 回の呼び出しで済みます**。入れなければ、セッションができるだけで、仕事は始まりません。
-4. 終わるのを待つ。
+4. 終わったことを確かめる。
 5. エージェントが `/mnt/session/outputs/` に書いたファイルを、Files API で一覧にして、取り出す。
 
 次は、1 年分の日の出の時刻を計算させ、CSV とグラフを受け取る例です。
@@ -252,9 +269,73 @@ for file in files:
 - **`scope_id`**：セッションの ID を渡すと、そのセッションのファイルに絞れます。この絞り込みにはベータのヘッダーが要るので、`betas` を書きます。`agents`、`environments`、`sessions` の呼び出しでは、SDK が自動で付けます。
 - **一覧に出る時期**：ファイルが一覧に出るのは、書き終えた少しあとです。セッションが `idle`（待機中）になってから、数秒かかることもあります。見つからなければ、少し待って一覧を取り直します。
 
-**`idle` は、「成功した」という意味ではありません。** エージェントが止まって、次の入力を待っている状態です。仕事を終えたときのほか、ツールの確認への返事を待つときなどにも `idle` になります。理由は、`session.status_idle` イベントの `stop_reason` で確かめます。`end_turn` は、エージェントが自分の番を終えたか、こちらが中断させたときの値です。成果物の中身が正しいかは、別に確かめます。
-
 このコードは、本物の API では動かしていません。まねた応答を返すサーバーを手元に用意し、呼び出しの順番と、ファイルを取り出すところまでを確かめました。
+
+##### 終わったことを知る方法 {#know-when-finished}
+
+- **状態を問い合わせる**：`sessions.retrieve` で、`status` をくり返し見ます。上の例の形です。
+- **イベントのストリーミング**：接続を開いたままにして、途中の様子も、止まったことも、起きたときに受け取ります。止まった知らせは `session.status_idle` です。届くのは接続を開いたあとのイベントだけなので、始める前に開きます。`initial_events` で始めたときなどの、開く前のイベントは、`sessions.events.list` で取れます。
+- **Webhook**：状態が変わったときに、Anthropic から、登録しておいた自分の URL へ知らせが届くしくみです。止まった知らせは、名前が少し違い、`session.status_idled` です。**届くのはイベントの `type` と `id` で、中身の全体ではありません。** 知らせを受けたら、対象のセッションを `GET` で取り直します。同じ知らせが 2 回以上届くことも、届かずに終わることもあります。
+
+どの方法でも、**`idle` は「成功した」という意味ではありません。** エージェントが止まって、次の入力を待っている状態です。止まった理由は、`session.status_idle` イベントの `stop_reason` の `type` で見分けます。
+
+- `end_turn`：エージェントが自分の番を終えた。または、こちらが中断させた。
+- `requires_action`：カスタムツールの結果や、ツールの実行の承認を待っている。返事を送らないと進まない。
+- `budget_reached`：セッションに付けた費用の上限（budget）に達した。
+
+`end_turn` でも、成果物の中身が正しいかは、別に確かめます。
+
+##### 必ず守らせたいことは、設定で決める {#enforce-with-settings}
+
+システムプロンプトは、エージェントへの指示です。「外部のサイトに書き込まない」と書いても、できなくなるわけではありません。公式ドキュメントも、モデルのふるまいは安全のための制御ではないとして、通信の設定と、ツールの実行の許可で制限するように書いています。
+
+- **使わせない**：ツールを無効にします（`enabled: False`）。
+- **実行の前に、人が承認する**：`permission_policy` を `always_ask` にします。承認するまで、そのツールは動きません。
+- **通信できる相手を絞る**：環境の `networking` を `limited` にし、許す相手だけを `allowed_hosts` に書きます。
+
+次は、Web の取得を無効にし、コマンドの実行の前に承認を求める `tools` です。
+
+```python
+tools=[
+    {
+        "type": "agent_toolset_20260401",
+        "configs": [
+            {"name": "web_fetch", "enabled": False},
+            {"name": "bash", "permission_policy": {"type": "always_ask"}},
+        ],
+    }
+]
+```
+
+`web_fetch` を無効にしても、`bash` から外部へ要求を送れます。外部との通信を止めたいなら、環境の `networking` もあわせて絞ります。
+
+`permission_policy` には、次の 3 つがあります。
+
+- `always_allow`：確認なしで動く。Claude API では、組み込みのツールとカスタムツールの既定値です。
+- `always_ask`：1 回ごとに承認を待つ。Claude API では、MCP サーバーのツールの既定値です。
+- `auto`：許すか、断るか、人に聞くかを、Anthropic のサーバーが判断する。
+
+つまり、組み込みのツールは、何も書かなければ確認なしで動きます。承認が要るなら、自分で設定します。
+
+##### 費用 {#managed-agents-cost}
+
+かかるのは、次の 2 つです。
+
+- **トークン**：使ったモデルの、通常の料金です。プロンプトキャッシュの割引も同じように働きます。
+- **セッションの実行時間**：1 時間あたり 0.08 ドル。状態が `running` の間だけ数えます。`idle` で返事を待つ時間は、入りません。
+
+ほかに、Web の検索を使えば、1,000 回あたり 10 ドルがかかります。
+
+公式の計算例は、Claude Opus 5.6 で 1 時間動かし、入力 5 万トークン、出力 1.5 万トークンを使う場合です。
+
+- 入力：50,000 × 4 ドル ÷ 1,000,000 ＝ 0.20 ドル
+- 出力：15,000 × 20 ドル ÷ 1,000,000 ＝ 0.30 ドル
+- 実行時間：1 時間 × 0.08 ドル ＝ 0.08 ドル
+- **合計：0.58 ドル**
+
+**Message Batches API の割引は、使えません。** 結果を急がない仕事でも、Managed Agents で動かせば、トークンは通常の料金です。
+
+料金は、2026 年 12 月 31 日に公式ページで確かめたものです。変わることがあるので、使う前に[料金のページ](https://platform.claude.com/docs/en/about-claude/pricing#claude-managed-agents-pricing)を見てください。
 
 ### Agent SDK を自分で動かすときの注意
 
@@ -1690,7 +1771,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、単純な形から始めること）
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
-- [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、`stop_reason`）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
+- [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、ストリーミング、`stop_reason`）、[Build in Console（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/onboarding)（画面で試してからコードで使う流れ）、[Tools（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/tools)（ツールの無効化、カスタムツール）、[Permission policies（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/permission-policies)、[Subscribe to webhooks（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/webhooks)、[Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（費用と計算例）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`claude -p`、`--continue`、`--resume`）
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
