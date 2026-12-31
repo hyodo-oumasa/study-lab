@@ -708,6 +708,119 @@ Invalid structured content returned by tool get_high_tide: '高い' is not of ty
 
 どれか 1 つを設定しても、ほかの形は決まりません。はじめの 2 つが何を保証するかは、[分野 2 の「形の指定は、どこまで結果を保証するか」](./developer-2-integration#schema-guarantee)にあります。
 
+### ツールの一覧が変わったことを、クライアントに知らせる {#tools-list-changed}
+
+MCP サーバーのツールは、動いている間に増えたり減ったりすることがあります。クライアントは、前に受け取った一覧を使い続けるので、サーバーが変化を知らせ、クライアントが一覧を取り直します。以下は、仕様の 2026 年 7 月 28 日の版の決まりです。
+
+#### 流れ {#list-changed-flow}
+
+<figure class="fig" id="fig-list-changed" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 560" role="img" aria-labelledby="fig-list-changed-title" style="min-width:0;max-width:460px">
+<title id="fig-list-changed-title">ツールの一覧が変わったときの流れ。時間は上から下へ進む。1、クライアントが server/discover を送る。2、サーバーが listChanged が true だと答える。3、クライアントが tools/list を送る。4、サーバーが今のツールの一覧を返す。5、クライアントが subscriptions/listen を送り、知らせを受け取る接続を開く。6、サーバーが受け付けたと返す。7、サーバーでツールが増える。8、サーバーが一覧が変わったという通知を送る。9、クライアントが tools/list を送り直す。10、サーバーが新しい一覧を返す</title>
+<line class="fig-life" x1="80" y1="50" x2="80" y2="548"/><line class="fig-life" x1="280" y1="50" x2="280" y2="548"/>
+<g class="fig-purple"><rect x="10" y="12" width="140" height="38" rx="8"/><text class="fig-th" x="80" y="31" text-anchor="middle" dominant-baseline="central">クライアント</text></g>
+<g class="fig-teal"><rect x="210" y="12" width="140" height="38" rx="8"/><text class="fig-th" x="280" y="31" text-anchor="middle" dominant-baseline="central">MCP サーバー</text></g>
+<line class="fig-arr" x1="84" y1="92" x2="270" y2="92"/><path class="fig-head" d="M265 87 L274 92 L265 97"/>
+<text class="fig-ts" x="180" y="78" text-anchor="middle" dominant-baseline="central">① server/discover</text>
+<line class="fig-arr" x1="276" y1="136" x2="90" y2="136"/><path class="fig-head" d="M95 131 L86 136 L95 141"/>
+<text class="fig-ts" x="180" y="122" text-anchor="middle" dominant-baseline="central">② listChanged: true</text>
+<line class="fig-arr" x1="84" y1="188" x2="270" y2="188"/><path class="fig-head" d="M265 183 L274 188 L265 193"/>
+<text class="fig-ts" x="180" y="174" text-anchor="middle" dominant-baseline="central">③ tools/list</text>
+<line class="fig-arr" x1="276" y1="232" x2="90" y2="232"/><path class="fig-head" d="M95 227 L86 232 L95 237"/>
+<text class="fig-ts" x="180" y="218" text-anchor="middle" dominant-baseline="central">④ 今の一覧</text>
+<line class="fig-arr" x1="84" y1="284" x2="270" y2="284"/><path class="fig-head" d="M265 279 L274 284 L265 289"/>
+<text class="fig-ts" x="180" y="270" text-anchor="middle" dominant-baseline="central">⑤ subscriptions/listen</text>
+<line class="fig-arr" x1="276" y1="328" x2="90" y2="328"/><path class="fig-head" d="M95 323 L86 328 L95 333"/>
+<text class="fig-ts" x="180" y="314" text-anchor="middle" dominant-baseline="central">⑥ 受け付けた</text>
+<g class="fig-amber"><rect x="210" y="350" width="140" height="30" rx="8"/><text class="fig-ts" x="280" y="365" text-anchor="middle" dominant-baseline="central">⑦ ツールが増える</text></g>
+<line class="fig-arr" x1="276" y1="424" x2="90" y2="424"/><path class="fig-head" d="M95 419 L86 424 L95 429"/>
+<text class="fig-ts" x="180" y="410" text-anchor="middle" dominant-baseline="central">⑧ 一覧が変わった（通知）</text>
+<line class="fig-arr" x1="84" y1="476" x2="270" y2="476"/><path class="fig-head" d="M265 471 L274 476 L265 481"/>
+<text class="fig-ts" x="180" y="462" text-anchor="middle" dominant-baseline="central">⑨ tools/list を送り直す</text>
+<line class="fig-arr" x1="276" y1="520" x2="90" y2="520"/><path class="fig-head" d="M95 515 L86 520 L95 525"/>
+<text class="fig-ts" x="180" y="506" text-anchor="middle" dominant-baseline="central">⑩ 新しい一覧</text>
+</svg>
+<figcaption>図 4　ツールの一覧が変わったときの流れ。通知は「変わった」と知らせるだけで、新しい一覧は、クライアントが取りに行く。</figcaption>
+</figure>
+
+- **①②**：クライアントが、`server/discover` で、サーバーにできることを聞きます。サーバーは、答えの `tools` の中に `"listChanged": true` と書きます。
+- **③④**：クライアントは、`tools/list` で一覧を取ります。
+- **⑤⑥**：クライアントは、`subscriptions/listen` で、知らせを受け取るための接続を開きます。`"toolsListChanged": true` と書いて、欲しい知らせの種類を指定します。サーバーは、頼まれていない種類の通知を送ってはいけません。
+- **⑦⑧**：一覧が変わると、サーバーは `notifications/tools/list_changed` を送ります。
+- **⑨⑩**：クライアントは、`tools/list` を送り直して、新しい一覧を受け取ります。
+
+#### 宣言と通知は、役割が違う {#declare-and-notify}
+
+- **宣言（`listChanged: true`）**：「変わったら知らせる機能がある」という、前もっての約束です。書いただけでは、いつ変わったかは伝わりません。
+- **通知（`notifications/tools/list_changed`）**：「今、変わった」という知らせです。**新しいツールの定義は入っていません。**
+
+どちらか一方では足りません。仕様は、宣言したサーバーが、接続を開いているクライアントに通知を送ることを、「すべき（SHOULD）」としています。「しなければならない（MUST）」ではないので、使うサーバーが実際に送るかは、別に確かめます。
+
+#### 通知の代わりにならない方法 {#list-changed-wrong-ways}
+
+- **通知に、新しいツールの定義を入れる**：決まりにない項目なので、クライアントが読むとは限りません。定義を渡すのは、`tools/list` の役目です。
+- **接続ごとに、`tools/list` の結果を変える**：仕様で禁止されています（MUST NOT）。ただし、リクエストに付いた認可の内容によって変えるのは、認められています。例は、権限のあるツールだけを返すことです。
+- **`Mcp-Session-Id` を発行し直して、つなぎ直させる**：この版では、通信のセッションといっしょに、このヘッダーも廃止されました。
+
+#### `ttlMs` との関係 {#list-ttl}
+
+`tools/list` の応答には、`ttlMs` が付きます。受け取ってから何ミリ秒の間、その一覧を新しいとみなしてよいかという、サーバーからの目安です。その間に変わらないという保証ではありません。
+
+- **`ttlMs`**：期間が過ぎたら、次に使うときに取り直します。通知を送らないサーバーでも使えます。
+- **通知**：期間の途中でも、変わったことがすぐに分かります。**通知が届いたら、`ttlMs` の期間が残っていても、手元の一覧は古いものとして扱います。**
+
+2 つは補い合うもので、両方を使えます。
+
+#### Python の SDK で書く {#list-changed-code}
+
+SDK（2.4.1）の `MCPServer` は、`listChanged` の宣言と、`subscriptions/listen` の受け付けを、自動で行います。自分で書くのは、**ツールを足したあとに知らせる 1 行**です。`add_tool` を呼ぶだけでは、通知は送られません。
+
+次は、流星群のデータの準備ができたら、それを調べるツールを足すサーバーです。
+
+```python
+from mcp.server.mcpserver import MCPServer
+from mcp.server.subscriptions import InMemorySubscriptionBus, ToolsListChanged
+
+bus = InMemorySubscriptionBus()  # 知らせを、開いている接続へ配る
+mcp = MCPServer("observatory", subscriptions=bus)
+
+
+@mcp.tool()
+def moon_phase(date: str) -> str:
+    """指定した日の、月の満ち欠けを返す。"""
+    return "満月"
+
+
+def meteor_shower(month: int) -> str:
+    """指定した月に見られる、流星群の名前を返す。"""
+    return "ふたご座流星群"
+
+
+# 流星群のデータの準備ができたときに、サーバーの中の処理から呼ぶ
+async def on_meteor_data_ready() -> None:
+    mcp.add_tool(meteor_shower)
+    await bus.publish(ToolsListChanged())  # この 1 行で通知が届く
+```
+
+- **`bus`**：知らせを配る部品です。リクエストの処理の外から知らせるために、自分で作って渡します。リクエストの処理の中なら、`await ctx.notify_tools_changed()` でも同じ知らせを送れます。
+- **足すきっかけ**：仕様は、同じ接続のほかのリクエストの副作用で、一覧を変えることも禁止しています。この例では、ツールの呼び出しではなく、データの準備ができたことをきっかけにしています。
+
+このサーバーに、同じプログラムの中のクライアントをつないで確かめました。
+
+- `bus.publish` の行がないと：2 秒待っても、通知は届きませんでした。
+- `bus.publish` の行があると：通知が届き、取り直した一覧に `meteor_shower` が入っていました。
+
+HTTP での接続と、Claude からの接続では、動かしていません。
+
+サーバーを何台も並べるときは、注意が要ります。`InMemorySubscriptionBus` が知らせを配るのは、同じプロセスの中だけです。別のサーバーにつながったクライアントにも届けるには、共有の置き場を通す部品を、自分で作って渡します。
+
+#### Claude Code と Agent SDK での扱い {#list-changed-claude-code}
+
+- **対話で使う Claude Code**：通知が届くと、そのサーバーの一覧を取り直します。つなぎ直す必要はありません。
+- **`claude -p` と Agent SDK**：通知で更新するのは、ツールの一覧だけです。プロンプトとリソースの一覧は、更新しません。
+
+取り直しに失敗したときは、次に成功するまで、前の一覧を使い続けます。
+
 ### 通信方法の選び方
 
 | | stdio | Streamable HTTP |
@@ -758,6 +871,7 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 3. 「Claude が何度も一覧を探りに行く」→ 一覧をリソースで見せる。
 4. 認証の選択肢では、トークンの素通しと、設定ファイルへの直書きを外す。
 5. 「`outputSchema` を宣言したのに、クライアントが結果を受け付けない」→ `structuredContent` があるか、形が合うかを見る（[ツールの結果を、プログラムにも読める形で返す](#structured-tool-result)）。
+6. 「ツールを足したのに、つなぎ直すまで現れない」→ `listChanged` の宣言だけでなく、変わったときの通知を送っているかを見る（[ツールの一覧が変わったことを、クライアントに知らせる](#tools-list-changed)）。
 
 ### 紛らわしいもの
 
@@ -817,7 +931,7 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 <line class="fig-arr" x1="340" y1="154" x2="340" y2="196"/><path class="fig-head" d="M335 191 L340 200 L345 191"/>
 <g class="fig-gray"><rect x="235" y="202" width="210" height="44" rx="8"/><text class="fig-ts" x="340" y="224" text-anchor="middle" dominant-baseline="central">計算の結果、作ったファイル</text></g>
 </svg>
-<figcaption>図 4　スキルは、手順とスクリプトのファイル。実行するのは、コード実行ツールのコンテナ。</figcaption>
+<figcaption>図 5　スキルは、手順とスクリプトのファイル。実行するのは、コード実行ツールのコンテナ。</figcaption>
 </figure>
 
 **Messages API でスキルを使うには、コード実行ツールが必須です。** `container` でスキルを、`tools` でコード実行ツールを、同じリクエストに指定します。次は、川の水位の記録（CSV）から、決まった形の月報を作らせる例です。
@@ -1016,6 +1130,20 @@ response = client.messages.create(
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="水族館の案内に使う MCP サーバーは、特別展が始まると、展示を調べるツールを自分で足します。サーバーは listChanged を true と宣言し、クライアントは toolsListChanged を true にして subscriptions/listen を開いています。ところが、足したツールは、クライアントをつなぎ直すまで現れません。仕様の 2026-07-28 の版に沿った直し方として、最も適切なものはどれですか。"
+  :choices="['足したあとに一覧の変更の通知を送り、クライアントが tools/list を送り直す', '通知に新しいツールの定義を入れ、クライアントが tools/list を省けるようにする', 'tools/list の応答の ttlMs を長くして、一覧を長く使えるようにする', 'Mcp-Session-Id を発行し直し、クライアントに新しい一覧だと伝える']"
+  answer="A"
+>
+
+- **A（正解）**：宣言は「知らせる機能がある」という約束です。変わったときには、別に通知を送ります。
+- **B（誤り）**：この通知は、定義を運びません。定義は `tools/list` で渡します。
+- **C（誤り）**：古い一覧を、さらに長く使わせることになります。
+- **D（誤り）**：このヘッダーは、この版で廃止されています。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
@@ -1023,6 +1151,7 @@ response = client.messages.create(
 - 多くの照会や大きな結果は、コードから呼ばせると、Claude が読む前に絞り込める。ツールを実行するのは、自分のアプリのまま。
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
 - `outputSchema` を宣言したら、合う形の `structuredContent` を必ず返す。同じ JSON を `content` にも入れる。検証しない相手には違反も通るので、1 つの型から宣言と結果を作らせる。
+- ツールの一覧が変わったら、`listChanged` の宣言に加えて通知を送る。通知に定義は入らず、クライアントが `tools/list` を送り直す。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
 - スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
@@ -1034,13 +1163,14 @@ response = client.messages.create(
 - [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
-- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い、`listChanged`、一覧を変えてよい条件）、[Subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)（知らせを受け取る接続）、[Caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)（`ttlMs` と通知の関係）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）
 - [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools#return-structured-data)（`structuredContent` を返せる言語と、Claude に届くもの）、[Changelog（Claude Code Docs）](https://code.claude.com/docs/en/changelog)（Claude Code が `structuredContent` に対応したこと）
-- [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること）
+- [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること、一覧の変更の通知が届いたときの動き）
+- [Subscriptions（MCP Python SDK）](https://py.sdk.modelcontextprotocol.io/handlers/subscriptions/)（リクエストの外から知らせる方法、サーバーを何台も並べるとき）
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない |
-| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 最終確認日 | 2026 年 12 月 31 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした |
+| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」（2 か所）は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
