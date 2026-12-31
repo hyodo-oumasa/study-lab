@@ -337,6 +337,81 @@ def investigate(client, tools, run_tool, question):
 
 **`remaining`（残り）を、毎回減らして送りません。** 履歴を送り直しながら `remaining` も減らすと、Claude には実際より少なく見え、早く終わります。値が変わるので、キャッシュも一致しなくなります。`remaining` を使うのは、自分のコードで履歴を要約して置き換えたときです。
 
+#### 演習：バジェットなしと、ありを比べる {#run-task-budget}
+
+架空のカフェの感想文 40 件を、Claude がツールで 1 件ずつ読み、多い不満を報告します。依頼文と感想文は同じにして、次の 2 つを `claude-haiku-5-5` で 1 回ずつ動かしました。
+
+- **バジェットなし**：プログラムが、12 件読んだところで打ち切ります。Claude には、上限を知らせません。
+- **バジェットあり**：Claude に、目安の 40,000 トークンを伝えます。
+
+##### 2 つに共通の動き {#budget-run-loop}
+
+1. プログラムが、依頼とこれまでのやり取りを Claude に送る。
+2. Claude が「次の感想文を読みたい」と頼む。
+3. プログラムが感想文を 1 件返し、1 に戻る。
+
+終わり方は 2 通りです。Claude が頼むのをやめて報告を書くか、上限に達してプログラムが打ち切るかです。
+
+##### コードの違い {#budget-run-code}
+
+違うのは、読む回数の上限と、目安を伝える行の 2 か所です。
+
+バジェットなし：
+
+```python
+MAX_READS = 12  # 読む回数の上限。Claude は、この数を知らない
+```
+
+バジェットあり：
+
+```python
+MAX_READS = 25  # Claude が読むのをやめないときの備え
+
+# リクエストに足す引数
+output_config={"task_budget": {"type": "tokens", "total": 40000}},  # 目安を伝える
+```
+
+`MAX_READS` は、プログラムの中だけの数です。Claude には送りません。`task_budget` は、Claude に伝わります。
+
+##### 実行した結果 {#budget-run-output}
+
+<figure class="fig" id="fig-run-task-budget" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 398" style="min-width:0;max-width:460px" role="img" aria-labelledby="fig-run-task-budget-title">
+<title id="fig-run-task-budget-title">バジェットなしと、バジェットありの比較。なしの場合、プログラムが 12 件で打ち切るが、Claude には知らせない。Claude は残りを知らないまま読み続け、13 件目を頼んだところでプログラムが打ち切る。stop_reason は tool_use で、報告は届かない。ありの場合、プログラムが 40,000 トークンの目安を伝える。Claude は残りの量を見ながら読み、14 件読んだところで自分で報告を書いて終える。stop_reason は end_turn で、14 件にもとづく報告が届く</title>
+<g class="fig-teal"><rect x="8" y="8" width="164" height="76" rx="8"/><text class="fig-th" x="90" y="28" text-anchor="middle" dominant-baseline="central">バジェットなし</text><text class="fig-ts" x="90" y="46" text-anchor="middle" dominant-baseline="central">上限は 12 件</text><text class="fig-ts" x="90" y="64" text-anchor="middle" dominant-baseline="central">Claude に知らせない</text></g>
+<line class="fig-arr" x1="90" y1="86" x2="90" y2="126"/><path class="fig-head" d="M85 121 L90 130 L95 121"/>
+<text class="fig-ts" x="100" y="106" text-anchor="start" dominant-baseline="central">依頼</text>
+<g class="fig-purple"><rect x="8" y="134" width="164" height="58" rx="8"/><text class="fig-th" x="90" y="154" text-anchor="middle" dominant-baseline="central">Claude が読む</text><text class="fig-ts" x="90" y="172" text-anchor="middle" dominant-baseline="central">残りを知らない</text></g>
+<line class="fig-arr" x1="90" y1="194" x2="90" y2="234"/><path class="fig-head" d="M85 229 L90 238 L95 229"/>
+<text class="fig-ts" x="100" y="214" text-anchor="start" dominant-baseline="central">13 件目を頼む</text>
+<g class="fig-teal"><rect x="8" y="242" width="164" height="58" rx="8"/><text class="fig-th" x="90" y="262" text-anchor="middle" dominant-baseline="central">12 件で打ち切る</text><text class="fig-ts" x="90" y="280" text-anchor="middle" dominant-baseline="central">stop_reason: tool_use</text></g>
+<line class="fig-arr" x1="90" y1="302" x2="90" y2="342"/><path class="fig-head" d="M85 337 L90 346 L95 337"/>
+<text class="fig-ts" x="100" y="322" text-anchor="start" dominant-baseline="central"></text>
+<g class="fig-gray"><rect x="8" y="350" width="164" height="40" rx="8"/><text class="fig-th" x="90" y="370" text-anchor="middle" dominant-baseline="central">報告は届かない</text></g>
+<g class="fig-teal"><rect x="188" y="8" width="164" height="76" rx="8"/><text class="fig-th" x="270" y="28" text-anchor="middle" dominant-baseline="central">バジェットあり</text><text class="fig-ts" x="270" y="46" text-anchor="middle" dominant-baseline="central">目安は 40,000 トークン</text><text class="fig-ts" x="270" y="64" text-anchor="middle" dominant-baseline="central">Claude に伝える</text></g>
+<line class="fig-arr" x1="270" y1="86" x2="270" y2="126"/><path class="fig-head" d="M265 121 L270 130 L275 121"/>
+<text class="fig-ts" x="280" y="106" text-anchor="start" dominant-baseline="central">依頼と目安</text>
+<g class="fig-purple"><rect x="188" y="134" width="164" height="58" rx="8"/><text class="fig-th" x="270" y="154" text-anchor="middle" dominant-baseline="central">Claude が読む</text><text class="fig-ts" x="270" y="172" text-anchor="middle" dominant-baseline="central">残りの量が見える</text></g>
+<line class="fig-arr" x1="270" y1="194" x2="270" y2="234"/><path class="fig-head" d="M265 229 L270 238 L275 229"/>
+<text class="fig-ts" x="280" y="214" text-anchor="start" dominant-baseline="central">14 件でやめる</text>
+<g class="fig-purple"><rect x="188" y="242" width="164" height="58" rx="8"/><text class="fig-th" x="270" y="262" text-anchor="middle" dominant-baseline="central">自分で終える</text><text class="fig-ts" x="270" y="280" text-anchor="middle" dominant-baseline="central">stop_reason: end_turn</text></g>
+<line class="fig-arr" x1="270" y1="302" x2="270" y2="342"/><path class="fig-head" d="M265 337 L270 346 L275 337"/>
+<text class="fig-ts" x="280" y="322" text-anchor="start" dominant-baseline="central"></text>
+<g class="fig-gray"><rect x="188" y="350" width="164" height="40" rx="8"/><text class="fig-th" x="270" y="370" text-anchor="middle" dominant-baseline="central">報告が届く</text></g>
+</svg>
+<figcaption>図 3　2 つの動きの違い。緑がプログラム、紫が Claude。各 1 回の記録。</figcaption>
+</figure>
+
+- **バジェットなし**：12 件読み、13 件目を頼んだところで打ち切られました。最後の応答の `stop_reason`（応答が止まった理由）は、ツールを頼んだことを表す `tool_use` です。報告は届きませんでした。
+- **バジェットあり**：14 件読み、Claude が自分で終えました。`stop_reason` は、答え終えたことを表す `end_turn` です。「いちばん多い不満は待ち時間」という報告が届きました。40 件全体でも、いちばん多いのは待ち時間です。報告には、読んだのは 14 件だけで、残りは未読だとも書いてありました。
+
+##### 結果から分かること {#budget-run-findings}
+
+残りの量を伝えたときは、Claude が自分で切り上げて報告しました。知らせずに打ち切ったときは、読んだ分の報告も残りませんでした。
+
+- **目安が小さすぎると、早く切り上げます。** 20,000 にすると 5 件で終え、多い不満が何かは分かりませんでした。
+- **いつも同じ件数で終えるとは限りません。** それぞれ、1 回だけの結果です。
+
 #### どのサービスで使えるか {#task-budget-support}
 
 本体は Messages API の機能です。Agent SDK からも、同じ機能を使えます。
@@ -499,7 +574,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <g class="fig-teal"><rect x="256" y="244" width="270" height="28" rx="4"/><text class="fig-ts" x="391" y="258" text-anchor="middle" dominant-baseline="central">前回の会話の終わりまで読む</text></g>
 <g class="fig-gray"><rect x="532" y="244" width="108" height="28" rx="4"/><text class="fig-ts" x="586" y="258" text-anchor="middle" dominant-baseline="central">増えた分だけ</text></g>
 </svg>
-<figcaption>図 3　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
+<figcaption>図 4　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
 </figure>
 
 #### 同じ文章を 2 回送り、使用量を比べる {#run-cache-example}
@@ -522,7 +597,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <text class="fig-ts" x="234" y="268" text-anchor="middle" dominant-baseline="central">ブレークポイント（cache_control）</text>
 <text class="fig-ts" x="14" y="288" dominant-baseline="central">費用：0.000741 ドル</text>
 </svg>
-<figcaption>図 4　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 5　2 回のリクエストの中身。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 ##### コード {#cache-run-code}
@@ -748,7 +823,7 @@ messages=[{"role": "user", "content": f"現在の時刻: {datetime.now()}\n{ques
 <g class="fig-gray"><rect x="246" y="414" width="100" height="50" rx="6"/><text class="fig-th" x="296" y="431" text-anchor="middle" dominant-baseline="central">質問など</text><text class="fig-ts" x="296" y="450" text-anchor="middle" dominant-baseline="central">41</text></g>
 <line class="fig-arr" x1="168" y1="482" x2="168" y2="468"/><text class="fig-ts" x="168" y="491" text-anchor="middle" dominant-baseline="central">印</text>
 </svg>
-<figcaption>図 5　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
+<figcaption>図 6　送る順に並べた、リクエストの中身。数字はトークン数。印は <code>cache_control</code> の場所。黄色は書き込み、緑は読み取り、灰色はキャッシュを使わない入力。</figcaption>
 </figure>
 
 - **直す前**：保存されるのは、「時刻 A と一覧」のひとまとまりです。2 回目に送るのは「時刻 B と一覧」なので、一致しません。**一覧の部分だけを取り出して使うことは、できません。**
@@ -1081,6 +1156,6 @@ batch = client.messages.batches.create(requests=requests)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。タスクバジェットのコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形とくり返しだけを確かめた。Claude が実際にまとめて終えるかは、試していない。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
+| 最終確認日 | 2026 年 12 月 31 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。タスクバジェットの「書き方」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形とくり返しだけを確かめた。「バジェットなしと、ありを比べる」は、12 月 31 日に `claude-haiku-5-5` で、それぞれ 1 回実行した結果。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
