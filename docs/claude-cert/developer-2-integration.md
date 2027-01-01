@@ -65,7 +65,7 @@ outline: [2, 4]
 
 1 回の応答で、Claude が複数のツールを呼ぶことがあります。次の 3 つを守らないと、400 エラーになったり、並列の呼び出しが減ったりします。
 
-1. `tool_use` 1 つにつき、`tool_result` を 1 つ返す。失敗した呼び出しや、実行しなかった呼び出しにも、`is_error: true` を付けて返す。
+1. `tool_use` 1 つにつき、`tool_result` を 1 つ返す。失敗した呼び出しや、実行しなかった呼び出しにも、`is_error: true` を付けて返す（[例外を捕まえたときの書き方](./developer-8-tools-mcp#tool-failure-result)）。
 2. すべての `tool_result` を、**次の 1 つの `user` メッセージ**にまとめる。
 3. そのメッセージでは、`tool_result` を文章より前に置く。
 
