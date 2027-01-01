@@ -264,6 +264,64 @@ claude -p "変更された関数の一覧を出してください" \
 
 CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-claude-code#_3-6-ci-cd-への組み込み) にあります。
 
+### 対話なしの実行で、何を許可に書くか {#what-to-allow}
+
+許可に書くのは、**確認が必要な操作のうち、その仕事に要るもの**です。確認が不要な操作は、書かなくても動きます。
+
+たとえば `Read` は、作業ディレクトリ（起動したディレクトリと、`--add-dir` などで加えたディレクトリ）の中だけを読ませるなら、書きません。
+
+- **`Read` を書かない**：作業ディレクトリの**中だけ**、確認なしで読めます。これがデフォルトです。
+- **`Read` と書く**：作業ディレクトリの**外も**、確認なしで読めます。
+
+`--allowedTools` が使えるツールを絞るものではないことは、[分野 7](./developer-7-security#choose-tools) にあります。
+
+#### 拒否されるのは、確認が必要な操作 {#what-p-denies}
+
+`-p` を Manual モードで動かすと、操作は次のように扱われます。
+
+- **確認が不要**：そのまま実行されます。
+- **確認が必要で、承認されている**：実行されます。承認は、許可のルールやフックなどで行います。
+- **確認が必要で、承認されていない**：拒否されます。
+
+モードを指定しない `-p` は、Claude Code 2.1.302 以降では、Manual モードで始まります。
+
+`Read` を書かずに作業ディレクトリの外を読もうとすると、確認が必要なので、拒否されます。中だけなら、`ls`、`cat`、`grep` のような読み取り専用のコマンドも、許可に書かなくても動きます。
+
+#### ルールの広さ {#rule-width}
+
+- **`Bash`**：どのコマンドも許します。
+- **`Bash(npm test *)`**：`npm test` と、そのあとに引数を続けたものだけを許します。`npm test && rm a.txt` のようにつなげても、`rm` までは許しません。
+- **`Edit`**：ファイルを編集する組み込みのツールを許します。`Write` も含みます。名前だけを書くと、作業ディレクトリの**外の編集も**許します。
+- **`Edit(*)`**：許すのは、作業ディレクトリの中の編集だけです。
+
+名前だけを書いても、`.git` や Claude Code の設定などの**保護されたパス**への書き込みと、ネットワーク上のパスの読み取りは、許可されません。
+
+**外への書き込みを確実に止めるために、`Edit(*)` に頼ってはいけません。** 公式ドキュメントは、2.1.317 より前の版では `Edit` と同じ扱いになり、あとの版でもそうなることがあるとして、外を止める設定を使うように書いています。設定は、[作業ディレクトリの外への書き込みを断る](./developer-7-security#block-writes-outside) にあります。
+
+次は、作業ディレクトリの中を読み、ファイルを直し、テストを動かす場合です。
+
+```bash
+claude -p "失敗したテストを直して" \
+  --permission-mode default \
+  --allowedTools "Edit(*)" \
+    "Bash(npm test *)"
+```
+
+#### 読ませたくないファイルは、`deny` に書く {#deny-read}
+
+許可に `Read` を書かなくても、作業ディレクトリの中のファイルは読めます。読ませたくないものは、設定ファイルの `deny` に書きます。
+
+```json
+{
+  "permissions": {
+    "deny": ["Read(./.env)"]
+  }
+}
+```
+
+- **止められる**：`Read` などの組み込みのファイル用ツール。シェルでも、`cat` や `head` のように、Claude Code が見分けられるコマンドには効きます。
+- **止められないことがある**：`grep -r` のようにファイルの名前を書かずに読むコマンドと、自分でファイルを開く Python や Node のプログラムです。シェルからの読み取りも制限するには、サンドボックスを使います。
+
 ### よく使うコマンド
 
 | コマンド | 働き |
@@ -305,7 +363,7 @@ MCP のツールの定義は、デフォルトでは**ツール検索**で後か
 ### 試験での見分け方
 
 1. 「パソコンを閉じても続けたい」→ ウェブ。「手元の環境を使ったまま、外から見たい」→ Remote Control。
-2. 「CI で止まる、拒否される」→ 許可が渡っていない。`--allowedTools` か、コミットした設定。
+2. 「CI で止まる、拒否される」→ 許可が渡っていない。`--allowedTools` か、コミットした設定。書くのは、[確認が必要な操作](#what-to-allow)。
 3. 「プログラムで結果を読む」→ `json`。「途中の様子を画面に出す」→ `stream-json`。
 4. 「設定を書いたのに効かない」→ 上の層に、同じ項目がないか。`/status` で確かめる。
 5. 「`CLAUDE.md` を直したのに、1 人だけ古い動きをする」→ その人の自動メモリを、`/memory` で調べる。
@@ -856,6 +914,20 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="折り紙の展開図を計算する Python のライブラリで、失敗したテストを直す作業を、毎晩 claude -p で動かします。権限モードは Manual です。必要なのは、起動したディレクトリの中のファイルを読むこと、書き換えること、pytest を動かすことです。ほかに確認が必要なシェルコマンドは、実行させません。--allowedTools に書くものとして、最も適切なのはどれですか。"
+  :choices="['Edit(*)、Bash', 'Edit(*)、Bash(pytest *)', 'Read、Bash(pytest *)', 'Edit(*) だけ']"
+  answer="B"
+>
+
+- **A（誤り）**：`Bash` は、どのコマンドも許します。
+- **B（正解）**：ディレクトリの中の読み取りは、書かなくても動きます。書き換えと `pytest` は確認が必要なので、許可に書きます。
+- **C（誤り）**：書き換えが許可されていないので、拒否されます。
+- **D（誤り）**：`pytest` が許可されていないので、拒否されます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
@@ -863,7 +935,7 @@ my-plugin/
 - 起動した場所と、それより上の `CLAUDE.md` は起動時に入る。下の階層のものは、その階層のファイルを読む、書く、編集するときに入る。
 - `CLAUDE.md` を直しても 1 人だけ古い指示に従うなら、`/memory` で自動メモリを調べる。
 - 自動の圧縮が何度も起きるなら、`/context` で内訳を見てから、大きい項目に合わせて直す。
-- 対話なしでは、`dontAsk` と `--allowedTools`。読み取り方に合わせて、`json` か `stream-json`。
+- 対話なしでは、`dontAsk` と `--allowedTools`。許可に書くのは、確認が必要な操作のうち、仕事に要るもの。読み取り方に合わせて、`json` か `stream-json`。
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
 - いくつものリポジトリに配るなら、プラグイン。
 - スキルが `/名前` では動くのに自動では使われないなら、`description` を調べる。用途と使う場面を、先頭に書く。
@@ -875,6 +947,7 @@ my-plugin/
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)（`/context all`、`/usage` も）、[Manage costs](https://code.claude.com/docs/en/costs)（大きい項目の減らし方、自動の圧縮）、[MCP](https://code.claude.com/docs/en/mcp)（ツール検索で、最初に入るもの）
 - [Memory](https://code.claude.com/docs/en/memory)（`CLAUDE.md` が読み込まれるタイミングと、探す範囲、`claudeMdExcludes`、`/compact` のあと、自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Monorepos and large repos](https://code.claude.com/docs/en/large-codebases)（`.claude/settings.json` が引き継がれないこと）、[Cloud environments](https://code.claude.com/docs/en/cloud-environments)（クラウドのセッションで使われるファイル）、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
+- [Configure permissions](https://code.claude.com/docs/en/permissions)（確認の要否、作業ディレクトリ、ルールの広さ、読み取り専用のコマンド、`Read` の拒否が効く範囲）、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)（Manual モードでの `-p` の扱い）
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
