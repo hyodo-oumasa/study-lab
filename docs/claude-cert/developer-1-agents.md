@@ -28,6 +28,7 @@ outline: [2, 4]
 | agent | エージェント | 次に何をするかを、Claude が自分で決めながら進む形 |
 | orchestrator / subagent | 調整役 / サブエージェント | 仕事を分けてまとめる役と、分けられた仕事をする役 |
 | harness | ハーネス | Claude のまわりでループを回し、ツールを動かし、履歴を管理するプログラム |
+| agent framework | エージェントフレームワーク | モデルの呼び出し、ツールの実行、ステップのつなぎ方など、エージェント作りの共通の部分をまとめたものの総称 |
 | runtime | ランタイム、実行環境 | エージェントが実際に動く場所 |
 | self-hosted | セルフホスト | 自分のサーバーで動かすこと |
 | Managed Agents | マネージドエージェント | ループとサンドボックスを、Anthropic に動かしてもらうサービス（ベータ） |
@@ -71,6 +72,108 @@ outline: [2, 4]
 | 評価と改良のくり返し | 一方が作り、もう一方が評価して直させる | 基準がはっきりしていて、直すほど良くなる |
 
 決まった手順と動的な分解の選び方は、[Architect 1.6 作業の分け方を選ぶ](./architect-1-agents#_1-6-作業の分け方を選ぶ-決まった手順か、動的な分解か) で詳しく説明しています。
+
+### フレームワークを使うか、API を直接呼ぶか {#framework-or-api}
+
+決まった順番の短い処理で、送る内容を自分で把握したいなら、**Messages API を直接呼びます**。フレームワークを使うなら、中で何をしているかを理解し、送られた内容を確かめられるようにします。
+
+#### エージェントフレームワークとは {#what-is-agent-framework}
+
+モデルの呼び出し、ツールの実行、ステップのつなぎ方など、**エージェント作りの共通の部分をまとめたライブラリなどの総称**です。1 つの製品の名前ではありません。たとえば、次のものがあります。
+
+- **Claude Agent SDK**（Anthropic）：Claude Code のループ、ツール、コンテキストの管理を、プログラムから使う。
+- **Strands Agents SDK**（AWS）：エージェントを作って動かす、オープンソースの SDK。
+- **LangGraph**（LangChain）：長く続く処理の、状態とステップのつながりを管理する。
+
+#### 得られることと、注意 {#framework-tradeoffs}
+
+- **得られること**：共通の部分を書かずに済むので、始めるのが簡単になります。
+- **注意**：層が増えると、モデルに送られたプロンプトと、返ってきた応答が見えにくくなり、原因を調べにくくなることがあります。
+
+どのフレームワークも中身を隠す、という意味ではありません。実行の記録を見るしくみを用意しているものもあります。
+
+Anthropic の記事は、まず LLM の API を直接使うことを勧めています。多くの型は、数行のコードで書けるからです。この記事は 2024 年 12 月のもので、冒頭に、周辺のツールの状況は大きく変わったという注記があります。
+
+#### 2 つのステップを、API を直接呼んで書く {#two-steps-with-api}
+
+昔話から出来事を抜き出し、紙しばいの場面に分ける例です。順番は、コードで決めています。
+
+```python
+import json
+import logging
+from pathlib import Path
+
+import anthropic
+
+logging.basicConfig(
+    filename="steps.log",
+    encoding="utf-8",
+    level=logging.INFO,
+)
+client = anthropic.Anthropic()
+
+
+def run_step(name, prompt):
+    request = {
+        "model": "claude-opus-5-6",
+        "max_tokens": 4096,
+        "messages": [{
+            "role": "user",
+            "content": prompt,
+        }],
+    }
+    # 送る内容を記録する
+    sent = json.dumps(
+        request, ensure_ascii=False
+    )
+    logging.info("%s 送信 %s",
+                 name, sent)
+
+    res = client.messages.create(
+        **request
+    )
+
+    # 返ってきた応答を記録する
+    got = res.model_dump_json()
+    logging.info("%s 応答 %s",
+                 name, got)
+
+    reason = res.stop_reason
+    if reason != "end_turn":
+        raise RuntimeError(reason)
+    return "".join(
+        b.text for b in res.content
+        if b.type == "text"
+    )
+
+
+story = Path("story.txt").read_text(
+    encoding="utf-8"
+)
+
+events = run_step(
+    "1 抜き出し",
+    "次の昔話の出来事を、"
+    "順に箇条書きにして。\n\n"
+    + story,
+)
+scenes = run_step(
+    "2 場面分け",
+    "次の出来事を、紙しばいの"
+    " 6 つの場面に分けて。\n\n"
+    + events,
+)
+print(scenes)
+```
+
+- **`run_step`**：1 つのステップで、Claude を 1 回呼びます。
+- **`送信` の記録**：API に渡した `model`、`max_tokens`、`messages` の全部が残ります。
+- **`応答` の記録**：答えの文章のほか、`stop_reason` とトークンの数も残ります。
+- **`events`**：1 つ目の答えを、2 つ目のプロンプトに入れます。結果がおかしいときは、記録を見て、どちらのステップで崩れたかを調べられます。
+
+記録には、入力の内容がそのまま残ります。個人の情報を扱うなら、残す項目と、記録を見られる人を絞ります。
+
+**直接呼んでも、出力のばらつきが必ずなくなるわけではありません。** 送った内容と応答が分かるので、原因を調べて直せるようになります。
 
 ### サブエージェントに分けるか
 
@@ -496,6 +599,7 @@ Agent SDK は、`claude` というプログラムを、別のプロセス（動�
 4. 担当を増やす選択肢は、増やす理由が問題文になければ外す。
 5. 「既存のアプリケーションの中で」「Claude Code と同じツールとフックで」→ Agent SDK。ただし、モデルは自分のサーバーでは動かない。
 6. 「1 つ変えると、ほかも決め直しになる」→ 並列の担当に分けず、1 つのエージェントで進める。
+7. 「決まった順番の短い処理」「送る内容を自分で把握したい」→ [Messages API を直接呼ぶ](#framework-or-api)。
 
 ### 紛らわしいもの
 
@@ -2311,9 +2415,24 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="17"
+  question="郷土料理の聞き書きから、材料と手順を抜き出し、それをもとに紹介カードの文章を作ります。毎回、この 2 つのステップを同じ順番で行い、ツールは使いません。結果がおかしいときに、各ステップで Claude に実際に送った内容と応答を見て、原因を調べたいと考えています。間に入る層は、できるだけ少なくします。最も適切な方法はどれですか。"
+  :choices="['Messages API を直接 2 回呼び、各ステップで送る内容と応答を記録する', 'エージェントフレームワークを入れ、プロンプトの組み立ては任せて、最後の結果だけを記録する', '1 つのエージェントにまとめて任せ、順番も Claude に決めさせる', 'Claude に、どんなプロンプトを受け取ったかを、答えの最後に説明させる']"
+  answer="A"
+>
+
+- **A（正解）**：順番はコードで決まり、送った内容と応答がそのまま残ります。間に入る層も増えません。
+- **B（誤り）**：層が増え、最後の結果だけでは、各ステップで送った内容が分かりません。
+- **C（誤り）**：順番は決まっているので、Claude に決めさせる必要はありません。
+- **D（誤り）**：Claude が書いた説明は、実際に送った内容の記録ではありません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
+- 決まった順番の短い処理は、Messages API を直接呼んで書ける。フレームワークを使うなら、送られた内容と応答を確かめられるようにする。
 - ほかの結果を待たずに最後まで進められる仕事は、分けて並列に。互いに依存する工程は、1 つのエージェントで進める。
 - 実行環境は、データの保存の条件、届く必要があるもの、運用の手間の順に選ぶ。ループ、隔離、保存の 3 つを、だれが受け持つかで見る。
 - Agent SDK では、ループと組み込みツールは `claude` のプロセス、カスタムツールはアプリのプロセスで動く。モデルは自分のマシンにはなく、ツールの結果は次のリクエストで送られる。
@@ -2330,7 +2449,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 1 の出題目標
-- [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、ルーティングが向く場面、単純な形から始めること）、[Ticket routing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/use-case-guides/ticket-routing)（分類の評価、用件が 2 つ以上ある問い合わせ、プロンプトに基準と例を足すこと）
+- [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、ルーティングが向く場面、単純な形から始めること、フレームワークの利点と注意、状況が変わったという冒頭の注記）、[Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview)、[Strands Agents](https://strandsagents.com/) と[その GitHub の README](https://github.com/strands-agents/harness-sdk)、[LangGraph overview（LangChain のドキュメント）](https://docs.langchain.com/oss/python/langgraph/overview)（フレームワークの例と、作っているところ）、[Ticket routing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/use-case-guides/ticket-routing)（分類の評価、用件が 2 つ以上ある問い合わせ、プロンプトに基準と例を足すこと）
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
 - [Session budgets（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/budgets)（`budget` の書き方、上限を少し超えること）
@@ -2347,4 +2466,4 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の日の出の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「一時停止の続きを、動かして確かめる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で、各 1 回動かした結果。「3 つの頼み方で、Managed Agents を動かす」は、実際の Console と API（`claude-haiku-5-5`）で、各 1 回動かした結果。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた。「サーバーツールの一時停止から、続きを進める」のコードは、Python の anthropic 2.25.0 を同じ形のサーバーにつなぎ、一時停止が 0 回、2 回、上限まで続く場合の動きを確かめた |
-| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「ルーティングで、分類の誤りを見つけて直す」の調べる順番と、原因に届かない直し方、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。`pause_turn` のコードの例（Web 検索）は、本物の API では動かしていない。「一時停止の続きを、動かして確かめる」でも、本物の `pause_turn` は起きていないので、実際に一時停止した応答の続きを進めることは、確かめていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
+| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「ルーティングで、分類の誤りを見つけて直す」の調べる順番と、原因に届かない直し方、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。「2 つのステップを、API を直接呼んで書く」のコードは、Python の SDK 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。`pause_turn` のコードの例（Web 検索）は、本物の API では動かしていない。「一時停止の続きを、動かして確かめる」でも、本物の `pause_turn` は起きていないので、実際に一時停止した応答の続きを進めることは、確かめていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
