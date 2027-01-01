@@ -121,7 +121,7 @@ outline: [2, 4]
 |---|---|---|---|
 | 自分で定義するツール | 自分 | 自分のコード | 注文の検索 |
 | Anthropic が形を決めたツール | Anthropic | 自分のコード | `bash`、`text_editor`、`memory`、`computer` |
-| サーバーのツール | Anthropic | Anthropic | `web_search`、`web_fetch`、`code_execution` |
+| サーバーのツール | Anthropic | Anthropic | [`web_search`](#web-search-domains)、`web_fetch`、`code_execution` |
 
 **Claude 自身は、何も実行しません。** 出すのは、頼む内容（`tool_use`）だけです。自分のコードが実行するなら、入力の検査と権限の確認も、自分のコードの責任です。
 
@@ -1100,6 +1100,47 @@ response = client.messages.create(
 
 手順を文章で書いただけのスキルでは、計算を実行する場所がありません。反対に、コード実行ツールだけでも計算はできますが、毎回同じ手順で行うとは限りません。
 
+### web 検索ツールで、調べる先を絞る {#web-search-domains}
+
+**web 検索ツール**（`web_search`）は、`tools` に書くだけで使えるサーバーのツールです。いつ検索するかは Claude が決め、検索は Anthropic の側で行います。答えには、出典の引用が付きます。
+
+調べる先を絞るのも、設定の項目を 1 つ足すだけです。**検索のためのツールを、自分で作る必要はありません。**
+
+```json
+{
+  "type": "web_search_20250305",
+  "name": "web_search",
+  "max_uses": 3,
+  "allowed_domains": [
+    "docs.example.com",
+    "example.org/guide"
+  ]
+}
+```
+
+#### 設定の働き {#web-search-settings}
+
+- **`allowed_domains`**：書いたドメインの結果**だけ**を含めます。
+- **`blocked_domains`**：書いたドメインの結果を**除きます**。`allowed_domains` と両方を書くと、400 エラーになります。
+- **`max_uses`**：1 ターンに検索できる回数の上限です。
+- **`user_location`**：利用者の所在地に合わせた結果にします。
+
+#### ドメインの書き方 {#web-search-domain-format}
+
+- `https://` は付けません。
+- `example.com` と書くと、`docs.example.com` のような**サブドメインも含みます**。
+- `docs.example.com` と書くと、**そこだけ**になります。`example.com` や `api.example.com` は含みません。
+- `*` は、ドメインの中では使えません（`*.example.com` は 400 エラー）。パスの部分では使えます（`example.com/*/articles`）。
+
+組織の管理者は、Claude Console で、組織全体の検索先を制限できます。リクエストの `allowed_domains` は、その範囲の中から選びます。外のドメインを書くと、エラーになります。
+
+#### 似ているが、代わりにならない方法 {#web-search-wrong-ways}
+
+- **システムプロンプトで「公式のサイトだけを使う」と頼む**：Claude への指示です。ほかのサイトが、検索結果から除かれるわけではありません。
+- **`web_fetch` に替える**：指定された URL の中身を取得するツールで、検索はしません。また、**システムプロンプトにだけ書いた URL は取得できません**。利用者のメッセージにも書きます。
+
+調べる先を絞っても、そのページの内容が古いことや、Claude が読み誤ることまでは防げません。これは公式の記載ではなく、このサイトで整理したものです。
+
 ### 試験での見分け方
 
 1. 「手順書を何度も貼り付けている」→ Skills。
@@ -1107,6 +1148,7 @@ response = client.messages.create(
 3. 「1 つのアプリの中の、1 つの関数」に、MCP サーバーを立てるのは大がかりすぎる。
 4. 「専門のチームが、一か所で更新したい」→ HTTP の MCP サーバー。
 5. 「正確に計算したい」「グラフやファイルを作りたい」→ コードの実行。スキルだけの選択肢は、実行する場所があるかを確かめる。
+6. 「決まったサイトの結果だけを使わせたい」→ [`web_search` の `allowed_domains`](#web-search-domains)。検索のツールを自作する案と、プロンプトで頼むだけの案は外す。
 
 ### 紛らわしいもの
 
@@ -1274,6 +1316,20 @@ response = client.messages.create(
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="登山道の通行止めを答えるアプリは、Messages API の web 検索ツールを使います。答えの根拠は、山の管理者が更新する trail.example.com の結果だけにします。同じ example.com の下には、だれでも書き込める board.example.com もあり、こちらは検索結果に含めてはいけません。最も適切な方法はどれですか。"
+  :choices="['allowed_domains に example.com を書く', 'システムプロンプトに、trail.example.com だけを根拠にするように書く', 'allowed_domains に trail.example.com を、blocked_domains に board.example.com を書く', 'allowed_domains に trail.example.com だけを書く']"
+  answer="D"
+>
+
+- **A（誤り）**：サブドメインも含むので、`board.example.com` の結果も入ります。
+- **B（誤り）**：Claude への指示だけでは、ほかのサイトが検索結果から除かれません。
+- **C（誤り）**：2 つを同じリクエストに書くと、400 エラーになります。
+- **D（正解）**：サブドメインまで書くと、そのサブドメインの結果だけになります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
@@ -1286,12 +1342,14 @@ response = client.messages.create(
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
 - スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
+- web 検索の対象は、`allowed_domains` か `blocked_domains` のどちらかで絞る。サブドメインまで書くと、そこだけになる。
 
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 8 の出題目標
 - [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 - [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
+- [Web search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)（設定の働き、引用、管理者の制限）、[Server tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools)（ドメインの書き方、組織の設定との関係）、[Web fetch tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)（取得できる URL）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
 - [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い、`listChanged`、一覧を変えてよい条件、応答が失われたときの呼び直し）、[Subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)（知らせを受け取る接続）、[Caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)（`ttlMs` と通知の関係）、[Schema Reference](https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations)（4 つの注釈の意味とデフォルト、信頼できないサーバーの注釈）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
@@ -1304,4 +1362,4 @@ response = client.messages.create(
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした。注釈ごとの時間は、Python の Agent SDK 0.2.205 を、まねた応答を返す手元のサーバーにつなぎ、それぞれ 1 回ずつ測った結果。TypeScript の例と、`always_ask` との組み合わせ、接続が切れたときの呼び直しは、公式ドキュメントの説明で、動かしていない |
-| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」（2 か所）は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。「複数のツールの実行が遅いとき」の順番も、このサイトで整理したもの。同時に動くのが、続けて頼まれたツールだけであることは、測った結果で、公式ドキュメントには説明が見つからなかった。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
+| 確かめていない内容 | 「Claude Code と Agent SDK での扱い」（2 か所）は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。「web 検索ツールで、調べる先を絞る」の設定は、実際の API では動かしていない。「複数のツールの実行が遅いとき」の順番も、このサイトで整理したもの。同時に動くのが、続けて頼まれたツールだけであることは、測った結果で、公式ドキュメントには説明が見つからなかった。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
