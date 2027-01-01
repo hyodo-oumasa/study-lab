@@ -288,7 +288,7 @@ for file in files:
 - **`scope_id`**：セッションの ID を渡すと、そのセッションのファイルに絞れます。この絞り込みにはベータのヘッダーが要るので、`betas` を書きます。`agents`、`environments`、`sessions` の呼び出しでは、SDK が自動で付けます。
 - **一覧に出る時期**：ファイルが一覧に出るのは、書き終えた少しあとです。セッションが `idle`（待機中）になってから、数秒かかることもあります。見つからなければ、少し待って一覧を取り直します。
 
-このコードは、本物の API では動かしていません。まねた応答を返すサーバーを手元に用意し、呼び出しの順番と、ファイルを取り出すところまでを確かめました。
+このコードは、本物の API では動かしていません。まねた応答を返すサーバーを手元に用意し、呼び出しの順番と、ファイルを取り出すところまでを確かめました。本物の API で動かした例は、[3 つの頼み方で、Managed Agents を動かす](#run-managed-agents) にあります。
 
 ##### 終わったことを知る方法 {#know-when-finished}
 
@@ -356,6 +356,85 @@ tools=[
 
 料金は、2026 年 12 月 31 日に公式ページで確かめたものです。変わることがあるので、使う前に[料金のページ](https://platform.claude.com/docs/en/about-claude/pricing#claude-managed-agents-pricing)を見てください。
 
+#### 3 つの頼み方で、Managed Agents を動かす {#run-managed-agents}
+
+架空の文具店の売上 30 行から、週報を作らせました。30 行には、重複した 2 行と、空欄のある 2 行が入っています。モデルは `claude-haiku-5-5` です。
+
+- **段階 1**：Console の画面から頼む。
+- **段階 2**：プログラムから頼み、プログラムはすぐに終わる。
+- **段階 3**：段階 2 と同じセッションに、続きを 1 文で頼む。
+
+どの段階でも、Claude は Anthropic の側の環境で Python を動かして集計し、週報を `/mnt/session/outputs/` に保存して、待機中になりました。
+
+##### 頼み方の違い {#run-managed-agents-code}
+
+**段階 1** では、コードを書きません。設定を文章で頼んでエージェントを作り、そのままテスト用のセッションで依頼しました。できた週報は、画面で見ることも、ダウンロードすることもできました。公式ドキュメントは、モデルやツールなどの項目ごとに設定する画面を説明していますが、2027 年 1 月 1 日に使った画面は、文章で頼む形でした。
+
+**段階 2** は、[コードの例](#managed-agents-code)と同じように、`sessions.create` で依頼も渡します。違いは 2 つです。終わりを待つ部分をなくし、次の `budget`（費用の上限）を足しました。
+
+```python
+budget={
+    "type": "limit",
+    "max_list_cost": {
+        "amount": "20",  # 20 セント
+        "currency": "USD",
+    },
+},
+```
+
+**段階 3** は、同じセッションの ID に、1 文だけを送ります。売上のデータも、前の週報も送りません。
+
+```python
+text = (
+    "さっきの週報に、"
+    "商品別の売上の表を足してください。"
+)
+client.beta.sessions.events.send(
+    session_id,
+    events=[{
+        "type": "user.message",
+        "content": [{
+            "type": "text",
+            "text": text,
+        }],
+    }],
+)
+```
+
+##### 実行した結果 {#run-managed-agents-result}
+
+<figure class="fig" id="fig-run-managed-agents" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 496" role="img" aria-labelledby="fig-run-managed-agents-title" style="min-width:0;max-width:460px">
+<title id="fig-run-managed-agents-title">段階 2 と段階 3 の流れ。自分のパソコンのプログラムが依頼とデータを送って終わり、そのあと Anthropic の側で Claude が集計して週報を保存する。会話とファイルが残る。約 40 分後に 1 文だけを送ると、Claude が残っていた内容を使って週報に表を足す。最後に、別のプログラムで週報を受け取る</title>
+<g class="fig-teal"><rect x="20" y="8" width="320" height="72" rx="8"/><text class="fig-ts" x="180" y="24" text-anchor="middle" dominant-baseline="central">自分のパソコン</text><text class="fig-th" x="180" y="44" text-anchor="middle" dominant-baseline="central">段階 2：依頼とデータを送って終わる</text><text class="fig-ts" x="180" y="64" text-anchor="middle" dominant-baseline="central">20:25:48</text></g>
+<line class="fig-arr" x1="180" y1="80" x2="180" y2="100"/><path class="fig-head" d="M175 96 L180 104 L185 96"/>
+<g class="fig-purple"><rect x="20" y="104" width="320" height="72" rx="8"/><text class="fig-ts" x="180" y="120" text-anchor="middle" dominant-baseline="central">Anthropic の側</text><text class="fig-th" x="180" y="140" text-anchor="middle" dominant-baseline="central">Claude が集計し、週報を保存する</text><text class="fig-ts" x="180" y="160" text-anchor="middle" dominant-baseline="central">20:26:01〜20:26:12（プログラムは終了済み）</text></g>
+<line class="fig-arr" x1="180" y1="176" x2="180" y2="220"/><path class="fig-head" d="M175 216 L180 224 L185 216"/>
+<text class="fig-ts" x="192" y="198" text-anchor="start" dominant-baseline="central">会話とファイルが残る</text>
+<g class="fig-teal"><rect x="20" y="224" width="320" height="92" rx="8"/><text class="fig-ts" x="180" y="240" text-anchor="middle" dominant-baseline="central">自分のパソコン</text><text class="fig-th" x="180" y="260" text-anchor="middle" dominant-baseline="central">段階 3：1 文だけを送って終わる</text><text class="fig-ts" x="180" y="280" text-anchor="middle" dominant-baseline="central">21:04:36</text><text class="fig-ts" x="180" y="300" text-anchor="middle" dominant-baseline="central">売上のデータと週報は、送らない</text></g>
+<line class="fig-arr" x1="180" y1="316" x2="180" y2="336"/><path class="fig-head" d="M175 332 L180 340 L185 332"/>
+<g class="fig-purple"><rect x="20" y="340" width="320" height="72" rx="8"/><text class="fig-ts" x="180" y="356" text-anchor="middle" dominant-baseline="central">Anthropic の側</text><text class="fig-th" x="180" y="376" text-anchor="middle" dominant-baseline="central">残っていた内容を使い、表を足す</text><text class="fig-ts" x="180" y="396" text-anchor="middle" dominant-baseline="central">21:04:42〜21:04:46</text></g>
+<line class="fig-arr" x1="180" y1="412" x2="180" y2="432"/><path class="fig-head" d="M175 428 L180 436 L185 428"/>
+<g class="fig-teal"><rect x="20" y="436" width="320" height="52" rx="8"/><text class="fig-ts" x="180" y="452" text-anchor="middle" dominant-baseline="central">自分のパソコン</text><text class="fig-th" x="180" y="472" text-anchor="middle" dominant-baseline="central">別のプログラムで、週報を受け取る</text></g>
+</svg>
+<figcaption>図 1　頼んだプログラムが終わったあとに、Anthropic の側で作業が進む。緑が自分のパソコン、紫が Anthropic の側。</figcaption>
+</figure>
+
+- **金額**：3 つとも正しい結果でした（合計 42,890 円）。
+- **段階 2**：Claude がツールを使い始めたのは、頼んだプログラムが終わった 13 秒後でした。
+- **段階 3**：約 40 分後に頼むと、前の週報に、正しい商品別の表が足されました。
+- **止まった理由**：段階 2 と 3 の `stop_reason` は、どちらも `end_turn` でした。
+- **費用**：段階 2 と 3 を合わせて 1 セントでした（セント単位に丸めた表示）。
+
+頼んだプログラムが終わっても、作業は Anthropic の側で進みます。会話とファイルも残るので、続きは 1 文で頼めます。**くり返しの処理、作業する場所、会話とファイルの保存を、自分で作る必要はありません。**
+
+##### 使うときの注意 {#run-managed-agents-notes}
+
+- **記録は、消すまで残る**：セッションを削除すると、元に戻せません。エージェントが作ったファイルも消えるので、先に取り出します。
+- **費用は、上限を少し超えることがある**：上限に達したときに処理中のリクエストは、最後まで動きます。
+
+それぞれ 1 回ずつ、短い作業を動かした結果です。長い作業は試していません。
+
 ### Agent SDK を自分で動かすときの注意
 
 #### 動いているときの構成 {#agent-sdk-processes}
@@ -387,7 +466,7 @@ Agent SDK は、`claude` というプログラムを、別のプロセス（動�
 <line class="fig-arr" x1="90" y1="394" x2="90" y2="446"/><path class="fig-head" d="M85 441 L90 450 L95 441"/>
 <g class="fig-gray"><rect x="26" y="450" width="128" height="40" rx="8"/><text class="fig-ts" x="90" y="470" text-anchor="middle" dominant-baseline="central">内部のシステム</text></g>
 </svg>
-<figcaption>図 1　Agent SDK が動くときの構成。自分のマシンには、2 つのプロセスがある。モデルは、自分のマシンにはない。</figcaption>
+<figcaption>図 2　Agent SDK が動くときの構成。自分のマシンには、2 つのプロセスがある。モデルは、自分のマシンにはない。</figcaption>
 </figure>
 
 1. 自分のコードが、SDK の `query` などを呼ぶ。
@@ -1054,7 +1133,7 @@ work/drafts/report.md はあるか: False
 <g class="fig-gray"><rect x="470" y="250" width="200" height="78" rx="10"/><text class="fig-ts" x="484" y="267" dominant-baseline="central">会話の圧縮の前</text></g>
 <g class="fig-teal"><rect x="485" y="284" width="170" height="30" rx="8"/><text class="fig-th" x="570" y="299" text-anchor="middle" dominant-baseline="central">PreCompact</text></g>
 </svg>
-<figcaption>図 2　フックが動く時点。枠は、くり返す範囲。緑がフックのイベント。</figcaption>
+<figcaption>図 3　フックが動く時点。枠は、くり返す範囲。緑がフックのイベント。</figcaption>
 </figure>
 
 | 動く回数 | イベント | 時点 | できること |
@@ -1331,7 +1410,7 @@ Python の Agent SDK 0.2.205 と Claude Haiku 5.5 で、2027-01-01 に 1 回ず�
 <line class="fig-arr" x1="530" y1="200" x2="414" y2="200"/><path class="fig-head" d="M419 195 L410 200 L419 205"/>
 <text class="fig-ts" x="469" y="214" text-anchor="middle" dominant-baseline="central">結果</text>
 </svg>
-<figcaption>図 3　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
+<figcaption>図 4　構成。フックの関数は、Claude とツールの間で、自分のサーバーの中で動く。</figcaption>
 </figure>
 
 <figure class="fig">
@@ -1357,7 +1436,7 @@ Python の Agent SDK 0.2.205 と Claude Haiku 5.5 で、2027-01-01 に 1 回ず�
 <line class="fig-arr" x1="260" y1="394" x2="86" y2="394"/><path class="fig-head" d="M91 389 L82 394 L91 399"/>
 <text class="fig-ts" x="170" y="380" text-anchor="middle" dominant-baseline="central">⑧ 結果を渡す</text>
 </svg>
-<figcaption>図 4　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
+<figcaption>図 5　処理の流れ。permissionDecision を省くと、⑤ と ⑥ の間で、通常の権限の判定が行われる。</figcaption>
 </figure>
 
 ##### 引数は 3 つ、指示は戻り値で伝える
@@ -1490,7 +1569,7 @@ HookMatcher(matcher="Bash", hooks=[check_command], on_failure="block")
 <line class="fig-arr" x1="50" y1="258" x2="20" y2="258"/><line class="fig-arr" x1="20" y1="258" x2="20" y2="34"/><line class="fig-arr" x1="20" y1="34" x2="43" y2="34"/><path class="fig-head" d="M40 29 L48 34 L40 39"/>
 <text class="fig-ts" x="20" y="300" dominant-baseline="central">終わらずに、作業に戻る</text>
 </svg>
-<figcaption>図 5　Stop フックで、テストに合格するまで続けさせる流れ。紫が Claude、緑が自分のコード。</figcaption>
+<figcaption>図 6　Stop フックで、テストに合格するまで続けさせる流れ。紫が Claude、緑が自分のコード。</figcaption>
 </figure>
 
 - **`decision: "block"` が止めるのは、「終わること」です。** 作業を止めるのではなく、逆に続けさせます。`PreToolUse` で `"deny"` を返すと操作が止まるのとは、向きが違います。
@@ -1682,7 +1761,7 @@ Web 検索などの**サーバーツール**を使うと、答えの途中で応
 <text class="fig-ts" x="169" y="400" text-anchor="middle" dominant-baseline="central">足りなければ、右の矢印で検索に戻る</text>
 <text class="fig-ts" x="169" y="420" text-anchor="middle" dominant-baseline="central">1 回のリクエストで、デフォルトは 10 回まで</text>
 </svg>
-<figcaption>図 6　サーバーツールの構成。検索をくり返すのは、アプリではなく、Anthropic のサーバー。</figcaption>
+<figcaption>図 7　サーバーツールの構成。検索をくり返すのは、アプリではなく、Anthropic のサーバー。</figcaption>
 </figure>
 
 サーバー側のくり返しには、上限があります。上限に来ると、作業の途中でも `pause_turn` で応答が返ります。
@@ -1710,7 +1789,7 @@ Web 検索などの**サーバーツール**を使うと、答えの途中で応
 <line class="fig-arr" x1="262" y1="416" x2="262" y2="432"/><path class="fig-head" d="M257 428 L262 436 L267 428"/>
 <g class="fig-teal"><rect x="172" y="436" width="180" height="36" rx="8"/><text class="fig-th" x="262" y="454" text-anchor="middle" dominant-baseline="central">全部つないで表示</text></g>
 </svg>
-<figcaption>図 7　<code>pause_turn</code> が返ったあとの流れ。送り直した応答が、また <code>pause_turn</code> なら、同じことをくり返す。</figcaption>
+<figcaption>図 8　<code>pause_turn</code> が返ったあとの流れ。送り直した応答が、また <code>pause_turn</code> なら、同じことをくり返す。</figcaption>
 </figure>
 
 ##### なぜ、`assistant` のメッセージを足すのか {#why-append-paused}
@@ -2168,6 +2247,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、単純な形から始めること）
 - [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
+- [Session budgets（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/budgets)（`budget` の書き方、上限を少し超えること）
 - [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、ストリーミング、`stop_reason`）、[Build in Console（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/onboarding)（画面で試してからコードで使う流れ）、[Tools（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/tools)（ツールの無効化、カスタムツール）、[Permission policies（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/permission-policies)、[Subscribe to webhooks（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/webhooks)、[Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（費用と計算例）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
 - [Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`claude -p`、`--continue`、`--resume`）
 - [Self-hosted sandboxes（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes)、[MCP tunnels（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/overview)、[Web fetch tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)（内部のシステムに届くか）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（`WebFetch` が断る取得先）
@@ -2180,5 +2260,5 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた。「サーバーツールの一時停止から、続きを進める」のコードは、Python の anthropic 2.25.0 を同じ形のサーバーにつなぎ、一時停止が 0 回、2 回、上限まで続く場合の動きを確かめた |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の日の出の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「3 つの頼み方で、Managed Agents を動かす」は、実際の Console と API（`claude-haiku-5-5`）で、各 1 回動かした結果。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた。「サーバーツールの一時停止から、続きを進める」のコードは、Python の anthropic 2.25.0 を同じ形のサーバーにつなぎ、一時停止が 0 回、2 回、上限まで続く場合の動きを確かめた |
 | 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。`pause_turn` のコードは、本物の API では動かしていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
