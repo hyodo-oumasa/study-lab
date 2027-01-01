@@ -134,6 +134,12 @@ outline: [2, 4]
 
 送る前の承認は、Claude が**だまされたあとでも**、送信を実行の前に止められます。ただし、送る内容が正しいかを決めるのは人なので、ほかの対策と重ねます。
 
+#### Claude の判断に左右されない制限を、コードに書く {#limits-in-code}
+
+外部の内容を読ませる限り、Claude が隠れた指示に従う可能性は残るものとして設計します。Anthropic も、2025 年 11 月に、ブラウザを操作するエージェントについて、プロンプトインジェクションの影響を受けないものはなく、解決した問題ではないと書いています。
+
+一方、操作を実行するのはアプリです。**宛先の限定、件数の上限、承認**などをアプリのコードに書けば、Claude がだまされても、その制限は変わりません。
+
 #### 止まる場所 {#where-approval-stops}
 
 1. Claude が、外のページやメールを読む。
@@ -983,6 +989,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 7 の出題目標
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（2 つの脅威、データとしての渡し方、検査役と `refusal`、何度も試す利用者への対応）
 - [Handle approvals and user input（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/user-input)（承認の待ち方、断ったときの動き、`canUseTool` に届かない呼び出し）
+- [Mitigating the risk of prompt injections in browser use（Anthropic）](https://www.anthropic.com/research/prompt-injection-defenses)（2025 年 11 月 24 日。ブラウザを操作するエージェントについて、解決した問題ではないこと）
 - [Reduce prompt leak（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-prompt-leak)
 - [Securely deploying AI agents（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/secure-deployment)（最小権限、プロキシ、信頼できないフォルダー、コンテナのオプション、読み取り専用のマウント、Unix ソケット）
 - [Bind mounts（Docker Docs）](https://docs.docker.com/engine/storage/bind-mounts/) と [docker container run（Docker Docs）](https://docs.docker.com/reference/cli/docker/container/run/)（`-v` の書き方と既定の読み書き、ないフォルダーを指したときの動き、`--read-only` の範囲）
@@ -998,4 +1005,4 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。攻撃や守りを、実際に動かして確かめてはいない。「どの設定が、どのツールに効くか」の設定とコマンドの例も、「コンテナには、必要なフォルダーだけを渡す」のコマンドの例も、動かしていない。起動したあとの結果は、公式ドキュメントの説明から書いた |
-| 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。「送る前の承認が、どこで効くか」の、攻撃を見逃したときの分け方、機能を残すかでの選び方、承認の画面で見せるものも、このサイトで整理したもの。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
+| 確かめていない内容 | 操作の種類で絞るキーと、ファイルをワークスペースの間で移す方法は、API キー、ワークスペース、Files API の 3 つのページに記述が見当たらないことを確かめただけで、ないと明記されているわけではない。キーとワークスペースの選び方の表と、404 を調べる順番は、このサイトで整理したもの。試験の「ワークスペース単位のキー」が、旧来のワークスペースのキーと、範囲を絞った今のキーのどちらを指すかは分からない。「送る前の承認が、どこで効くか」の、コードに書く制限の例、攻撃を見逃したときの分け方、機能を残すかでの選び方、承認の画面で見せるものも、このサイトで整理したもの。守りの強さの順の表、漏れたときの手順 2〜4、ブラウザのコードを読みにくくする方法の説明は、一般的な知識をもとに書いている |
