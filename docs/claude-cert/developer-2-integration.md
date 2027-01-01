@@ -741,6 +741,52 @@ def read_taken_on(client, note):
 
 `null` を許しても、`null` と実際の値のどちらを選ぶかは、Claude の判断です。選び方の伝え方は、[Architect 4.3 の「書かれていない情報を、作らせない」](./architect-4-prompt-output#_4-3-書かれていない情報を、作らせない)にあります。
 
+##### 値は、並び順ではなくキーで読む {#read-by-key}
+
+JSON を表に移すときに、値を**並び順**で読むと、列がずれることがあります。項目の順番は、いつもスキーマのとおりとは限らないからです。
+
+- **JSON 出力の、必須の項目**：スキーマの `properties` の順を保ちます。
+- **JSON 出力の、任意の項目**（`required` にない項目）：ほとんどのスキーマで、どの位置にも現れることがあります。[省かれること](#optional-values)もあります。
+- **`strict: true` のツールの入力**：必須の項目も含めて、順番は決まっていません。
+
+たとえば、昆虫の標本のラベルから、名前、採集地、体長、引き出しの番号を取り出します。`place`（採集地）だけが任意で、ラベルに書かれていなかったとします。
+
+```python
+columns = [
+    "name", "place",
+    "size_mm", "drawer",
+]
+result = {
+    "name": "オオムラサキ",
+    "size_mm": 52,
+    "drawer": 7,
+}
+
+# 誤り：並び順で読む
+print(list(result.values()))
+
+# 正しい：キーで読む
+print([result.get(c) for c in columns])
+```
+
+```text
+['オオムラサキ', 52, 7]
+['オオムラサキ', None, 52, 7]
+```
+
+並び順で読むと、`place` がない分だけ後ろの値が前に詰まり、採集地の列に体長の 52 が入ります。**JSON はスキーマに合っているので、スキーマの検証では見つかりません。**
+
+直すところは 2 つです。両方をそろえると、堅くなります。
+
+1. **スキーマ**：全部の項目を `required` に入れ、ないことがある項目には [`null` を許します](#optional-values)。項目が省かれなくなります。
+2. **受け取る側**：`result.get("place")` のように、キーで読みます。CSV に書くなら、列の名前で値を置く `csv.DictWriter` を使います。
+
+次の方法では直りません。
+
+- **`properties` を並べ替える**：任意の項目が省かれることも、別の位置に出ることも、変わりません。
+- **`description` で、順番を守るように頼む**：順番を保証するしくみではありません。
+- **値の数が足りない行を捨てる**：読み取れていた値まで失います。
+
 ##### `anyOf` は、`type` と同じ階層に並べない
 
 選択肢の決まった項目に `null` を許すときは、`anyOf` を使います。このとき、`anyOf` と同じ階層に `type` や `properties` を書くと、400 になります。
@@ -2663,12 +2709,29 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="18"
+  question="古いレコードのジャケットの写真から、曲名、作曲者、発売年、棚の番号を JSON で取り出し、CSV に書いています。スキーマで必須なのは、作曲者以外の 3 つです。コードは、返ってきた値を先頭から順に 4 つの列へ入れます。一部の行だけ、作曲者の列に発売年が入っていました。スキーマの検証は、すべて合格しています。最も適切な直し方はどれですか。"
+  :choices="['properties の中で、作曲者をいちばん後ろに移す', '4 つとも必須にして作曲者に null を許し、CSV にはキーを使って書く', '作曲者の description に、必ず 2 番目に書くよう指示する', '値が 4 つそろわない行は、CSV に書かずに捨てる']"
+  answer="B"
+>
+
+作曲者は任意の項目なので、省かれることがあります。そのとき、後ろの値が 1 つずつ前に詰まりました。
+
+- **A（誤り）**：任意の項目は、どの位置にも現れることがあります。並べ替えても、位置は決まりません。
+- **B（正解）**：項目が省かれなくなり、並び順が変わっても、値は正しい列に入ります。
+- **C（誤り）**：頼むだけでは、順番も、省かれないことも保証されません。
+- **D（誤り）**：読み取れていた曲名や発売年まで失います。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
 - `tool_result` は、呼び出しごとに 1 つ、すべてを次の 1 つのメッセージに、文章より前に置く。
 - 並列に動かした結果は、終わった順に返ることがある。`id` と結果を一緒に扱い、並び順で組み合わせない。取り違えても、エラーにはならない。
 - 構造化出力で使えるのは、JSON Schema の一部。値がないこともある項目は、`required` に残して `null` を許す。
+- 返った JSON の値は、並び順ではなくキーで読む。任意の項目は、省かれたり、別の位置に出たりする。ずれても、スキーマの検証では見つからない。
 - 日付の形は `format`、どの日付かは `description`、正しい日付かは自分のコードで決める。
 - 形の指定は、Messages API では書くときに守らせ、Agent SDK では検証してやり直させる。Agent SDK と Claude Code は `format` を守らせない。値の正しさは、どれも保証しない。
 - `CLAUDE.md` は、Messages API には届かない。必ず守らせる決まりは、権限やフックで守る。
@@ -2695,7 +2758,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Rate limits（Claude API Docs）](https://platform.claude.com/docs/en/api/rate-limits)（`retry-after`、利用額の上限、急な増加の上限）
 - [Refusals and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
 - [Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking) と [Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)
-- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
+- [Structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Structured outputs schema rules（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)（使える書き方と 400 になる書き方、項目の順番）、[Troubleshooting structured outputs（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)（`required` に残して `null` を許す理由）、[Structured outputs SDK helpers（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/sdk-helpers)（使えない制約を `description` に移す動き）、[Structured outputs on Claude 5.5 and earlier（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)（以前のモデルでの違い、すべて必須にして `null` を許す勧め）
 - [Agent SDK overview（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/overview)（ツールのくり返しをだれが受け持つか）、[Hosting the Agent SDK（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)（`claude` の CLI を別のプロセスとして起動すること）
 - [Get structured output from agents（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/structured-outputs)（検証とやり直し、失敗の見分け方、`format` の扱い）、[Run Claude Code programmatically（Claude Code Docs）](https://code.claude.com/docs/en/headless)（`--json-schema`、`structured_output` がないとき、`format` の扱い）
 - [Beta headers（Claude API Docs）](https://platform.claude.com/docs/en/api/beta-headers)、[API versions（Claude API Docs）](https://platform.claude.com/docs/en/api/versioning)（2 つのヘッダー、名前の形、400 になるとき、ベータの変更と廃止）
@@ -2717,6 +2780,6 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 31 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
+| 最終確認日 | 2027 年 1 月 1 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。「値は、並び順ではなくキーで読む」の出力も、決めた値を Python で読んだもので、API から返った値ではない。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
 | 確かめていない内容 | 「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |

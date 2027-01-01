@@ -501,9 +501,32 @@ Haiku 5.5 は、入力が 10 万トークンを超えると、そのリクエス
 5. **プロンプトとエフォートを調整し直す。** 前のモデルのための工夫が、要らなくなることがあります。
 6. **一部の通信から切り替え、問題があれば戻す。** モデルの ID を設定で持つと、すぐに戻せます。
 
-Anthropic は、公開したモデルを廃止する **60 日以上前**に知らせます。非推奨のモデルはまだ動きますが、廃止のあとは、Messages API が 404 エラーを返します。クラウドの提供元が動かすもの（Amazon Bedrock など）は、日程が違います。
-
 手順 6 は、一般的な公開の進め方をもとに書いています。
+
+#### モデルの 4 つの状態 {#model-lifecycle}
+
+- **アクティブ**（Active）：使うことが勧められる状態です。
+- **レガシー**（Legacy）：動きますが、今後は更新されません。非推奨になる可能性があります。
+- **非推奨**（Deprecated）：**まだ動きますが、勧められません。** 後継のモデルと、廃止日が示されます。アクティブなモデルより、信頼性が低くなる可能性があります。
+- **廃止済み**（Retired）：**使えません。** リクエストは失敗し、Messages API は 404（`not_found_error`）を返します。
+
+廃止のあと、後継のモデルへ自動で振り替えられるわけではありません。廃止日より前に、自分で ID を変えて移します。
+
+#### 別名に替えても、廃止は避けられない {#alias-retires-too}
+
+日付のない ID は、「いつも最新のモデルを指す名前」ではありません。
+
+- **Claude 4.5 の世代**：`claude-opus-4-5` は、日付の付いた `claude-opus-4-5-20251101` を指す別名です。指す先が廃止されると、別名も使えなくなります。公式ページでは、この 2 つがまとめて、2026 年 11 月 23 日に非推奨になり、2027 年 1 月 22 日に廃止される予定です（2027 年 1 月 1 日に確認）。
+- **Claude 4.6 の世代から**：`claude-opus-4-6` のような日付のない ID は、別名ではなく、それ自体が固定された版です。ID ごとに、廃止の予定があります。
+
+どちらも、後継のモデルの ID に変える必要があります。
+
+#### 廃止日と、使っている場所を確かめる {#audit-model-usage}
+
+Anthropic は、公開したモデルを廃止する **60 日以上前**に知らせます。
+
+- **メールに頼らない。** メールが届くのは、Claude API でそのモデルを使っている場合です。クラウド経由で使っているなら、自分で廃止日を確かめます。Amazon Bedrock や、Google が運用する Google Cloud の Claude は、日程も別に決まるので、そのサービスのモデルの表を見ます。ほかは[公式の一覧](https://platform.claude.com/docs/en/about-claude/model-deprecations)の日付です。
+- **使っている場所を、使用量の記録で調べる。** Claude Console の[使用量のページ](https://platform.claude.com/spending/api-usage)で「Export」を押し、CSV をダウンロードします。API キーとモデルごとの使用量が分かるので、古いモデルを呼んでいるキーが見つかります。
 
 ### 試験での見分け方
 
@@ -511,6 +534,7 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 2. 「最も賢いモデルにする」だけの選択肢は、質の不足が評価で示されていなければ外す。
 3. 「新しいモデルに、すぐ全体を切り替える」も、「ずっと古いモデルを使い続ける」も外す。評価してから、段階的に移す。
 4. 「公開されている順位表で決める」より、「自分のデータで評価する」を選ぶ。
+5. 「非推奨になったので、日付のない ID に替える」は外す。[別名も、一緒に廃止される](#alias-retires-too)。
 
 ### 紛らわしいもの
 
@@ -1218,6 +1242,20 @@ batch = client.messages.batches.create(requests=requests)
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="12"
+  question="俳句の季語を調べるアプリが、Claude API で claude-opus-4-5-20251101 を使っています。このモデルが非推奨になり、廃止日が発表されました。チームの 1 人が「日付のない claude-opus-4-5 に替えれば、廃止のあとも新しい版につながる」と提案しました。この提案への判断として、最も適切なものはどれですか。"
+  :choices="['採用する。日付のない ID は、いつも最新の Opus を指す', '採用しない。別名も一緒に廃止されるので、後継のモデルを評価して、廃止日までに ID を変える', '採用しない。廃止のあとは、API が後継のモデルに自動で振り替えるので、何も変えなくてよい', '採用しない。非推奨になった時点でリクエストは失敗するので、評価を省いてすぐ移る']"
+  answer="B"
+>
+
+- **A（誤り）**：この別名が指すのは Opus 4.5 の版で、後の世代のモデルにはつながりません。
+- **B（正解）**：指す先のモデルが廃止されると、別名も使えません。廃止日までは動くので、その間に評価して移ります。
+- **C（誤り）**：自動では振り替えられません。リクエストは 404 で失敗します。
+- **D（誤り）**：非推奨のモデルは、廃止日までは動きます。失敗するのは、廃止のあとです。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 出力は揺らぐ。`temperature` は今の API では使えない。形は構造化出力、判断は基準と例、深さはエフォートで整える。
@@ -1225,6 +1263,7 @@ batch = client.messages.batches.create(requests=requests)
 - タスクバジェットは、ループ全体の目安。尽きる前にまとめさせるが、API は止めない。確実な上限は、アプリの側にも置く。
 - 場所、出力の上限、料金は、別々に数える。キャッシュは料金を下げるが、場所は減らさない。前のターンの思考が残るかは、モデルで違う。
 - モデルは、必須の条件で絞り、自分の評価で、成功 1 件あたりの費用を比べて選ぶ。更新は、回帰評価をしてから少しずつ。
+- 非推奨のモデルはまだ動くが、廃止のあとはリクエストが失敗する。別名に替えても避けられない。廃止日までに、後継のモデルの ID に変える。
 - `effort` は省かずに書く。省くと、モデルを替えたときに、既定値と一緒に考える量が変わることがある。
 - 費用は、`usage` の 4 つの数字から中心を見つける。質を変えない対策（キャッシュ、バッチ）を先に使う。2 つは重ねられるが、バッチの中でキャッシュが必ず当たるとは限らない。
 - キャッシュは、先頭からの完全な一致。変わらないものを前に置き、変わる頻度の境目に印を置く。印は最大 4 つ、さかのぼるのは 20 か所まで。
@@ -1238,7 +1277,7 @@ batch = client.messages.batches.create(requests=requests)
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)（割引の重なり、当たる割合の目安、1 時間の寿命の勧め）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの中身が入力トークンになること）
 - [Optimizing for cost and intelligence（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)（質を変えない対策と引き換えの対策、寿命の選び方、成功 1 件あたりの費用）
 - [Choosing the right model（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model) と [Models overview（Claude API Docs）](https://platform.claude.com/docs/en/models/overview)
-- [Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（非推奨と廃止、60 日前の知らせ）
+- [Model deprecations（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/model-deprecations)（モデルの 4 つの状態、廃止の予定、別名の廃止、60 日前の知らせ、メールが届く範囲、使用量の調べ方）、[Model IDs and versioning（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions)（別名と、固定された ID の違い）
 - [Handling stop reasons（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（`end_turn` と `max_tokens` の意味）
 - [Effort（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/effort)、[Adaptive thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive)、[Thinking pricing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing)
 - [Task budgets（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/task-budgets)（数えるもの、最小の値、目安であること、値の決め方、`remaining`、使えない場所）と [タスクバジェット（日本語版）](https://platform.claude.com/docs/ja/build-with-claude/task-budgets)（呼び方）
