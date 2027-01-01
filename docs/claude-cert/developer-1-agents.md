@@ -2228,6 +2228,93 @@ options = ClaudeAgentOptions(
 - **トレースの記録だけを足す**：あとで原因を調べるのには役立ちますが、次へ渡る前には止まりません。
 - **サブエージェントどうしで解消させる**：全体を見て決める役が、いないままです。やり取りも増えます。
 
+### 長い仕事を、失敗した所から再開できるようにする {#resume-from-failure}
+
+#### 何が起きて困るのか {#restart-problem}
+
+長い仕事を担当に分けて進めると、**1 つの失敗で全体が止まり、済んだ分まで最初からやり直す**ことになります。費用と時間が、余分にかかります。
+
+#### 直し方：1 つ済むたびに、外へ保存する {#save-progress}
+
+- 担当の仕事が 1 つ済むたびに、**結果**と**どこまで済んだか**を、エージェントの外（ファイルやデータベース）に保存します。
+- 再実行では、済んだものを飛ばし、**残りだけ**を行います。
+
+次の例は、島ごとに担当へ頼んで、昔話を集めるプログラムです。`research` は、担当に 1 つの島を頼み、結果の文章を返す、自分で書く関数です。
+
+```python
+import json
+from pathlib import Path
+
+DONE = Path("done.json")
+
+
+def load_done():
+    if not DONE.exists():
+        return {}
+    text = DONE.read_text(
+        encoding="utf-8"
+    )
+    return json.loads(text)
+
+
+def save_done(done):
+    # 別の名前で書いてから、置き換える
+    tmp = Path("done.json.tmp")
+    text = json.dumps(
+        done, ensure_ascii=False
+    )
+    tmp.write_text(
+        text, encoding="utf-8"
+    )
+    tmp.replace(DONE)
+
+
+def run_all(islands, research):
+    done = load_done()
+    for island in islands:
+        if island in done:
+            # 済んだものは飛ばす
+            continue
+        result = research(island)
+        done[island] = result
+        # 1 つ済むたびに保存する
+        save_done(done)
+    return done
+```
+
+- **`load_done`**：前に済んだ結果を読みます。ファイルがなければ、空から始めます。
+- **`save_done`**：別の名前で書いてから置き換えます。書いている途中で止まっても、前の記録が壊れません。
+- **`done`**：島の名前と結果の組です。名前があれば、済んだと分かります。
+
+10 の島のうち、8 番目で失敗させてから、もう一度実行しました。`research` は、担当の代わりの関数で、API は呼んでいません。
+
+- **保存しない**：2 回目は、10 の島を全部やり直しました。
+- **1 つ済むたびに保存する**：2 回目は、残りの 3 つだけでした。
+
+いくつもの担当を同時に動かすなら、保存は調整役の 1 か所で行います。同じファイルに同時に書くと、記録が消えることがあるからです。
+
+#### 再試行とは、役割が違う {#retry-and-resume}
+
+- **再試行**：通信の乱れのように、**すぐに直る失敗**に効きます。
+- **保存と再開**：再試行しても直らず、**あとで続けるとき**に効きます。
+
+両方を組み合わせます。Anthropic の調査システムも、再試行と、定期的なチェックポイント（途中の状態の保存）を組み合わせています。ツールの失敗は、[Claude にも伝えます](./developer-8-tools-mcp#tool-failure-result)。別の方法で進められることがあるからです。
+
+#### セッションの再開とは、残すものが違う {#session-and-progress}
+
+- **セッションの再開**：**会話の履歴**を続けます。くわしくは、[セッションの状態、再開、分岐](./architect-1-agents#_1-7-セッションの状態、再開、分岐)にあります。
+- **ここで残すもの**：**仕事の結果と、進み具合**です。新しいセッションからでも、残りを進められます。
+
+#### 代わりにならない方法 {#resume-non-fixes}
+
+- **1 つのエージェントにまとめる**：担当への引き継ぎで、情報が落ちることは減ります。途中で止まれば、保存していない分は失われます。
+- **同時に動かす数を減らす**：一度に多く送りすぎて起きる失敗は減ります。ほかの失敗で止まったときは、やはり最初からです。
+- **失敗した分を外して仕上げる**：一部だけでも急いで出したいときには役立ちます。足りない分は、足りないままです。
+
+#### 注意：保存した結果は、古くなる {#stale-results}
+
+このサイトで整理した注意です。在庫や価格のように変わる情報なら、**取得した時刻**も残し、使ってよい期限を決めます。期限を過ぎたものは、済んでいても取り直します。
+
 ### メモリの 3 つの置き場所
 
 | 置き場所 | 残る範囲 | 入れるもの |
@@ -2247,6 +2334,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 3. 「終わったはずなのに続く」と「続くはずなのに終わる」は、どちらも、`stop_reason` の扱いを先に見る。
 4. 「使いすぎ」と「食い違い」が両方あれば、上限と、渡す前の確認の**両方**を足す選択肢を選ぶ。
 5. 複数のステップをつないだ構成では、**最初に誤りが出たステップ**を直す選択肢を選ぶ。分類が誤っているのに、[後ろの処理を直す案](#routing-wrong-fixes)は外す。
+6. 「1 つの失敗で、済んだ分までやり直す」→ [1 つ済むたびに外へ保存し、残りだけを再実行する](#resume-from-failure)。再試行を増やすだけの案は外す。
 
 ### 紛らわしいもの
 
@@ -2500,6 +2588,20 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="18"
+  question="国内の 40 の滝について、1 つずつ担当のエージェントに成り立ちを調べさせ、最後に 1 冊の資料にします。1 つの滝に 10 分ほどかかります。ときどき、調べる先のサイトが数時間止まります。その間は何度やり直しても失敗し、プログラムは終了して、次の実行では 1 つ目の滝から始まります。調べた内容は、数か月は変わりません。資料には 40 の滝がすべて要ります。済んだ分をやり直さずに仕上げるには、どう直しますか。"
+  :choices="['失敗したときの再試行を、3 回から 10 回に増やす', '40 の滝を、1 つのエージェントにまとめて調べさせる', '1 つの滝が済むたびに結果をファイルに保存し、次の実行では、保存のない滝だけを調べる', '失敗した滝を飛ばして先へ進み、調べられた滝だけで資料を作る']"
+  answer="C"
+>
+
+- **A（誤り）**：すぐに直る失敗には効きますが、サイトは数時間止まります。終了すれば、また 1 つ目からです。
+- **B（誤り）**：まとめても、サイトは止まります。保存していなければ、済んだ分は失われます。
+- **C（正解）**：サイトが直ったあとに実行すれば、残りの滝だけで済みます。内容は数か月変わらないので、保存した結果も使えます。
+- **D（誤り）**：先へは進めますが、40 の滝がそろいません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
@@ -2516,12 +2618,13 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
 - ルーティングの答えがおかしいときは、ログを前から見て、最初に誤りが出たステップを直す。分類の誤りは、分類のプロンプトの基準と例で直し、分類だけを評価し直す。
 - 調整役には、分ける、任せるに加えて、作業量の上限と、次へ渡す前の確認を持たせる。
+- 長い仕事は、1 つ済むたびに結果と進み具合を外へ保存し、再実行では残りだけを行う。すぐ直る失敗には、再試行を組み合わせる。
 
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 1 の出題目標
 - [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（ワークフローとエージェントの違い、5 つの型、ルーティングが向く場面、単純な形から始めること、フレームワークの利点と注意、状況が変わったという冒頭の注記）、[Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)（最小限のデフォルト、プリセット、`CLAUDE.md` と環境の情報の入る場所、送った内容の確かめ方）、[Use Claude Code features in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/claude-code-features)（`setting_sources` に関係なく読み込まれるもの）、[Observability（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/observability) と [Monitoring（Claude Code Docs）](https://code.claude.com/docs/en/monitoring-usage)（`OTEL_LOG_RAW_API_BODIES`、テレメトリの設定）、[Strands Agents](https://strandsagents.com/) と[その GitHub の README](https://github.com/strands-agents/harness-sdk)、[LangGraph overview（LangChain のドキュメント）](https://docs.langchain.com/oss/python/langgraph/overview)（フレームワークの例と、作っているところ）、[Ticket routing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/use-case-guides/ticket-routing)（分類の評価、用件が 2 つ以上ある問い合わせ、プロンプトに基準と例を足すこと）
-- [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
+- [How we built our multi-agent research system（Anthropic Engineering）](https://www.anthropic.com/research/multi-agent-research-system)（トークンの量の比較、マルチエージェントに向かない分野、作業量の目安、調整役が結果をまとめて追加の調査を決めること、失敗した所からの再開、再試行とチェックポイントの組み合わせ）、[Create custom subagents（Claude Code Docs）](https://code.claude.com/docs/en/sub-agents)（サブエージェントとメインの会話の選び方）
 - [Claude Managed Agents overview（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/overview) と [Choosing an agent environment（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/choosing-an-environment)（動く場所、向く場面、データの保存、セルフホストのサンドボックス）
 - [Session budgets（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/budgets)（`budget` の書き方、上限を少し超えること）
 - [Start a session（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/sessions)（`initial_events`）、[Define your agent（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/agent-setup)、[Cloud environment setup（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/environments)（`networking`）、[Adding files（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/files)（`/mnt/session/outputs/`、`scope_id`、一覧に出る時期）、[Session event stream（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/events-and-streaming) と [Session operations（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/session-operations)（セッションの状態、ストリーミング、`stop_reason`）、[Build in Console（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/onboarding)（画面で試してからコードで使う流れ）、[Tools（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/tools)（ツールの無効化、カスタムツール）、[Permission policies（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/permission-policies)、[Subscribe to webhooks（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/webhooks)、[Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（費用と計算例）、[Scheduled deployments（Claude API Docs）](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments)
@@ -2537,4 +2640,4 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の日の出の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「一時停止の続きを、動かして確かめる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で、各 1 回動かした結果。「3 つの頼み方で、Managed Agents を動かす」は、実際の Console と API（`claude-haiku-5-5`）で、各 1 回動かした結果。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた。「サーバーツールの一時停止から、続きを進める」のコードは、Python の anthropic 2.25.0 を同じ形のサーバーにつなぎ、一時停止が 0 回、2 回、上限まで続く場合の動きを確かめた |
-| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「ルーティングで、分類の誤りを見つけて直す」の調べる順番と、原因に届かない直し方、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。「2 つのステップを、API を直接呼んで書く」のコードは、Python の SDK 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「Claude Agent SDK が、自動で足すもの」の数も、手元のサーバーに届いたリクエストを数えたもので、本物の API は呼んでいない。`pause_turn` のコードの例（Web 検索）は、本物の API では動かしていない。「一時停止の続きを、動かして確かめる」でも、本物の `pause_turn` は起きていないので、実際に一時停止した応答の続きを進めることは、確かめていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
+| 確かめていない内容 | 「長い仕事を、失敗した所から再開できるようにする」の、再試行やセッションの再開との分け方、代わりにならない方法、古くなることへの注意は、公式の記述をもとにこのサイトで整理したもの。コードは、担当の代わりの関数で動かし、API は呼んでいない。条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「ルーティングで、分類の誤りを見つけて直す」の調べる順番と、原因に届かない直し方、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。「2 つのステップを、API を直接呼んで書く」のコードは、Python の SDK 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「Claude Agent SDK が、自動で足すもの」の数も、手元のサーバーに届いたリクエストを数えたもので、本物の API は呼んでいない。`pause_turn` のコードの例（Web 検索）は、本物の API では動かしていない。「一時停止の続きを、動かして確かめる」でも、本物の `pause_turn` は起きていないので、実際に一時停止した応答の続きを進めることは、確かめていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
