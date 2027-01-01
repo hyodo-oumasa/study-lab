@@ -577,6 +577,31 @@ Anthropic は、公開したモデルを廃止する **60 日以上前**に知�
 <figcaption>図 4　変わる頻度の順に並べ、境目ごとに印（ブレークポイント）を置く。緑は安く読める部分、灰色は書き込みか定価になる部分。</figcaption>
 </figure>
 
+#### 何が、いつまで残るか {#what-is-cached}
+
+- **残るのは、文章そのものではありません。** モデルが先頭部分を読んで計算した、途中の結果です。公式ドキュメントでは、KV（キーバリュー）キャッシュ表現と呼びます。一致を調べるためのハッシュ（内容から計算した短い値）と一緒に、**メモリにだけ**置かれます。
+- **選べる寿命は、5 分と 1 時間の 2 つです。** 作ってからの時間ではなく、**最後に使ってから**の時間です。寿命が切れる前に使われ続ければ、5 分の寿命でも、5 分を超えて残ります。
+- **寿命が過ぎると、速やかに削除されます。** ただし、過ぎた瞬間に消えるとは限りません。
+- **消えて失われるのは、割引と、処理が速くなる効果だけです。** 内容は、アプリが毎回送っています。次のリクエストでは、送った内容を読み直し、また保存します。答えに要る情報は欠けません。
+
+#### 向く場面と、向かない場面 {#when-to-cache}
+
+分かれ目は、**同じ先頭部分が、寿命のうちにまた使われるか**です。
+
+**向く場面**
+- ツールをくり返し呼ぶエージェント
+- 間を空けずに続くチャット
+- 共通の長い指示を、多くの利用者のリクエストで使うサービス
+- 同じ文書への、続けての質問
+
+**向かない場面**
+- 1 日に数回しか使わない
+- 先頭から、毎回違う
+- 1 回で終わる
+- 共通の部分が短い
+
+読み取りが起きなければ、**書き込みの割増しの分だけ、キャッシュなしより高くなります。** 短すぎる場合だけは別で、保存されないので、割増しもありません。
+
 #### 同じ文章を 2 回送り、使用量を比べる {#run-cache-example}
 
 300 冊の本の置き場所の一覧を、質問だけを変えて 2 回送ります。一覧の終わりにブレークポイントを置いたので、保存されるのは一覧の部分です。
@@ -1208,7 +1233,7 @@ batch = client.messages.batches.create(requests=requests)
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 5 の出題目標
-- [Prompt caching（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)（倍率、最小の長さ、20 か所の範囲、無効になる変更、自動キャッシュ、1 時間の寿命の書き方と `usage`、寿命を混ぜるときの順番）と [Cache diagnostics（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/cache-diagnostics)（2 つのリクエストの比べ方、結果の読み方、記録が残る時間）
+- [Prompt caching（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)（倍率、最小の長さ、20 か所の範囲、無効になる変更、自動キャッシュ、1 時間の寿命の書き方と `usage`、残るものと削除の時期、向く場面、寿命を混ぜるときの順番）と [Cache diagnostics（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/cache-diagnostics)（2 つのリクエストの比べ方、結果の読み方、記録が残る時間）
 - [Pricing（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/pricing)（単価、元が取れる回数、トークナイザー）
 - [Batch processing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/batch-processing)（割引の重なり、当たる割合の目安、1 時間の寿命の勧め）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの中身が入力トークンになること）
 - [Optimizing for cost and intelligence（Claude API Docs）](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)（質を変えない対策と引き換えの対策、寿命の選び方、成功 1 件あたりの費用）
@@ -1228,5 +1253,5 @@ batch = client.messages.batches.create(requests=requests)
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。1 時間の寿命とキャッシュ診断は、公式ドキュメントの説明で、動かしていない。タスクバジェットの「書き方」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形とくり返しだけを確かめた。「バジェットなしと、ありを比べる」は、12 月 31 日に `claude-haiku-5-5` で、それぞれ 1 回実行した結果。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。同じ文章を 2 回送る例と、先頭に時刻を入れる例は、2026 年 12 月 28 日に、`anthropic` 2.25.0 と `claude-haiku-4-5` で実行した結果。時刻を質問の側へ移す例は、12 月 29 日に、同じ環境で 1 回（送信は 2 回）実行した結果。これらの費用は、使用量と公式の単価から計算した。バッチにキャッシュを重ねるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。1 時間の寿命とキャッシュ診断は、公式ドキュメントの説明で、動かしていない。KV キャッシュ表現が「計算した途中の結果」であることは、一般的な用語の意味で補った。向かない場面は、寿命と倍率からこのサイトで整理した。タスクバジェットの「書き方」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形とくり返しだけを確かめた。「バジェットなしと、ありを比べる」は、12 月 31 日に `claude-haiku-5-5` で、それぞれ 1 回実行した結果。ほかの費用の例は、公式の単価から計算したもので、実際には流していない |
 | 確かめていない内容 | 「チェックポイント」という言葉の使い方は、試験ガイドにだけある。公式ドキュメントでは、途中に 2 つ目のブレークポイントを置く説明があるので、それと同じ意味と読んでいる。試験が、`temperature` を今の API のとおりに扱うか、前のモデルの説明で扱うかは分からない |
