@@ -563,7 +563,7 @@ response = client.messages.create(
 
 ### 停止理由と対処
 
-`end_turn`、`tool_use`、`max_tokens`、`stop_sequence`、`pause_turn`、`refusal`、`model_context_window_exceeded` の意味と対処は、[Architect 分野 1](./architect-1-agents) の「`stop_reason` の値と、それぞれの対処」にまとめています。ここでは、間違えやすい 3 つを足します。
+`end_turn`、`tool_use`、`max_tokens`、`stop_sequence`、`pause_turn`、`refusal`、`model_context_window_exceeded` の意味と対処は、[Architect 分野 1](./architect-1-agents) の「`stop_reason` の値と、それぞれの対処」にまとめています。`pause_turn` の続きの頼み方は、[サーバーツールの一時停止から、続きを進める](./developer-1-agents#pause-turn) にあります。ここでは、間違えやすい 3 つを足します。
 
 - **`refusal` は、エラーではなく 200 で返る。** エラー処理や自動の再試行では捕まりません。途中まで出た文章は捨てます。同じモデルに送り直しても、たいてい同じように断られるので、別のモデルに送ります。
 - **`schema_enforcement_failed`** は、構造化出力や `strict` のツールで、まれに出力がスキーマに合わなかったときの値です（Claude 5.5 より後のモデル）。応答を捨て、含まれるツールの呼び出しも実行しません。
