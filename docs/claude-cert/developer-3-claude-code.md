@@ -277,6 +277,31 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 | `/status` | どの設定ファイルが効いているかなどを見る |
 | `/doctor` | 設定の問題を調べ、直し方を出す |
 
+### 文脈を何が占めているかを調べる {#what-fills-context}
+
+文脈がいっぱいに近づくと、Claude Code は会話を自動で要約します（自動の圧縮）。これが何度も起きるときは、**直す前に、何が大きいかを見ます**。
+
+1. `/context` で、項目ごとの内訳を見る。
+2. 大きい項目に合わせて直す。
+3. 新しいセッションで、もう一度 `/context` を見て、減ったかを確かめる。
+
+#### 大きい項目ごとの直し方 {#fix-by-context-item}
+
+- **メモリのファイル（Memory files）**：`/memory` で `CLAUDE.md` などを開き、短くします。特定の作業だけの手順は、スキルに移します。`@` の取り込みに分けても、一緒に読み込まれるので減りません。
+- **MCP のツール**：使っていないサーバーを、`/mcp` で無効にします。
+- **会話**：同じ作業を続けるなら `/compact`、別の作業に移るなら `/clear` を使います。
+
+#### MCP が原因と決めつけない {#mcp-not-always}
+
+MCP のツールの定義は、デフォルトでは**ツール検索**で後から読み込まれます。最初に入るのは、ツールの名前と、サーバーが付けた使い方の説明（サーバーの指示）だけです。サーバーがいくつもあっても、文脈を占めているとは限りません。
+
+ツール検索を切っているときや、最初から読み込む設定（`alwaysLoad`）のサーバーでは、定義も最初から入ります。どちらの場合も、`/context` の内訳で判断します。
+
+#### `/context` の見方 {#read-context-output}
+
+- **フルスクリーンの表示**では、項目ごとの内訳が折りたたまれます。`/context all` で展開します。
+- **`/usage`** で分かるのは、費用とプランの使用量です。今の文脈の内訳は分かりません。
+
 ### 試験での見分け方
 
 1. 「パソコンを閉じても続けたい」→ ウェブ。「手元の環境を使ったまま、外から見たい」→ Remote Control。
@@ -285,6 +310,7 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 4. 「設定を書いたのに効かない」→ 上の層に、同じ項目がないか。`/status` で確かめる。
 5. 「`CLAUDE.md` を直したのに、1 人だけ古い動きをする」→ その人の自動メモリを、`/memory` で調べる。
 6. 「下の階層の `CLAUDE.md` が、起動した直後に入っていない」→ 正しい動き。その階層のファイルを扱うと入る。
+7. 「自動の圧縮が何度も起きる」→ まず `/context` で、[何が占めているかを見る](#what-fills-context)。内訳を見ずに、MCP サーバーを外したり `CLAUDE.md` を削ったりする選択肢は外す。
 
 ### 紛らわしいもの
 
@@ -816,12 +842,27 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="11"
+  question="切り絵の型紙を配るサイトのリポジトリで、自動の圧縮が何度も起きます。新しいセッションで /context を見ると、メモリのファイルが 38,000 トークン、MCP のツールが 900 トークンでした。MCP サーバーは 6 つつないでいます。CLAUDE.md の大半は、年に 2 回の型紙の入れ替えでだけ使う手順です。最も適切な直し方はどれですか。"
+  :choices="['型紙の入れ替えの手順をスキルに移し、CLAUDE.md を短くする', 'つないでいる 6 つの MCP サーバーを、すべて無効にする', '型紙の入れ替えの手順を別のファイルに分け、CLAUDE.md から @ で取り込む', '作業を始めるたびに、/compact を実行する']"
+  answer="A"
+>
+
+- **A（正解）**：いちばん大きい項目が減ります。手順は、型紙を入れ替えるときにだけ読み込まれます。
+- **B（誤り）**：サーバーは 6 つありますが、占めているのは 900 トークンだけです。
+- **C（誤り）**：`@` で取り込んだファイルは、`CLAUDE.md` と一緒に読み込まれます。量は減りません。
+- **D（誤り）**：`/compact` が短くするのは会話です。`CLAUDE.md` は、そのあとも読み込まれます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
 - `CLAUDE.md` は足し合わせ、設定は上の層が勝つ。一覧の項目は合わさる。
 - 起動した場所と、それより上の `CLAUDE.md` は起動時に入る。下の階層のものは、その階層のファイルを読む、書く、編集するときに入る。
 - `CLAUDE.md` を直しても 1 人だけ古い指示に従うなら、`/memory` で自動メモリを調べる。
+- 自動の圧縮が何度も起きるなら、`/context` で内訳を見てから、大きい項目に合わせて直す。
 - 対話なしでは、`dontAsk` と `--allowedTools`。読み取り方に合わせて、`json` か `stream-json`。
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
 - いくつものリポジトリに配るなら、プラグイン。
@@ -832,7 +873,7 @@ my-plugin/
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 3 の出題目標
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
-- [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
+- [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)（`/context all`、`/usage` も）、[Manage costs](https://code.claude.com/docs/en/costs)（大きい項目の減らし方、自動の圧縮）、[MCP](https://code.claude.com/docs/en/mcp)（ツール検索で、最初に入るもの）
 - [Memory](https://code.claude.com/docs/en/memory)（`CLAUDE.md` が読み込まれるタイミングと、探す範囲、`claudeMdExcludes`、`/compact` のあと、自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Monorepos and large repos](https://code.claude.com/docs/en/large-codebases)（`.claude/settings.json` が引き継がれないこと）、[Cloud environments](https://code.claude.com/docs/en/cloud-environments)（クラウドのセッションで使われるファイル）、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
@@ -843,4 +884,4 @@ my-plugin/
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` と、以下に書くものを除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果。`CLAUDE.md` が読み込まれるタイミングは、Claude Code 2.1.353 の `claude -p` を、まねた応答を返す手元のサーバーにつないで確かめた。リポジトリのルートとホームディレクトリより上も読まれること、書いたコマンドが読み込みだけでは動かないこと、上の階層の `.claude/settings.json` のフックが動かないことも、同じ方法で確かめた。クラウドのセッションでは試していない。`/context all` と `Loaded` の表示、`/compact` のあと、`claudeMdExcludes` は、公式ドキュメントの説明で、動かしていない |
-| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、`CLAUDE.md` を直しても古い指示に従うときの調べ方、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの。公式ドキュメントに、`CLAUDE.md` と自動メモリが矛盾したときに、どちらを優先するかの決まりは見つからなかった |
+| 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、文脈を何が占めているかを調べる順番、スキルが自動で使われないときに調べる順番、`CLAUDE.md` を直しても古い指示に従うときの調べ方、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの。公式ドキュメントに、`CLAUDE.md` と自動メモリが矛盾したときに、どちらを優先するかの決まりは見つからなかった |
