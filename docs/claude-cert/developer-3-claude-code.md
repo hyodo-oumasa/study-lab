@@ -113,6 +113,34 @@ weather/
 
 起動時に読み込まれたものは、どちらかが上書きするのではなく、**つなげて**渡されます。上の階層から順に並び、起動した場所に近いものが最後です。置き場所の一覧と、`CLAUDE.local.md` の順番は、[Architect 3.1 の「置き場所と、読み込まれる順番」](./architect-3-claude-code#置き場所と、読み込まれる順番) にあります。
 
+#### どのコンピューターの、どこを見るか {#where-claude-md-is-searched}
+
+見るのは、**Claude Code のプログラムが動いているコンピューターのフォルダー**です。手元の PC で `claude` を起動したなら、その PC の中を見ます。Anthropic が用意するクラウドのセッションなら、仮想マシンに複製（クローン）したリポジトリの中を見ます。手元の PC の `~/.claude/CLAUDE.md` は、そこにはありません。
+
+ファイルを探して読むのは、Claude Code です。モデルは、コンピューターの中を直接は見ません。Claude Code がリクエストに入れて送った中身を、受け取ります。
+
+起動時に探す範囲は、次のとおりです。
+
+- **上へ、まっすぐたどる**：起動した場所から、親のディレクトリへ 1 つずつ上がります。途中で枝分かれした、隣のディレクトリは見ません。
+- **決まった名前のファイルだけを見る**：各階層の `CLAUDE.md` や `CLAUDE.local.md` です。ほかの名前のファイルは、`@` で取り込まない限り入りません。
+- **いちばん上の `/` は飛ばす**：公式ドキュメントが、見ないと書いているのは、ファイルシステムのルート（`/`）です。Git リポジトリのルートや、ホームディレクトリで止まるとは書かれていません。
+
+手元のサーバーにつないだ確認でも、リポジトリのルートより上、ホームディレクトリ、さらにその上に置いた `CLAUDE.md` が、すべて入りました。
+
+**`.claude/settings.json` は、同じようには引き継がれません。** プロジェクトの設定として読まれるのは、起動した場所のものだけです。リポジトリのルートにコミットした設定を使うなら、ルートで起動します。
+
+#### 他人が書き込める場所で起動しない {#shared-directory-claude-md}
+
+上の階層のものも読むので、`/tmp` のように、ほかの利用者も書き込める場所の下で起動すると、**他人が置いた `CLAUDE.md` を読むおそれ**があります。これは、上の読み込み方から分かることで、公式ドキュメントに `/tmp` を名指しした注意は見つかりませんでした。
+
+読み込まれたときに起きることは、次のとおりです。
+
+- **読み込まれただけでは、コマンドは動きません。** `CLAUDE.md` は指示の文章で、Claude への入力に加わるだけです。
+- **Claude が、その指示に従おうとすることはあります。** コマンドを動かすかどうかは、そのあとの Claude の判断と、許可の設定で決まります。
+- **`CLAUDE.md` は、強制ではありません。** 「してはいけない」と書いても、止める力はありません。必ず止めたい操作は、許可の拒否ルールや、`PreToolUse` フックで止めます。
+
+覚えのない指示が入っていないかは、`/context all` の一覧で確かめます（下の「読み込まれたかを確かめる」）。
+
 #### 下の階層のものが、読み込まれるきっかけ {#nested-claude-md}
 
 上の例の `tiles/CLAUDE.md` は、Claude が `tiles/` にある**別のファイルを読む、書く、編集する**と読み込まれます。
@@ -805,7 +833,7 @@ my-plugin/
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 3 の出題目標
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
-- [Memory](https://code.claude.com/docs/en/memory)（`CLAUDE.md` が読み込まれるタイミング、`claudeMdExcludes`、`/compact` のあと、自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
+- [Memory](https://code.claude.com/docs/en/memory)（`CLAUDE.md` が読み込まれるタイミングと、探す範囲、`claudeMdExcludes`、`/compact` のあと、自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Monorepos and large repos](https://code.claude.com/docs/en/large-codebases)（`.claude/settings.json` が引き継がれないこと）、[Cloud environments](https://code.claude.com/docs/en/cloud-environments)（クラウドのセッションで使われるファイル）、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
@@ -814,5 +842,5 @@ my-plugin/
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` と、以下に書くものを除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果。`CLAUDE.md` が読み込まれるタイミングは、Claude Code 2.1.353 の `claude -p` を、まねた応答を返す手元のサーバーにつないで確かめた。`/context all` と `Loaded` の表示、`/compact` のあと、`claudeMdExcludes` は、公式ドキュメントの説明で、動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` と、以下に書くものを除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果。`CLAUDE.md` が読み込まれるタイミングは、Claude Code 2.1.353 の `claude -p` を、まねた応答を返す手元のサーバーにつないで確かめた。リポジトリのルートとホームディレクトリより上も読まれること、書いたコマンドが読み込みだけでは動かないこと、上の階層の `.claude/settings.json` のフックが動かないことも、同じ方法で確かめた。クラウドのセッションでは試していない。`/context all` と `Loaded` の表示、`/compact` のあと、`claudeMdExcludes` は、公式ドキュメントの説明で、動かしていない |
 | 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、`CLAUDE.md` を直しても古い指示に従うときの調べ方、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの。公式ドキュメントに、`CLAUDE.md` と自動メモリが矛盾したときに、どちらを優先するかの決まりは見つからなかった |
