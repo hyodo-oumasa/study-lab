@@ -92,6 +92,77 @@ outline: [2, 4]
 
 詳しくは、[設定ファイルの置き場の一覧](./architect-3-claude-code#設定ファイルの置き場の一覧) と [Architect 3.1 CLAUDE.md の階層](./architect-3-claude-code#_3-1-claude-md-の階層) にあります。
 
+### `CLAUDE.md` が読み込まれるタイミング {#claude-md-loading}
+
+基準になるのは、**`claude` を起動したディレクトリ**です。そこと、それより上にある `CLAUDE.md` は、起動したときに読み込まれます。下の階層の `CLAUDE.md` は、Claude がその階層のファイルを扱ったときに読み込まれます。
+
+天気の情報サイトのリポジトリ `weather/` で、`weather/map/` に移動してから `claude` を起動した例です。
+
+```text
+weather/
+├─ CLAUDE.md       … ①
+└─ map/            … 起動
+   ├─ CLAUDE.md    … ②
+   └─ tiles/
+      ├─ CLAUDE.md … ③
+      └─ colors.txt
+```
+
+- **①、②**：起動時に、この順で読み込まれます。
+- **③**：`tiles/` のほかのファイルを扱ったときに、読み込まれます。
+
+起動時に読み込まれたものは、どちらかが上書きするのではなく、**つなげて**渡されます。上の階層から順に並び、起動した場所に近いものが最後です。置き場所の一覧と、`CLAUDE.local.md` の順番は、[Architect 3.1 の「置き場所と、読み込まれる順番」](./architect-3-claude-code#置き場所と、読み込まれる順番) にあります。
+
+#### 下の階層のものが、読み込まれるきっかけ {#nested-claude-md}
+
+上の例の `tiles/CLAUDE.md` は、Claude が `tiles/` にある**別のファイルを読む、書く、編集する**と読み込まれます。
+
+- `cat` や `head` で 1 つのファイルを見る Bash のコマンドも、「読む」に数えます。
+- `CLAUDE.md` は、自動で読み込まれます。上の `CLAUDE.md` に、場所を書いておく必要はありません。
+
+Claude Code 2.1.353 の `claude -p` を、まねた応答を返す手元のサーバーにつなぎ、Claude に送られる内容を調べました。本物の API では動かしていません。
+
+- **最初のリクエスト**：上の階層と、起動した場所の 2 つが、この順で入っていました。下の階層のものは、入っていません。
+- **下の階層のファイルを `Read` で読んだ次のリクエスト**：下の階層の `CLAUDE.md` も入りました。同じ階層の 2 つ目のファイルを読んでも、重ねては入りませんでした。
+- **`cat` で見た場合、`Write` で新しいファイルを書いた場合**：どちらも、次のリクエストで入りました。
+- **`ls` で一覧を見ただけの場合**：入りませんでした。
+
+#### `@` で取り込むと、いつ入るか {#import-timing}
+
+`@パス` は、`CLAUDE.md` から別のファイルを取り込む書き方です。取り込まれたファイルは、**書いた側の `CLAUDE.md` と一緒に**入ります。パスのたどり方や段数の上限は、[Architect 3.1 の「インポート」](./architect-3-claude-code#インポート) にあります。
+
+そのため、起動した場所の `CLAUDE.md` に `@tiles/CLAUDE.md` と書くと、`tiles/` を使わない会話でも、起動時から毎回入ります。その階層の作業だけに要る決まりなら、`@` は書かず、下の階層に置いたままにします。
+
+#### 読み込まれたかを確かめる {#check-claude-md-loaded}
+
+- **起動時のもの**：`/context all` を実行し、「Memory files」の一覧を見ます。
+- **下の階層のもの**：「Memory files」には出ません。読み込まれたときに、`Loaded` とパスの行がターミナルに出ます。
+
+**一覧に出ないだけでは、置き場所の間違いとはいえません。** その階層のファイルを Claude に読ませて、`Loaded` の行が出るかを見ます。
+
+#### `/compact` のあと {#claude-md-after-compact}
+
+`/compact` は、会話を要約して短くするコマンドです。
+
+- **プロジェクトのルートの `CLAUDE.md`**：ディスクから読み直されて、また入ります。
+- **下の階層の `CLAUDE.md`**：すぐには戻りません。その階層のファイルをまた扱ったときに、入ります。
+
+`/compact` のあとも、いつも効いていてほしい決まりは、プロジェクトのルートの `CLAUDE.md` に書きます。
+
+#### 上の階層の、要らないものを外す {#claude-md-excludes}
+
+1 つの大きなリポジトリをいくつものチームで使うと、上の階層にある、自分の作業に関係のない `CLAUDE.md` も入ります。設定の `claudeMdExcludes` に書いたファイルは、読み込まれません。
+
+```json
+{
+  "claudeMdExcludes": ["**/weather/CLAUDE.md"]
+}
+```
+
+- 値は、ファイルの絶対パスと照らし合わせるパターンの一覧です。`**` は、何段のディレクトリにも当てはまります。
+- 自分だけに効かせるなら、`.claude/settings.local.json` に書きます。
+- **組織が管理の場所に置いた `CLAUDE.md` は、外せません。**
+
 ### `CLAUDE.md` を直したのに、古い指示に従うとき {#stale-memory}
 
 チームで、コミットの文を英語から日本語に変え、`CLAUDE.md` も直したとします。ところが 1 人の環境でだけ、Claude が英語で書き続けます。こういうときは、**自動メモリ**に古いメモが残っていないかを調べます。
@@ -185,6 +256,7 @@ CI での使い方は、[Architect 3.6 CI/CD への組み込み](./architect-3-c
 3. 「プログラムで結果を読む」→ `json`。「途中の様子を画面に出す」→ `stream-json`。
 4. 「設定を書いたのに効かない」→ 上の層に、同じ項目がないか。`/status` で確かめる。
 5. 「`CLAUDE.md` を直したのに、1 人だけ古い動きをする」→ その人の自動メモリを、`/memory` で調べる。
+6. 「下の階層の `CLAUDE.md` が、起動した直後に入っていない」→ 正しい動き。その階層のファイルを扱うと入る。
 
 ### 紛らわしいもの
 
@@ -700,10 +772,27 @@ my-plugin/
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="図書館の蔵書検索サイトのリポジトリで、画面のチームは library/web/ で claude を起動します。印刷用の画面だけの決まりを library/web/print/CLAUDE.md に書きましたが、起動した直後の /context all の Memory files には出ません。印刷用の画面を扱う会話は、全体の一部だけです。最も適切な対応はどれですか。"
+  :choices="['library/web/CLAUDE.md に @print/CLAUDE.md と書いて取り込む', 'print/CLAUDE.md の中身を library/CLAUDE.md に移す', 'print/CLAUDE.md はそのままにし、print/ のファイルを読ませて Loaded の行が出るかを見る', 'claudeMdExcludes に print/CLAUDE.md を書く']"
+  answer="C"
+>
+
+`print/` は、起動した場所より下の階層です。起動した直後に出ないのは、決まりどおりの動きです。
+
+- **A（誤り）**：起動した場所の `CLAUDE.md` と一緒に、毎回入ります。印刷用の画面を扱わない会話でも、コンテキストを使います。
+- **B（誤り）**：上の階層の `CLAUDE.md` も、起動時に毎回入ります。
+- **C（正解）**：`print/` のファイルを扱う会話でだけ入ります。入ったことは、`Loaded` の行で確かめられます。
+- **D（誤り）**：`claudeMdExcludes` は、読み込まないようにする設定です。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ターミナル版、デスクトップ、IDE は手元で、ウェブはクラウドで動く。ウェブに届くのは、リポジトリにあるもの。
 - `CLAUDE.md` は足し合わせ、設定は上の層が勝つ。一覧の項目は合わさる。
+- 起動した場所と、それより上の `CLAUDE.md` は起動時に入る。下の階層のものは、その階層のファイルを読む、書く、編集するときに入る。
 - `CLAUDE.md` を直しても 1 人だけ古い指示に従うなら、`/memory` で自動メモリを調べる。
 - 対話なしでは、`dontAsk` と `--allowedTools`。読み取り方に合わせて、`json` か `stream-json`。
 - 毎回の決まりは `CLAUDE.md`、一部のファイルはルール、手順はスキル、必ずはフック、大量の調査はサブエージェント。
@@ -716,7 +805,7 @@ my-plugin/
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 3 の出題目標
 - [Platforms and integrations](https://code.claude.com/docs/en/platforms)、[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Mobile](https://code.claude.com/docs/en/mobile)（以下、すべて Claude Code Docs）
 - [Manage sessions](https://code.claude.com/docs/en/sessions)、[Checkpointing](https://code.claude.com/docs/en/checkpointing)、[Commands](https://code.claude.com/docs/en/commands)
-- [Memory](https://code.claude.com/docs/en/memory)（自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
+- [Memory](https://code.claude.com/docs/en/memory)（`CLAUDE.md` が読み込まれるタイミング、`claudeMdExcludes`、`/compact` のあと、自動メモリの置き場所と読まれる量、矛盾した指示、`/memory` での直し方も）、[Settings files and precedence](https://code.claude.com/docs/en/settings)、[Choose a permission mode](https://code.claude.com/docs/en/permission-modes)
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless)（`parent_tool_use_id` の意味も）、[CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Extend Claude Code](https://code.claude.com/docs/en/features-overview)（手段の比べ方と、きっかけの例）、[Skills](https://code.claude.com/docs/en/skills)（補助ファイル、本文が残ること、`context: fork`、自動で使われないときの調べ方、説明の上限と一覧の予算）、[Hooks reference](https://code.claude.com/docs/en/hooks)、[Subagents](https://code.claude.com/docs/en/sub-agents)
 - [Plugins](https://code.claude.com/docs/en/plugins/overview)、[Create a plugin](https://code.claude.com/docs/en/plugins/create)、[Create a marketplace](https://code.claude.com/docs/en/plugins/create-marketplace)
@@ -724,6 +813,6 @@ my-plugin/
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 29 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` を除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果 |
+| 最終確認日 | 2027 年 1 月 1 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コマンド、スキル、プラグインの例は、`report-audit` と、以下に書くものを除いて、このページのためには動かしていない。`report-audit` は、Claude Code 2.1.353 と Claude Haiku 5.5 で、`context: fork` ありとなしを 1 回ずつ動かした結果。説明を 1,536 文字で切る Python のコードの出力は、Python 3.13 で動かした結果。`CLAUDE.md` が読み込まれるタイミングは、Claude Code 2.1.353 の `claude -p` を、まねた応答を返す手元のサーバーにつないで確かめた。`/context all` と `Loaded` の表示、`/compact` のあと、`claudeMdExcludes` は、公式ドキュメントの説明で、動かしていない |
 | 確かめていない内容 | 試験が、Claude Code のどの版をもとにしているかは分からない。コマンドの名前や、始まるときの権限モードは、版によって変わる。「量が多いときの、直し方の見分け方」の表と、スキルが自動で使われないときに調べる順番、`CLAUDE.md` を直しても古い指示に従うときの調べ方、原因に届かない直し方の表は、公式の説明をもとにこのサイトで整理したもの。公式ドキュメントに、`CLAUDE.md` と自動メモリが矛盾したときに、どちらを優先するかの決まりは見つからなかった |
