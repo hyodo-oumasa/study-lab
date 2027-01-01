@@ -35,7 +35,7 @@ outline: [2, 4]
 | deterministic | 決定論的 | 同じ条件なら、必ず同じ結果になること |
 | hook | フック | 決まった時点で、自分のプログラムを必ず動かす仕組み |
 | sandbox | サンドボックス | 触れるファイルと、つながる先を制限した場所 |
-| allowlist | 許可リスト | 許すものだけを並べ、ほかを拒む方法 |
+| allowlist | 許可リスト | 許すものだけを並べ、ほかを拒む方法。IP の許可リストは、接続元の IP アドレスで絞る |
 | proxy | プロキシ | 間に入り、代わりに通信するもの |
 | rotation | ローテーション | キーを、定期的に新しいものへ替えること |
 | service account | サービスアカウント | 人ではなく、プログラムのための身分 |
@@ -700,7 +700,7 @@ Files API の 404 は、ファイルが存在しない場合と、そのリク�
 
 使いたいワークスペースとは別の場所に保存していたときは、**使いたいワークスペースに保存し直し、記録してある `file_id` も新しいものに替えます**。保存し直すと、別の `file_id` が付くからです。ファイルをワークスペースの間で移す方法は、確かめた範囲の公式ドキュメントには見当たりません。
 
-### キーを持たない方法
+### キーを持たない方法 {#without-keys}
 
 CI やクラウドのサーバーでは、**Workload Identity Federation（WIF）** が使えます。GitHub Actions や AWS などが出す身分の証明を、短い時間だけ使える Claude のトークンに交換するしくみです。保管するキーがないので、漏れるものも、替える手間もなくなります。
 
@@ -718,18 +718,42 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 3. 古いキーを**無効**にして（元に戻せる）、動いていることを確かめる
 4. 古いキーを**削除**する
 
-### 漏れたとき
+### 漏れたとき {#key-leaked}
+
+対応は、目的で 2 つに分かれます。**今の被害を止める**（手順 1〜3）と、**次に漏れたときの被害を小さくする**（手順 4）です。手順 4 だけでは、漏れたキーは止まりません。数時間で気づいた漏れに効くのも、期限ではなく、すぐの無効化です。
 
 1. **すぐに、そのキーを無効にするか、削除する。** 新しいキーに替える
 2. 使用量を調べ、知らない使われ方がないかを見る
 3. 漏れた場所を直す。Git なら、**ファイルを消しても履歴に残る**ので、キーを止めることが先
-4. 範囲、期限、上限を見直す
+4. 範囲、期限、上限、保管のしかたを見直す
+
+#### 次に漏れたときの被害を小さくする {#limit-next-leak}
+
+漏れた**原因**への対策は、キーを書いたファイルを Git の対象から外し（`.gitignore`）、秘密を保管する専用のサービスに移すことです。
+
+次の 2 つは、今回の漏れを止めるものではなく、**代わりのキーを作るときの備え**です。
+
+- **有効期限**：漏れたキーを**使える期間**を限ります。漏れに気づかないまま、長く使われ続けるのを防ぎます。期限が切れたキーのリクエストは、401 `authentication_error` で断られます。
+- **IP の許可リスト**：キーを**使える場所**を限ります。登録した IP アドレス以外からのリクエストは、キーが正しくても、403 `permission_error` で断られます。
+
+片方は、もう片方の代わりになりません。許可リストを使うときも、短い期限を組み合わせるか、[キーを持たない方法（WIF）](#without-keys)に替えます。
+
+#### IP の許可リストを使う前に {#ip-allowlist}
+
+- **ベータ版です。** 設定や動きが変わることがあります。
+- **キーごとではなく、組織全体にかかります。** API だけでなく、Claude Console の画面も、登録した場所からしか使えなくなります。
+- **登録し忘れた場所は、締め出されます。** サーバー、CI、Console を使う人の接続元を、先にすべて登録します。管理者だけは、どこからでもこの設定の画面を開けるようにする項目があり、公式は選ぶことを勧めています。
+
+向き不向きは、次のとおりです。公式の記載ではなく、このサイトで整理したものです。
+
+- **使いやすい**：サーバーや CI の接続元が、固定されている。
+- **手間が大きい**：自宅や移動中など、接続元が変わる少人数の開発。まず、有効期限と保管の見直しから始めます。
 
 ### 試験での見分け方
 
 1. キーが、利用者の手元に届く形になっていないかを、最初に見る。
 2. 「Admin キーを、アプリでも使う」は外す。権限が広すぎるだけでなく、Claude を呼べない。
-3. 「漏れた」場面では、**止める**選択肢を最初に選ぶ。コミットを消すだけ、監視を強めるだけでは足りない。
+3. 「漏れた」場面では、**止める**選択肢を最初に選ぶ。コミットを消すだけ、監視を強めるだけ、[次から期限や許可リストを付けるだけ](#limit-next-leak)では足りない。
 4. 選べるなら、長く使うキーより、短い時間のトークンを選ぶ。
 
 ### 紛らわしいもの
@@ -874,6 +898,20 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="10"
+  question="オーロラの予報を知らせるサービスで、API キーが漏れました。漏れたキーは削除し、新しいキーに替えました。次に漏れても、外の場所からは使えず、使える期間も限られるようにします。API を呼ぶのは固定の IP アドレスを持つサーバーだけで、Claude Console を使う人は、全員が決まった VPN からつなぎます。最も適切な設定はどれですか。"
+  :choices="['サーバーの IP アドレスだけを許可リストに登録し、期限のないキーを使う', 'サーバーと VPN の IP アドレスを許可リストに登録し、有効期限を付けたキーを使う', '許可リストは使わず、有効期限を付けたキーを使う', 'サーバーと VPN の IP アドレスを許可リストに登録し、期限のないキーを使う']"
+  answer="B"
+>
+
+- **A（誤り）**：許可リストは Console にもかかるので、VPN からつなぐ人が締め出されます。使える期間も限れません。
+- **B（正解）**：許可リストが使える場所を、有効期限が使える期間を限ります。
+- **C（誤り）**：期限が切れるまでは、外の場所からも使えます。
+- **D（誤り）**：使える場所は限れますが、使える期間は限れません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - だまされることを前提に、被害が出ない仕組みを Claude の外に作る。
@@ -882,7 +920,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - 必ず守ることは、フック、拒否の規則、権限、サンドボックスで守る。止めるのは、実行の前。フックは終了コード 2 か `deny`。
 - 設定ごとに、効くツールが違う。作業ディレクトリの外への書き込みは、ファイル編集ツールを `blockWritesOutsideWorkingDirectories` で、シェルコマンドをサンドボックスで止める。MCP サーバーとフックには、どちらも効かない。
 - コンテナで動かすなら、要るフォルダーだけを渡す。読むだけなら読み取り専用にする。渡していないファイルは、中に存在しない。
-- キーはサーバーに置き、ワークスペースと期限で範囲を狭くする。Admin キーは管理だけ。漏れたら、まず止める。
+- キーはサーバーに置き、ワークスペースと期限で範囲を狭くする。Admin キーは管理だけ。漏れたら、まず止める。次に備えて、有効期限で使える期間を、IP の許可リストで使える場所を限る。
 
 ## 確認の記録
 
@@ -895,7 +933,7 @@ CI やクラウドのサーバーでは、**Workload Identity Federation（WIF�
 - [Configure permissions（Claude Code Docs、Claude Code の設定）](https://code.claude.com/docs/en/permissions)（ツールの種類と確認の要否、規則の順番、`Edit(パス)` の範囲、MCP サーバーのファイル）、[Choose a permission mode（Claude Code Docs）](https://code.claude.com/docs/en/permission-modes)（deny と allow が効くモード）、[All settings（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories)（作業ディレクトリの外を断る 2 つの設定、サンドボックスの設定）
 - [Bash sandboxing overview（Claude Code Docs）](https://code.claude.com/docs/en/sandboxing) と [Bash sandboxing reference（Claude Code Docs）](https://code.claude.com/docs/en/sandbox-reference)（サンドボックスが効く範囲と、外で動くもの）、[Tools reference（Claude Code Docs）](https://code.claude.com/docs/en/tools-reference)（ファイル編集ツールの働きと入力、`--tools`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--allowedTools` と `--disallowedTools`）、[Connect to external tools with MCP（Claude Code Docs、Agent SDK）](https://code.claude.com/docs/en/agent-sdk/mcp)（MCP のツールに許可が要ること）
 - [Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（終了コード、`onFailure`）
-- [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
+- [Authentication（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/authentication)、[Developer API keys（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/api-keys)、[Admin API keys and tokens（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)、[IP allowlisting（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/ip-allowlist)（かかる範囲、403、締め出しを防ぐ設定、期限との組み合わせ）
 - [Workload Identity Federation（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
 - [Workspaces（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/workspaces)（環境の分離、上限と、設定しないときの扱い）、[Files API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/files)（ファイルの範囲、顧客ごとの分け方、404 の意味）
 

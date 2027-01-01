@@ -34,6 +34,7 @@ outline: [2, 4]
 | Agent SDK | Agent SDK | Claude Code と同じループとツールを、Python や TypeScript から使うライブラリ |
 | audit trail | 監査の記録 | だれが、いつ、何をしたかを、あとから確かめられる記録 |
 | callback | コールバック関数 | SDK に渡しておき、決まった時点で SDK が呼ぶ関数 |
+| server tool / client tool | サーバーツール / クライアントツール | Anthropic のサーバーが実行するツールと、自分のアプリが実行するツール |
 | matcher | マッチャー | どのツールや始まり方のときに、フックを動かすかの条件 |
 | compaction | 圧縮 | 長くなった会話を、要約に置き換えること |
 
@@ -1642,10 +1643,159 @@ Messages API でループを書くなら、次をすべて自分で行います�
 1. `stop_reason` が `tool_use` の間、続ける。
 2. Claude の応答を、**そのまま**履歴に足す（思考のブロックも変えない）。
 3. すべての `tool_use` に、`tool_use_id` を合わせた `tool_result` を返す。並列なら、**1 つのメッセージ**にまとめる。
-4. `end_turn` のほか、`max_tokens`、`refusal`、`pause_turn` も扱う。
+4. `end_turn` のほか、`max_tokens`、`refusal`、[`pause_turn`](#pause-turn) も扱う。
 5. 回数の上限を付ける。
 
 返し方の図は [Architect 1.1](./architect-1-agents#_1-1-エージェントループ-ツールの結果の返し方)、停止理由の一覧は [`stop_reason` の値と対処](./architect-1-agents#stop-reason-の値と、それぞれの対処) にあります。
+
+#### サーバーツールの一時停止から、続きを進める {#pause-turn}
+
+Web 検索などの**サーバーツール**を使うと、答えの途中で応答が返ることがあります。`stop_reason` が `pause_turn` なら、**完成ではなく、一時停止**です。応答をそのまま返して、続きを頼みます。
+
+##### サーバーツールは、どこで動くか {#server-tool-loop}
+
+- **クライアントツール**：自分のアプリが実行するツール。Claude が `tool_use` で頼み、アプリが `tool_result` を返します。
+- **サーバーツール**：Anthropic のサーバーが実行するツール。Web 検索やコード実行などです。アプリは `tools` に書いて使えるようにするだけで、`tool_result` は作りません。
+
+<figure class="fig" id="fig-server-loop" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 446" role="img" aria-labelledby="fig-server-loop-title" style="min-width:0;max-width:460px">
+<title id="fig-server-loop-title">サーバーツールの構成。上のアプリには、アプリの処理とクライアントツールがある。アプリは messages と tools をリクエストで送る。下の Anthropic のサーバーでは、Claude が検索を決め、Web 検索を実行し、結果を読み、足りなければ検索に戻る。サーバーは content と stop_reason を応答で返す</title>
+<g class="fig-gray"><rect x="8" y="8" width="344" height="98" rx="10"/><text class="fig-th" x="20" y="26" dominant-baseline="central">アプリ</text></g>
+<g class="fig-teal"><rect x="20" y="40" width="154" height="52" rx="8"/><text class="fig-th" x="97" y="57" text-anchor="middle" dominant-baseline="central">アプリの処理</text><text class="fig-ts" x="97" y="75" text-anchor="middle" dominant-baseline="central">送る・受け取る</text></g>
+<g class="fig-teal"><rect x="186" y="40" width="154" height="52" rx="8"/><text class="fig-th" x="263" y="57" text-anchor="middle" dominant-baseline="central">クライアントツール</text><text class="fig-ts" x="263" y="75" text-anchor="middle" dominant-baseline="central">自分で実行する</text></g>
+<line class="fig-arr" x1="66" y1="106" x2="66" y2="174"/><path class="fig-head" d="M61 170 L66 178 L71 170"/>
+<text class="fig-ts" x="76" y="134" text-anchor="start" dominant-baseline="central">リクエスト</text>
+<text class="fig-ts" x="76" y="152" text-anchor="start" dominant-baseline="central">messages + tools</text>
+<line class="fig-arr" x1="216" y1="178" x2="216" y2="110"/><path class="fig-head" d="M211 114 L216 106 L221 114"/>
+<text class="fig-ts" x="226" y="134" text-anchor="start" dominant-baseline="central">応答</text>
+<text class="fig-ts" x="226" y="152" text-anchor="start" dominant-baseline="central">content + stop_reason</text>
+<g class="fig-gray"><rect x="8" y="178" width="344" height="260" rx="10"/><text class="fig-th" x="20" y="196" dominant-baseline="central">Anthropic のサーバー</text></g>
+<g class="fig-purple"><rect x="64" y="212" width="210" height="40" rx="8"/><text class="fig-th" x="169" y="232" text-anchor="middle" dominant-baseline="central">Claude が検索を決める</text></g>
+<line class="fig-arr" x1="169" y1="252" x2="169" y2="272"/><path class="fig-head" d="M164 268 L169 276 L174 268"/>
+<g class="fig-amber"><rect x="64" y="276" width="210" height="40" rx="8"/><text class="fig-th" x="169" y="296" text-anchor="middle" dominant-baseline="central">Web 検索を実行する</text></g>
+<line class="fig-arr" x1="169" y1="316" x2="169" y2="336"/><path class="fig-head" d="M164 332 L169 340 L174 332"/>
+<g class="fig-purple"><rect x="64" y="340" width="210" height="40" rx="8"/><text class="fig-th" x="169" y="360" text-anchor="middle" dominant-baseline="central">Claude が結果を読む</text></g>
+<line class="fig-arr" x1="274" y1="360" x2="312" y2="360"/>
+<line class="fig-arr" x1="312" y1="360" x2="312" y2="232"/>
+<line class="fig-arr" x1="312" y1="232" x2="278" y2="232"/>
+<path class="fig-head" d="M282 227 L274 232 L282 237"/>
+<text class="fig-ts" x="169" y="400" text-anchor="middle" dominant-baseline="central">足りなければ、右の矢印で検索に戻る</text>
+<text class="fig-ts" x="169" y="420" text-anchor="middle" dominant-baseline="central">1 回のリクエストで、デフォルトは 10 回まで</text>
+</svg>
+<figcaption>図 6　サーバーツールの構成。検索をくり返すのは、アプリではなく、Anthropic のサーバー。</figcaption>
+</figure>
+
+サーバー側のくり返しには、上限があります。上限に来ると、作業の途中でも `pause_turn` で応答が返ります。
+
+##### 一時停止のあとの流れ {#pause-turn-flow}
+
+<figure class="fig" id="fig-pause-turn" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 480" role="img" aria-labelledby="fig-pause-turn-title" style="min-width:0;max-width:460px">
+<title id="fig-pause-turn-title">pause_turn の流れ。質問を送り、サーバー側のループが上限に来て一時停止し、pause_turn で応答が返る。そのまま表示すると、途中の内容で終わる。応答をそのまま assistant として足し、同じ tools で送り直すと、続きが進み、end_turn で返り、全部の応答をつないで表示できる</title>
+<g class="fig-teal"><rect x="80" y="8" width="200" height="36" rx="8"/><text class="fig-th" x="180" y="26" text-anchor="middle" dominant-baseline="central">質問を送る</text></g>
+<line class="fig-arr" x1="180" y1="44" x2="180" y2="64"/><path class="fig-head" d="M175 60 L180 68 L185 60"/>
+<g class="fig-purple"><rect x="80" y="68" width="200" height="52" rx="8"/><text class="fig-th" x="180" y="85" text-anchor="middle" dominant-baseline="central">サーバー側のループ</text><text class="fig-ts" x="180" y="103" text-anchor="middle" dominant-baseline="central">上限に来て、一時停止</text></g>
+<line class="fig-arr" x1="180" y1="120" x2="180" y2="140"/><path class="fig-head" d="M175 136 L180 144 L185 136"/>
+<g class="fig-amber"><rect x="80" y="144" width="200" height="36" rx="8"/><text class="fig-th" x="180" y="162" text-anchor="middle" dominant-baseline="central">pause_turn で返る</text></g>
+<line class="fig-arr" x1="84" y1="180" x2="84" y2="222"/><path class="fig-head" d="M79 218 L84 226 L89 218"/>
+<line class="fig-arr" x1="256" y1="180" x2="256" y2="222"/><path class="fig-head" d="M251 218 L256 226 L261 218"/>
+<text class="fig-ts" x="74" y="202" text-anchor="end" dominant-baseline="central">誤</text>
+<text class="fig-ts" x="266" y="202" text-anchor="start" dominant-baseline="central">正</text>
+<g class="fig-gray"><rect x="8" y="226" width="152" height="70" rx="8"/><text class="fig-th" x="84" y="243" text-anchor="middle" dominant-baseline="central">そのまま表示</text><text class="fig-ts" x="84" y="261" text-anchor="middle" dominant-baseline="central">途中の内容で</text><text class="fig-ts" x="84" y="279" text-anchor="middle" dominant-baseline="central">終わってしまう</text></g>
+<g class="fig-teal"><rect x="172" y="226" width="180" height="70" rx="8"/><text class="fig-th" x="262" y="243" text-anchor="middle" dominant-baseline="central">応答をそのまま足す</text><text class="fig-ts" x="262" y="261" text-anchor="middle" dominant-baseline="central">assistant として足し、</text><text class="fig-ts" x="262" y="279" text-anchor="middle" dominant-baseline="central">同じ tools で送り直す</text></g>
+<line class="fig-arr" x1="262" y1="296" x2="262" y2="316"/><path class="fig-head" d="M257 312 L262 320 L267 312"/>
+<g class="fig-purple"><rect x="172" y="320" width="180" height="36" rx="8"/><text class="fig-th" x="262" y="338" text-anchor="middle" dominant-baseline="central">続きから進む</text></g>
+<line class="fig-arr" x1="262" y1="356" x2="262" y2="376"/><path class="fig-head" d="M257 372 L262 380 L267 372"/>
+<g class="fig-amber"><rect x="172" y="380" width="180" height="36" rx="8"/><text class="fig-th" x="262" y="398" text-anchor="middle" dominant-baseline="central">end_turn で返る</text></g>
+<line class="fig-arr" x1="262" y1="416" x2="262" y2="432"/><path class="fig-head" d="M257 428 L262 436 L267 428"/>
+<g class="fig-teal"><rect x="172" y="436" width="180" height="36" rx="8"/><text class="fig-th" x="262" y="454" text-anchor="middle" dominant-baseline="central">全部つないで表示</text></g>
+</svg>
+<figcaption>図 7　<code>pause_turn</code> が返ったあとの流れ。送り直した応答が、また <code>pause_turn</code> なら、同じことをくり返す。</figcaption>
+</figure>
+
+##### なぜ、`assistant` のメッセージを足すのか {#why-append-paused}
+
+`assistant` のメッセージを足すことが、Claude にくり返しをさせるのではありません。役割は、次のように分かれます。
+
+- **足した応答**：「ここまで進めた」という**記録**です。Messages API は前のリクエストを覚えていないので、毎回、全部を送ります。
+- **アプリのくり返し**（下の例では `for` 文）：もう一度**送る**のは、こちらです。
+
+足さずに質問だけを送り直すと、途中までの記録が Claude に届かず、最初からやり直しになります。
+
+##### `stop_reason` ごとに、次にすること {#stop-reason-next-step}
+
+- **`end_turn`**：Claude が答え終えた。答えを使います。
+- **`tool_use`**：クライアントツールを頼まれた。**自分で実行して**、`tool_result` を返します。
+- **`pause_turn`**：サーバー側のくり返しが上限に来た。**応答をそのまま返して**、続きを頼みます。
+- **`max_tokens`**：出力が、長さの上限で切れた。上限を上げてやり直すか、続きを書かせます。
+
+送り直し方の細かい決まりと、ほかの値は、[Architect 1.1 の `stop_reason` の値と対処](./architect-1-agents#stop-reason-の値と、それぞれの対処) にあります。
+
+##### コードの例 {#pause-turn-code}
+
+紙飛行機の記録を Web 検索で調べる例です。使うのはサーバーツールだけなので、`tool_use` の処理は入れていません。
+
+```python
+import anthropic
+
+client = anthropic.Anthropic()
+TOOLS = [{
+    "type": "web_search_20250305",
+    "name": "web_search",
+}]
+MAX_REQUESTS = 5
+
+
+def ask(question):
+    messages = [{
+        "role": "user",
+        "content": question,
+    }]
+    texts = []
+    container_id = None
+
+    for _ in range(MAX_REQUESTS):
+        res = client.messages.create(
+            model="claude-opus-5-6",
+            max_tokens=4096,
+            messages=messages,
+            tools=TOOLS,
+            container=container_id,
+        )
+        # 続きには、新しい内容だけが入る
+        for block in res.content:
+            if block.type == "text":
+                texts.append(block.text)
+
+        reason = res.stop_reason
+        if reason != "pause_turn":
+            break
+
+        # 一時停止：応答をそのまま足す
+        messages.append({
+            "role": "assistant",
+            "content": res.content,
+        })
+        if res.container:
+            container_id = res.container.id
+
+    return reason, "".join(texts)
+
+
+reason, text = ask(
+    "紙飛行機の滞空時間の記録を調べて"
+)
+if reason == "end_turn":
+    print(text)
+else:
+    print("未完成：", reason)
+```
+
+- **`MAX_REQUESTS`**：送る回数の上限。続きも、また一時停止することがあるので、くり返しにして、上限を付けます。
+- **`messages.append`**：`pause_turn` の応答を、**すべて、返った順に**残します。前の応答を抜くと、その作業が失われ、400 エラーになることもあります。
+- **`texts`**：続きの応答には、新しい内容しか入りません。表示するときは、全部の応答の文章をつなぎます。
+- **`container_id`**：応答に `container`（コードを動かす隔離された場所）があれば、その ID も送り返します。送らないと新しい場所で動き、途中で作ったファイルが失われます。
+- **最後の `if`**：上限まで送っても `pause_turn` のままなら、完成した答えとして表示しません。
 
 ### 試験での見分け方
 
@@ -1654,12 +1804,17 @@ Messages API でループを書くなら、次をすべて自分で行います�
 3. 「サブエージェントが、前の話を知らない」→ 正常な動き。任せる文章に書く。
 4. 「会話の始まりに一度だけ」→ `SessionStart`。「サブエージェントにも伝えたい」→ `SubagentStart`。「メッセージのたびに最新の値を」→ `UserPromptSubmit` の `additionalContext`。
 5. 「CLI では動くのに、SDK では動きが違う」→ システムプロンプトの既定の違いを疑う。
+6. 「Web 検索を使うと、答えが途中で終わる」→ `stop_reason` を見る。`pause_turn` なら、[応答をそのまま足して送り直す](#pause-turn)。
 
 ### 紛らわしいもの
 
 - **`tools` と `allowed_tools`**：前者は、あるかどうか。後者は、聞かずに通すかどうか。
 - **`Stop` と `SessionEnd`**：前者は、応答を終えるたび。後者は、セッションの終わり。
 - **`canUseTool` と `PreToolUse`**：`canUseTool` は、先に許可された呼び出しでは動きません。すべての呼び出しを調べるのは、フックです。
+- **`pause_turn` と `tool_use`**：クライアントツールを呼ぶために止まったときは、`tool_use` です。サーバーツールと一緒に呼ばれたときも同じで、`pause_turn` にはなりません。
+- **`pause_turn` と `max_tokens`**：`max_tokens` は、出力の長さの上限です。上げても、サーバー側のくり返しの上限は変わりません。
+- **続きの頼み方**：`pause_turn` のあとに、「続けて」のような `user` のメッセージは足しません。
+- **`max_uses`**：Web 検索の回数の上限です。一時停止した続きを進める処理の、代わりにはなりません。
 
 ## 1.3 エージェントパターンの診断
 
@@ -1978,6 +2133,20 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="15"
+  question="凧の歴史を調べるアプリは、Messages API の Web 検索ツールを使います。stop_reason が pause_turn なら、最新の応答だけを最初の質問のうしろに置いて送り直し、end_turn の応答だけを画面に出しています。一時停止が 2 回続くと、400 エラーになったり、答えの前半が抜けたりします。直し方として、最も適切なものはどれですか。"
+  :choices="['max_tokens を上げて、1 回の応答で最後まで書けるようにする', 'pause_turn の応答のあとに、「続けてください」という user のメッセージを足す', 'Web 検索ツールの max_uses を増やして、検索が止まらないようにする', 'pause_turn の応答をすべて返った順に messages に残し、表示では全部の応答の文章をつなぐ']"
+  answer="D"
+>
+
+- **A（誤り）**：`max_tokens` は、出力の長さの上限です。サーバー側のくり返しの上限は変わりません。
+- **B（誤り）**：続きを頼むときに、`user` のメッセージは足しません。1 回目の応答が抜けていることも、直りません。
+- **C（誤り）**：`max_uses` は、検索の回数の上限です。一時停止はなくならず、応答の残し方も直りません。
+- **D（正解）**：続きの応答には、新しい内容しか入りません。前の応答を抜かずに送り、表示でもつなぎます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
@@ -1989,6 +2158,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - メッセージのたびに変わる情報は、`UserPromptSubmit` の `additionalContext` で Claude に届ける。`systemMessage` と、このイベントの `reason` は、利用者に届く。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
 - 条件を満たすまで終わらせないなら、`Stop` フックで確かめ、`decision` に `"block"` を返す。続けて止められる回数には、上限がある。
+- サーバーツールの `pause_turn` は、完成ではなく一時停止。応答をすべて順に残し、同じ `tools` で送り直す。回数には上限を付ける。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
 - 調整役には、分ける、任せるに加えて、作業量の上限と、次へ渡す前の確認を持たせる。
 
@@ -2005,9 +2175,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
 - [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、`setting_sources` とコマンドのフック、`systemMessage`、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、標準出力の文が届くイベント、`UserPromptSubmit` の `reason` と時間切れ、`SessionStart` の `source`、`Stop` の入力と `decision`、イベントごとの判断の書き方、終了コード）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Server tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools)（`pause_turn` の続け方、`container`、クライアントツールと一緒に呼ばれたとき）、[Stop reasons and fallback（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)（くり返しの上限、回数に上限のあるループ）、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)（ツールが動く場所）、[Web search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)（`max_uses`）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた |
-| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動き。Claude の答えは、「動かして確かめる」の 4 通りを、本物の API で 1 回ずつ動かして確かめた。「サーバーツールの一時停止から、続きを進める」のコードは、Python の anthropic 2.25.0 を同じ形のサーバーにつなぎ、一時停止が 0 回、2 回、上限まで続く場合の動きを確かめた |
+| 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある。`pause_turn` のコードは、本物の API では動かしていない。応答を足した場合と足さない場合の違いも、本物の API では比べていない。「動かして確かめる」の 4 通りは 1 回ずつなので、毎回同じ答えになるかと、長い会話で古い値が多く残った場合は確かめていない |
