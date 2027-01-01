@@ -1708,6 +1708,93 @@ curl https://api.anthropic.com/v1/messages \
 - `-p` では、壊れた設定ファイルがあっても止まらず、読めない部分を飛ばして進みます。拒否のルールが読めていないこともあるので、標準エラー出力を確かめます。
 - API キーは、リポジトリに書かず、CI のシークレットに置きます。鍵を長く置かない方法は、分野 7 で扱います。
 
+### GitHub Actions で Claude Code を動かす {#claude-github-actions}
+
+GitHub Actions のジョブは動いたのに、Claude が何もしないことがあります。直すには、**いつジョブが動くか**と、**動いたあとに Claude が何をきっかけに始めるか**を、分けて見ます。
+
+#### 用語 {#github-actions-terms}
+
+- **GitHub Actions**：リポジトリで起きたことをきっかけに、決めた処理を自動で動かす、GitHub の機能です。
+- **ワークフロー**：自動で動かす処理の全体です。`.github/workflows/` に置く YAML ファイルに書きます。
+- **イベント**：ワークフローを動かすきっかけです。プルリクエストが開かれた、コメントが付いた、決めた時刻になった、などです。
+- **ジョブ**：同じマシンで動かす、ステップのまとまりです。
+- **ステップ**：ジョブの中の 1 つの処理です。上から順に動きます。
+- **アクション**：ほかの人も使える形にした、処理の部品です。Claude Code を動かす部品は `anthropics/claude-code-action` です。
+- **シークレット**：API キーなどの秘密の値を、暗号化して GitHub に保存するしくみです。ワークフローには、値ではなく名前を書きます。
+
+実際のワークフローを 1 行ずつ読む説明は、[GitHub Actions / CI/CD](../cicd/) のテーマの[このサイトが公開されるまで](../cicd/pages-deploy)にあります。
+
+#### ワークフローの例 {#claude-workflow-example}
+
+折り紙の折り方を集めたリポジトリで、開いているイシュー（課題や報告の記録）を、毎週まとめる例です。
+
+```yaml
+name: Weekly issue summary
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            開いているイシューを、
+            折り方の間違い、写真の不足、
+            そのほかに分けて、
+            件数と一覧をまとめてください。
+          claude_args: |
+            --allowedTools "mcp__github__list_issues"
+```
+
+- **`on`**：**いつ動かすか**です。`schedule` は決めた時刻で、この `cron` は毎週月曜の 0 時（協定世界時。日本では 9 時）です。
+- **`jobs`**：ジョブの一覧です。`summary` は、自分で付けたジョブの名前です。
+- **`runs-on`**：**どのマシンで**動かすかです。`ubuntu-latest` は、GitHub が用意する Linux のマシンです。
+- **`permissions`**：ワークフローに渡されるトークンで、**GitHub で何をしてよいか**です。`read` は読むだけ、`write` は書くこともできます。1 つでも書くと、書かなかった項目は、許可なしになります。
+- **`id-token: write`**：このアクションが、Claude の GitHub App として認証するのに要ります。
+- **`steps`**：ステップの一覧です。この例は 1 つだけです。
+- **`uses`**：**どの部品を使うか**です。`@v1` は、部品の版です。
+- **`with`**：**その部品に渡す値**です。
+  - `anthropic_api_key`：シークレットの `ANTHROPIC_API_KEY` を読みます。
+  - `prompt`：Claude への指示です。
+  - `claude_args`：Claude Code に渡す、コマンドラインのオプションです。`--allowedTools` で、確認なしで使ってよいツールを決めます。
+
+この例は、GitHub のツールでイシューを読むだけなので、リポジトリのファイルを取り出していません。ファイルを読ませるなら、先に `actions/checkout` のステップを置きます。
+
+#### `prompt` の有無で、始まり方が変わる {#prompt-and-mode}
+
+- **`prompt` がない：インタラクティブモード**。イシューやプルリクエストのコメントなどに、トリガーフレーズ（呼び出しの言葉。デフォルトは `@claude`）が書かれるのを待ちます。進み具合と結果は、**呼び出したイシューやプルリクエストのコメント**に出ます。
+- **`prompt` がある：自動化モード**。メンション（`@claude` と書いて呼ぶこと）を待たずに、指示を実行します。イシューやプルリクエストに書き込ませるなら、**`prompt` でそう指示し、書き込めるツールも使えるように**します。
+
+上の例のような定期の実行では、`with` に `display_report: "true"` を足すと、実行のサマリー（結果の画面）で報告を読めます。その画面を見られる人は、だれでも読めます。公式は、Claude が読む内容を書く人を、全員信頼できるときに使うよう書いています。
+
+**起動した人の確認は、どちらのモードでも行われます。** 通らなければ、Claude は始まらず、実行は失敗になります。
+
+- **書き込み権限**：イシューとプルリクエストのイベントでは、起動した人に、リポジトリへの書き込み権限が要ります。`schedule` のように、人が起こさないイベントでは、この確認はありません。
+- **人かどうか**：どのイベントでも、`allowed_bots` に書いていないボット（自動で動くアカウント）は断られます。
+
+#### ジョブは動いたのに、Claude が何もしないとき {#claude-does-nothing}
+
+次の順に見ます。この順番は、このサイトで整理したものです。
+
+1. **`on` は合っているか**：動いたのは、ねらったイベントか。
+2. **`prompt` はあるか**：メンションなしで動かしたいのに、`prompt` がなければ、`@claude` を待つ設定のままです。
+3. **必要なツールを許可しているか**：仕事に要るツールを、`claude_args` の `--allowedTools` に書いているか。対話なしの実行での許可の考え方は、分野 3 の[対話なしで動かす](./developer-3-claude-code#対話なしで動かす)と[何を許可に書くか](./developer-3-claude-code#what-to-allow)にあります。
+
+#### 似ているが、直らない変更 {#github-actions-wrong-fixes}
+
+`prompt` がないのが原因なら、次の変更では直りません。
+
+- **イベントを足す**：ジョブが動くきっかけを増やすものです。動いたあとに `@claude` を待つのは同じです。
+- **`CLAUDE.md` に手順を書く**：始まった Claude に、プロジェクトの決まりを伝えるものです。Claude を始めるきっかけにはなりません。
+- **`--max-turns` を付ける**：往復の回数に上限を付け、費用を抑えるものです。始まらない原因には効きません。
+
 ### 試験での見分け方
 
 1. 「自分の手元では動く」→ 個人用のファイル（`~/.claude/`、`settings.local.json`）にある設定を探す。
@@ -1715,6 +1802,7 @@ curl https://api.anthropic.com/v1/messages \
 3. 「全員に、例外なく」→ 管理の設定。利用者の設定では上書きできない。
 4. 設定を直したのに効かない → 強い層に同じ項目がないかを見る。`/status` で、読み込まれた設定の元が分かる。
 5. 「管理者が許可したものだけを使わせたい」→ 管理者の設定の最上位に、`allowManagedPermissionRulesOnly`。管理者の `allow` に書くだけでは、開発者の分も合わさる（[管理者のルールだけを使わせる](#managed-rules-only)）。
+6. 「GitHub Actions のジョブは動いたのに、Claude が何もしない」→ `on`、`prompt`、`--allowedTools` の順に見る。メンションなしで動かすなら、`prompt` を書く（[`prompt` の有無](#prompt-and-mode)）。
 
 ### 紛らわしいもの
 
@@ -2725,6 +2813,22 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="19"
+  question="切り絵の型紙を集めたリポジトリで、新しいイシューが開かれるたびに、Claude に内容を読ませ、種類のラベルを付けさせたいと考えています。GitHub Actions のワークフローは、イシューが開かれたときに動きます。claude-code-action には、API キーと、ラベル付けに必要なツールの許可だけを渡しています。イシューを開いた人には、書き込み権限があります。ジョブは成功しますが、Claude は何もしません。イシューの題名にも本文にも、@claude とは書かれていません。利用者に何も書き足してもらわずに動かすには、どう直しますか。"
+  :choices="['on に、プルリクエストが開かれたときのイベントも足す', 'CLAUDE.md に、ラベルの種類と付け方の手順を書く', 'claude_args に、--max-turns 10 を足す', 'with に prompt を足し、イシューを読んでラベルを付けるよう指示する']"
+  answer="D"
+>
+
+イシューが開かれるとジョブは動くので、イベントは合っています。ツールの許可と書き込み権限もあります。足りないのは `prompt` です。
+
+- **A（誤り）**：ジョブが動くきっかけを増やすだけです。イシューでは、`@claude` を待つままです。
+- **B（誤り）**：始まった Claude が読む決まりです。Claude を始めるきっかけにはなりません。
+- **C（誤り）**：往復の回数の上限です。始まっていないので、関係しません。
+- **D（正解）**：`prompt` があれば、自動化モードになり、メンションを待たずに実行します。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2739,6 +2843,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
 - 会話の記録を残さないなら、書き込みを止める。再開しない、`cwd` を消す、保存の日数を短くする、では止まらない。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
+- GitHub Actions では、`on` がジョブを動かし、`prompt` の有無が Claude の始まり方を決める。`prompt` がなければ `@claude` を待ち、あれば待たずに実行する。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
 - ストリームの終わりは `message_stop`、終わり方は `message_delta`。途中の失敗は `error` イベントか、無言の切断で来る。
 - 思考と回答は、同じ `content_block_delta` で届く。`text_delta` と `thinking_delta` を種類で分け、見せない思考はブラウザーに送らない。
@@ -2776,10 +2881,11 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)（記録の場所、記録を残さない方法）
 - [Explore the .claude directory の Plaintext storage（Claude Code Docs）](https://code.claude.com/docs/en/claude-directory#plaintext-storage)（記録の中身、暗号化されないこと、掃除の期間、書き込みを止める方法と残るもの）、[Agent SDK reference - TypeScript（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/typescript)（`persistSession`）、[Persist sessions to external storage（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/session-storage)（`SessionStore` との組み合わせ、`CLAUDE_CONFIG_DIR`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_SKIP_PROMPT_HISTORY`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--no-session-persistence`）、[Data usage（Claude Code Docs）](https://code.claude.com/docs/en/data-usage)（Anthropic の側での保持）
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)（優先順位、一覧が合わさることと例外）、[All settings の allowManagedPermissionRulesOnly（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)、[Managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)（開発者が足せるもの）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)（フォルダーの信頼とプロジェクトの `allow`）、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
-- [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)
+- [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)（2 つのモード、結果が出る場所、起動した人の確認、アクションのパラメータ、CLI の引数。[日本語版](https://code.claude.com/docs/ja/github-actions)とも照合した）
+- [Understanding GitHub Actions（GitHub Docs）](https://docs.github.com/en/actions/get-started/understand-github-actions)、[Workflow syntax（GitHub Docs）](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)、[Secrets（GitHub Docs）](https://docs.github.com/en/actions/concepts/security/secrets)（用語、`runs-on`、`permissions`、`uses`、`with`）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。「値は、並び順ではなくキーで読む」の出力も、決めた値を Python で読んだもので、API から返った値ではない。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
-| 確かめていない内容 | 「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | 「GitHub Actions で Claude Code を動かす」のワークフローは、公式の例をもとに書いたもので、動かしていない。何もしないときに見る順番と、直らない変更は、公式の記述をもとにこのサイトで整理したもの。「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
