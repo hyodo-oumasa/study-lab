@@ -1081,7 +1081,7 @@ work/drafts/report.md はあるか: False
 | `PostToolUse` | ツールの結果と一緒 |
 | `SubagentStart` | **サブエージェント**のコンテキストの始まり。親には入らない |
 
-会話の間ずっと変わらない情報なら、`SessionStart` で一度だけ足します。`UserPromptSubmit` で足すと、同じ文字列がメッセージのたびに増えます。反対に、毎回変わる情報は、`UserPromptSubmit` で足します。いつも同じ決まりなら、フックを使わず `CLAUDE.md` に書きます。
+会話の間ずっと変わらない情報なら、`SessionStart` で一度だけ足します。`UserPromptSubmit` で足すと、同じ文字列がメッセージのたびに増えます。反対に、毎回変わる情報は、`UserPromptSubmit` で足します（[書き方](#context-every-prompt)）。いつも同じ決まりなら、フックを使わず `CLAUDE.md` に書きます。
 
 ##### `SessionStart` は、始まり方で絞る
 
@@ -1175,6 +1175,111 @@ options = ClaudeAgentOptions(
 4. **失敗したときの動き。** コマンドのフックは、終了コード 2 で止まり、1 では止まりません（[分野 7](./developer-7-security)）。
 
 例は [フックで止めて、理由を Claude に返す](./architect-1-agents#フックで止めて、理由を-claude-に返す) と [数える決まりはフックで守る](./architect-1-agents#委任の回数のように、数える決まりはフックで守る-権限の確認の順番) にあります。
+
+#### メッセージのたびに、最新の情報を足す {#context-every-prompt}
+
+気温や残り時間のように変わり続ける値を、Claude がいつも知った状態で答えるようにするには、`UserPromptSubmit` のフックで足します。次の順に決めます。
+
+1. **いつ動くか**：イベントを選ぶ。メッセージのたびなら `UserPromptSubmit`。`PostToolUse` は、ツールを使わない会話では 1 回も動きません。
+2. **だれに届くか**：返す項目を選ぶ。Claude に届けるなら `additionalContext`。
+3. **フックが読み込まれるか**：設定ファイルに書いたフックなら、`setting_sources` を確かめる。
+
+##### 返したものは、だれに届くか {#prompt-hook-recipients}
+
+`UserPromptSubmit` では、次のように分かれます。
+
+- **Claude に届く**
+  - `hookSpecificOutput` の中の `additionalContext`：依頼と一緒に届きます。
+  - コマンドのフックが標準出力に書いた、ふつうの文（終了コード 0 のとき）：同じように届きます。
+- **利用者に届く。Claude には届かない**
+  - `systemMessage`：利用者に見せるメッセージです。Agent SDK では、アプリが受け取るメッセージの中に出ることがあります。
+  - `decision: "block"` の `reason`：依頼そのものも止まります。`Stop` と `PostToolUse` の `reason` は Claude に届くので、[イベントごとの違い](#block-by-event)に注意します。
+
+**標準出力のふつうの文が、そのまま Claude に届くイベントは 4 つだけです。** `UserPromptSubmit`、`UserPromptExpansion`（コマンドが展開されるとき）、`SessionStart`、`PostModelSwitch`（モデルが切り替わったあと）です。`PostToolUse` などでは、`additionalContext` を入れた JSON を出力します。
+
+##### 書き方は 2 つ {#prompt-hook-code}
+
+磯の観察会を案内するエージェントに、今の潮位を教える例です。`read_tide` は、潮位を読む関数で、自分で書きます。
+
+**1. Python の関数（コールバック）で書く**
+
+```python
+from datetime import datetime
+
+async def add_tide(
+    input_data, tool_use_id, context
+):
+    now = datetime.now().strftime("%H:%M")
+    tide = read_tide()
+    text = f"{now} の潮位は {tide} cm です。"
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": text,
+        }
+    }
+
+options = ClaudeAgentOptions(
+    hooks={
+        "UserPromptSubmit": [
+            HookMatcher(hooks=[add_tide])
+        ]
+    },
+)
+```
+
+**2. 設定ファイルに、コマンドで書く**
+
+`.claude/settings.json` に、動かすコマンドを書きます。
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/tide.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`tide.py` は、足したい文を `print` で出すだけです。
+
+```python
+from datetime import datetime
+
+now = datetime.now().strftime("%H:%M")
+print(f"{now} の潮位は {read_tide()} cm です。")
+```
+
+##### `setting_sources` が効くのは、コマンドのフックだけ {#prompt-hook-setting-sources}
+
+- **省く**：設定ファイルのフックも読み込みます。
+- **指定する**：フックを書いたファイルを含めます。`.claude/settings.json` なら `"project"` です。
+- **`[]`**：設定ファイルのフックは読み込まれず、情報は届きません。エラーにもなりません。
+
+関数のフックは `hooks=` で渡すので、この指定に左右されません。
+
+##### 前に足した値も、履歴に残る {#prompt-hook-history}
+
+足した文は、会話の履歴に残ります。潮位が 120 cm から 95 cm に変わると、2 回目のメッセージでは、Claude に**両方**が見えます。
+
+上の例で時刻を文に入れたのは、どちらが新しいかを区別できるようにするためです。これは公式の決まりではなく、両方が届くことを確かめたうえでの、このサイトの助言です。
+
+##### 時間切れのときの動きは、書き方で違う {#prompt-hook-timeout}
+
+`UserPromptSubmit` のフックは、デフォルトでは 30 秒で時間切れになります。
+
+- **コマンドのフック**：情報を捨てて、**依頼は進みます**。Claude は、最新の値を知らないまま答えます。止めたいなら、`onFailure` を `"block"` にします。
+- **Agent SDK の関数**：**依頼が止まります**。会話は続けられます。
+
+外部のサービスに値を聞きに行くなら、遅れたときにどちらになるかを決めておきます。
 
 #### PreToolUse のフックで、入力を書き換える {#rewrite-tool-input}
 
@@ -1524,7 +1629,7 @@ Messages API でループを書くなら、次をすべて自分で行います�
 1. 「必ず」「毎回」「例外なく」→ フックかコード。プロンプトの強調は外す。
 2. 「実行を防ぐ」→ `PreToolUse`。「記録する」→ `PostToolUse`。「条件を満たすまで終わらせない」→ `Stop`。
 3. 「サブエージェントが、前の話を知らない」→ 正常な動き。任せる文章に書く。
-4. 「会話の始まりに一度だけ」→ `SessionStart`。「サブエージェントにも伝えたい」→ `SubagentStart`。
+4. 「会話の始まりに一度だけ」→ `SessionStart`。「サブエージェントにも伝えたい」→ `SubagentStart`。「メッセージのたびに最新の値を」→ `UserPromptSubmit` の `additionalContext`。
 5. 「CLI では動くのに、SDK では動きが違う」→ システムプロンプトの既定の違いを疑う。
 
 ### 紛らわしいもの
@@ -1834,6 +1939,22 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="14"
+  question="渡り鳥の観察小屋で、質問に答えるアプリを Python の Agent SDK で作りました。質問のたびに今の風速を Claude に知らせるため、.claude/settings.json に UserPromptSubmit のコマンドのフックを書き、風速の文を systemMessage に入れた JSON を出力しています。アプリが受け取るメッセージには毎回風速が出ますが、Claude は「今の風速は分かりません」と答えます。最も適切な直し方はどれですか。"
+  :choices="['setting_sources に project を足し、設定ファイルを読み込ませる', 'フックのイベントを PostToolUse に変える', 'decision を block にし、風速を reason に入れる', '風速の文を、hookSpecificOutput の中の additionalContext に入れる']"
+  answer="D"
+>
+
+風速はアプリに毎回出ているので、フックは読み込まれ、動いています。違うのは、届く相手です。
+
+- **A（誤り）**：設定ファイルは、もう読み込まれています。届く相手は変わりません。
+- **B（誤り）**：ツールを使わない質問では動きません。`systemMessage` のままなら、届く相手も同じです。
+- **C（誤り）**：質問そのものが止まります。このイベントの `reason` は、Claude に届きません。
+- **D（正解）**：質問と一緒に、Claude に届きます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 手順を書けるならワークフロー、書けないならエージェント。誤りの代償と監査の条件が厳しい工程は、コードで固定する。
@@ -1842,6 +1963,7 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - Agent SDK では、ループと組み込みツールは `claude` のプロセス、カスタムツールはアプリのプロセスで動く。モデルは自分のマシンにはなく、ツールの結果は次のリクエストで送られる。
 - Agent SDK では、`allowed_tools` は「聞かずに通す」、`tools` と `disallowed_tools` が「使えるかどうか」。上限は、既定ではない。
 - 必ず起きてほしいことは、フックに書く。いつ動くか、何をするかの順に選び、防ぐなら `PreToolUse`。
+- メッセージのたびに変わる情報は、`UserPromptSubmit` の `additionalContext` で Claude に届ける。`systemMessage` と、このイベントの `reason` は、利用者に届く。
 - 入力を書き換えるなら、`hookSpecificOutput` の中の `updatedInput` に、変えない項目も含めた入力の全体を入れる。
 - 条件を満たすまで終わらせないなら、`Stop` フックで確かめ、`decision` に `"block"` を返す。続けて止められる回数には、上限がある。
 - 診断では、終了の判定、任せる文章、残る置き場所、文脈の量の、どれが欠けているかを見る。
@@ -1859,10 +1981,10 @@ Agent SDK では、会話が長くなると自動で圧縮され、古い部分�
 - [Agent SDK overview（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/overview) と [Hosting the Agent SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hosting)
 - [Quickstart（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/quickstart)（準備、`query`、メッセージの受け取り方）と [Track cost and usage（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/cost-tracking)（費用が見積もりであること）
 - [How the agent loop works（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（ターン、上限、費用が上限を超える理由、圧縮）
-- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、`SessionStart` の `source`、`Stop` の入力と `decision`、イベントごとの判断の書き方、終了コード）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
+- [Intercept and control agent behavior with hooks（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/hooks)（引数、戻り値の 2 層、`updatedInput`、関数が失敗したときの動き、変えた入力が適用されないときの確かめ方、使えるイベント、Python で使えないイベント、`setting_sources` とコマンドのフック、`systemMessage`、時間切れの扱い、`Stop` が `on_failure` を無視すること）、[Hooks reference（Claude Code Docs）](https://code.claude.com/docs/en/hooks)（動く回数、`matcher` の値、`additionalContext` の届く先、標準出力の文が届くイベント、`UserPromptSubmit` の `reason` と時間切れ、`SessionStart` の `source`、`Stop` の入力と `decision`、イベントごとの判断の書き方、終了コード）、[Automate actions with hooks（Claude Code Docs）](https://code.claude.com/docs/en/hooks-guide)（`Stop` フックを続けて止められる回数の上限、`stop_hook_active`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`）、[Hooks reference の PreToolUse decision control（Claude Code Docs）](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)、[Python SDK reference（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/python)、[Subagents in the SDK（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/subagents)（`maxTurns`、部分的な結果、費用の上限の範囲）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/permissions)、[Modifying system prompts（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts)、[Custom tools（Claude Code Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools)
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 31 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた |
+| 最終確認日 | 2027 年 1 月 1 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「最小のエージェントを動かす」「フックを足して、`input_data` を見る」「`updatedInput` の置き場所を間違えると、どうなるか」「`updatedInput` を正しい場所に置いて、確かめる」「`updatedInput` に、変えない項目を入れないと、どうなるか」の例は、Python 3.13 と claude-agent-sdk 0.2.205 で実行した結果を載せている。そのほかのコードの例は、Agent SDK では動かしていない。入力を書き換えるフックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。`Stop` フックの例は、関数だけを本物の pytest で動かし、失敗と合格の戻り値を確かめた。TypeScript の例は、公式の型の定義と照らし合わせた。Managed Agents の例は、anthropic 2.25.0 で、まねた応答を返す手元のサーバーにつないで動かした。本物の API では動かしていない。「動いているときの構成」と「メッセージのたびに、最新の情報を足す」は、claude-agent-sdk 0.2.205 を、まねた応答を返す手元のサーバーにつないで確かめた。後者で確かめたのは、何が API に送られるかと、時間切れの動きで、Claude の答えは確かめていない |
 | 確かめていない内容 | 条件で選ぶ表、「任せられるものは 3 つ」の分け方と「問題文の条件を読み分ける」の読み方、「内部のシステムに、ツールが届くか」の分け方、分ける理由の表、「工程が互いに依存するなら、分けない」の問いと条件、症状の表、「調整役に、上限と、渡す前の確認を持たせる」の 4 つの仕事と直し方の見分け方、フックの「いつ動くか」と「場面から見分ける」の表は、公式の説明をもとにこのサイトで整理したもので、同じ形の表が公式にあるわけではない。Managed Agents はベータなので、試験での扱いと今の仕様が違う可能性がある |
