@@ -2272,6 +2272,18 @@ Messages API はステートレスなので、2 つ目のリクエストは、1 
 
 **書き方**：決まった構文はありません。自分で書くこともあれば、Agent SDK のような、できているものを使うこともあります。
 
+### エージェントフレームワーク（agent framework） {#agent-framework}
+
+**意味**：モデルの呼び出し、ツールの実行、ステップのつなぎ方など、**エージェント作りの共通の部分をまとめたライブラリなどの総称**です。1 つの製品の名前ではありません。
+
+**例**：Claude Agent SDK（Anthropic）、Strands Agents SDK（AWS）、LangGraph（LangChain）。
+
+**[ハーネス](#harness)との違い**：ハーネスは、モデルのまわりで実際に動いているプログラムを指します。フレームワークは、それを作るための部品やしくみを指します。Agent SDK のように、両方に当てはまるものもあります。この分け方は、このサイトで整理したもので、言葉の使い方は資料によって違います。
+
+**何のためにあるか**：共通の部分を自分で書かずに、作り始めるためです。層が増える分、モデルに送られた内容が見えにくくなることもあります。
+
+**使うかどうかの選び方**：[フレームワークを使うか、API を直接呼ぶか](./developer-1-agents#framework-or-api) にあります。
+
 ### 統合レイヤー（integration layer） {#integration-layer}
 
 **意味**：アプリケーションのうち、**Claude と、ほかのシステムをつなぐ部分**です。リクエストの組み立て、検索、ツールの関数、結果の返し方、出力の読み取りが入ります。
@@ -2464,6 +2476,7 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)（分野 4 の「障害モードの診断」に、トレース、統合レイヤー、ハーネスという言葉が出てくる）
 - [Glossary（Claude Code Docs）](https://code.claude.com/docs/ja/glossary)（agentic harness の定義）と [How Claude Code works（Claude Code Docs）](https://code.claude.com/docs/ja/how-claude-code-works)（モデルのまわりの層をハーネスと呼ぶこと）
+- [Building effective agents（Anthropic Engineering）](https://www.anthropic.com/engineering/building-effective-agents)（フレームワークの例、利点と注意）、[Strands Agents](https://strandsagents.com/)、[LangGraph overview（LangChain のドキュメント）](https://docs.langchain.com/oss/python/langgraph/overview)
 
 **評価の用語**
 
@@ -2474,6 +2487,6 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 28 日 |
+| 最終確認日 | 2027 年 1 月 1 日 |
 | 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例と、JSON の解析の例は、Python 3.13 で動かした |
 | 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理、デルタという言葉、解析の説明は、一般的な知識で書いている。「統合レイヤー」と「評価のハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している。「ハーネス」の元の意味（馬具）は、一般的な知識で書いている |

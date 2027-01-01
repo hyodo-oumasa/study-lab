@@ -115,6 +115,121 @@ outline: [2, 4]
 
 内部の情報（スタックトレース、接続の文字列など）は返しません。詳しくは [Architect 2.2 構造化したエラー](./architect-2-mcp#_2-2-構造化したエラー) にあります。
 
+#### 例外を捕まえたときも、結果を Claude に返す {#tool-failure-result}
+
+##### 何が起きて困るのか
+
+例外をログに書くだけにすると、**ツール 1 つの失敗で、エージェント全体が止まります**。ほかのツールの結果は取れているのに、Claude に届きません。利用者は、答えをもらえません。
+
+<figure class="fig" id="fig-tool-failure" style="scroll-margin-top:140px">
+<svg viewBox="0 0 360 384" role="img" aria-labelledby="fig-tool-failure-title" style="min-width:0;max-width:460px">
+<title id="fig-tool-failure-title">2 つの山小屋の積雪を調べるときの流れ。Claude が 2 つの積雪を頼み、アプリが実行すると、北の小屋は 120 cm、南の小屋は時間切れになる。直す前は、北の小屋の結果だけを送るので、API が 400 エラーで断り、利用者に答えが出ない。直した後は、南の小屋の失敗も結果として送るので、Claude が失敗を知り、呼び直すか、残りの結果で答える</title>
+<g class="fig-purple"><rect x="70" y="8" width="220" height="52" rx="8"/><text class="fig-th" x="180" y="25" text-anchor="middle" dominant-baseline="central">Claude が頼む</text><text class="fig-ts" x="180" y="43" text-anchor="middle" dominant-baseline="central">2 つの小屋の積雪</text></g>
+<line class="fig-arr" x1="180" y1="60" x2="180" y2="80"/><path class="fig-head" d="M175 76 L180 84 L185 76"/>
+<g class="fig-teal"><rect x="70" y="84" width="220" height="70" rx="8"/><text class="fig-th" x="180" y="101" text-anchor="middle" dominant-baseline="central">アプリが実行する</text><text class="fig-ts" x="180" y="119" text-anchor="middle" dominant-baseline="central">北の小屋：120 cm</text><text class="fig-ts" x="180" y="137" text-anchor="middle" dominant-baseline="central">南の小屋：時間切れ</text></g>
+<line class="fig-arr" x1="92" y1="154" x2="92" y2="196"/><path class="fig-head" d="M87 192 L92 200 L97 192"/>
+<line class="fig-arr" x1="268" y1="154" x2="268" y2="196"/><path class="fig-head" d="M263 192 L268 200 L273 192"/>
+<text class="fig-ts" x="82" y="177" text-anchor="end" dominant-baseline="central">直す前</text>
+<text class="fig-ts" x="278" y="177" text-anchor="start" dominant-baseline="central">直した後</text>
+<g class="fig-amber"><rect x="8" y="200" width="168" height="52" rx="8"/><text class="fig-th" x="92" y="217" text-anchor="middle" dominant-baseline="central">足りない結果を送る</text><text class="fig-ts" x="92" y="235" text-anchor="middle" dominant-baseline="central">北の小屋だけ</text></g>
+<g class="fig-teal"><rect x="184" y="200" width="168" height="52" rx="8"/><text class="fig-th" x="268" y="217" text-anchor="middle" dominant-baseline="central">失敗の結果も送る</text><text class="fig-ts" x="268" y="235" text-anchor="middle" dominant-baseline="central">北の小屋と、南の小屋</text></g>
+<line class="fig-arr" x1="92" y1="252" x2="92" y2="272"/><path class="fig-head" d="M87 268 L92 276 L97 268"/>
+<line class="fig-arr" x1="268" y1="252" x2="268" y2="272"/><path class="fig-head" d="M263 268 L268 276 L273 268"/>
+<g class="fig-gray"><rect x="8" y="276" width="168" height="100" rx="8"/><text class="fig-th" x="92" y="299" text-anchor="middle" dominant-baseline="central">API が断る</text><text class="fig-ts" x="92" y="317" text-anchor="middle" dominant-baseline="central">400 エラー</text><text class="fig-ts" x="92" y="335" text-anchor="middle" dominant-baseline="central">利用者に</text><text class="fig-ts" x="92" y="353" text-anchor="middle" dominant-baseline="central">答えが出ない</text></g>
+<g class="fig-purple"><rect x="184" y="276" width="168" height="100" rx="8"/><text class="fig-th" x="268" y="299" text-anchor="middle" dominant-baseline="central">Claude が選ぶ</text><text class="fig-ts" x="268" y="317" text-anchor="middle" dominant-baseline="central">呼び直すか、</text><text class="fig-ts" x="268" y="335" text-anchor="middle" dominant-baseline="central">取れないと断って、</text><text class="fig-ts" x="268" y="353" text-anchor="middle" dominant-baseline="central">残りの結果で答える</text></g>
+</svg>
+<figcaption>図 1　直す前と、直した後の流れ。違いは、失敗の結果も送るかどうか。</figcaption>
+</figure>
+
+##### だれが、だれに返すか
+
+ツールが失敗したら、**アプリ**が「失敗した」という内容の `tool_result` を作り、次のリクエストで **Claude に**送ります。失敗したツールに、何かを返すのではありません。
+
+履歴に足す 2 つのメッセージは、役割が違います。
+
+- **`assistant`**：Claude の頼み（`tool_use`）です。返ってきた `content` を、変えずに足します。
+- **`user`**：アプリが Claude に送るものです。ここに、結果（`tool_result`）を入れます。利用者の画面に表示するためのものではありません。
+
+**なぜ、失敗の分も要るか**：Claude が出した `tool_use` 1 つにつき、成功でも失敗でも、`tool_result` が 1 つ要ります。例外をログに書くだけだと、その分が欠け、次のリクエストが 400 エラーになります。エラーの文には、`tool_use` ids were found without `tool_result` blocks immediately after とあります。
+
+図の例を、コードで書きます。`get_snow_depth` は、山小屋の積雪を調べる、自分で書く関数です。`res` は、Claude の応答です。
+
+##### 直す前：ログに書くだけ
+
+```python
+results = []
+for block in res.content:
+    if block.type != "tool_use":
+        continue
+    try:
+        depth = get_snow_depth(
+            **block.input
+        )
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": depth,
+        })
+    except TimeoutError:
+        # ログに書くだけ
+        logging.exception("積雪の取得")
+```
+
+`tool_use` は 2 つなのに、`results` には 1 つしか入りません。
+
+##### 直した後：失敗も `tool_result` にする
+
+```python
+results = []
+for block in res.content:
+    if block.type != "tool_use":
+        continue
+    try:
+        depth = get_snow_depth(
+            **block.input
+        )
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": depth,
+        })
+    except TimeoutError:
+        logging.exception("積雪の取得")
+        # 失敗も、結果として Claude に返す
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "is_error": True,
+            "content":
+                "時間切れで、積雪を"
+                "取得できませんでした。"
+                "1 回だけ呼び直せます。",
+        })
+```
+
+`results` は 2 つになります。このあと、応答の `content` を変えずに `assistant` として足し、`results` を 1 つの `user` メッセージにまとめて送ります。
+
+- **`tool_use_id`**：どの呼び出しの結果かを示します。失敗した呼び出しの `id` を入れます。
+- **`is_error`**：失敗したことを示します。
+- **`content`**：何が起きたかと、次にどうすればよいかを書きます。
+
+**失敗したツールが、直るわけではありません。** Claude が失敗を知り、次のどちらかを選べるようになります。
+
+- 同じツールを、呼び直す。
+- 「南の小屋の値は取れなかった」と断って、残りの結果で答える。
+
+想定していない例外でも、欠けると同じエラーになります。どの失敗でも、必ず 1 つ返るようにします。
+
+##### 代わりにならない方法 {#tool-failure-non-fixes}
+
+- **失敗した `tool_use` を、履歴から取り除く**：数は合いますが、応答の `content` を変えずに足すという公式の決まりに反します。Claude は失敗を知らないので、値がないことに触れずに答えるおそれがあります。
+- **失敗を、文章で知らせる**：`text` は `tool_result` の代わりになりません。数は欠けたままです。
+- **制限時間を延ばす**：時間切れの回数は減ります。失敗したときに結果が欠けるのは、同じです。
+
+##### 呼び直しに、上限を付ける
+
+失敗を受け取った Claude は、同じツールをもう一度呼ぶことがあります。失敗が続くと、くり返しが終わりません。**ループの回数に、コードで上限を付けます**。`content` に「1 回だけ」と書いても、必ず守られるとは限りません。
+
 ### だれが実行するか
 
 | 種類 | スキーマを書くのは | 実行するのは | 例 |
@@ -142,7 +257,7 @@ outline: [2, 4]
 <line class="fig-arr" x1="520" y1="142" x2="286" y2="142"/><path class="fig-head" d="M291 137 L282 142 L291 147"/>
 <text class="fig-ts" x="415" y="158" text-anchor="middle" dominant-baseline="central">結果を全部返す</text>
 </svg>
-<figcaption>図 1　直接呼ぶ構成。ツールの結果は、すべて Claude のコンテキストに入る。</figcaption>
+<figcaption>図 2　直接呼ぶ構成。ツールの結果は、すべて Claude のコンテキストに入る。</figcaption>
 </figure>
 
 直接呼ぶと、50 か所分の記録が、すべて Claude のコンテキストに入ります。答えに要るのは、貸出所ごとの件数だけです。
@@ -163,7 +278,7 @@ outline: [2, 4]
 <line class="fig-arr" x1="540" y1="142" x2="444" y2="142"/><path class="fig-head" d="M449 137 L440 142 L449 147"/>
 <text class="fig-ts" x="496" y="158" text-anchor="middle" dominant-baseline="central">結果を全部</text>
 </svg>
-<figcaption>図 2　コードから呼ぶ構成。結果は、コンテナのコードが受け取る。ツールを実行する場所は、図 1 と同じく自分のアプリ。</figcaption>
+<figcaption>図 3　コードから呼ぶ構成。結果は、コンテナのコードが受け取る。ツールを実行する場所は、図 2 と同じく自分のアプリ。</figcaption>
 </figure>
 
 コードから呼ぶと、記録はコンテナの中のコードが受け取ります。コードが件数を数え、多い順の 3 か所だけを Claude に渡します。**コードが受け取った途中の結果は、Claude の入力トークンにも数えられません。**
@@ -192,7 +307,7 @@ outline: [2, 4]
 <line class="fig-arr" x1="90" y1="406" x2="564" y2="406"/><path class="fig-head" d="M559 401 L568 406 L559 411"/>
 <text class="fig-ts" x="210" y="392" text-anchor="middle" dominant-baseline="central">⑦ 回答</text>
 </svg>
-<figcaption>図 3　処理の流れ。②〜④ の間、Claude は動かず、結果はコンテキストに入らない。</figcaption>
+<figcaption>図 4　処理の流れ。②〜④ の間、Claude は動かず、結果はコンテキストに入らない。</figcaption>
 </figure>
 
 - コードがツールを呼ぶと、コードは一時停止し、API が `tool_use` を返します。
@@ -530,7 +645,7 @@ stop_reason: end_turn
 
 1. 「違うツールを呼ぶ」→ まず説明。モデルを替えるのは、そのあと。
 2. 「結果が大きすぎる」→ ツールの側で減らす。大きな窓のモデルではない。
-3. 「エラーのあと、同じ呼び出しをくり返す」→ エラーの文に、直し方がない。
+3. 「エラーのあと、同じ呼び出しをくり返す」→ エラーの文に、直し方がない。「ツールが失敗した次のリクエストで 400 になる」→ [失敗の分の `tool_result` が欠けている](#tool-failure-result)。
 4. 「承認が必ず要る」→ 実行するコードで止める選択肢。
 5. 「多くの対象を照会し、要るのは集計だけ」→ プログラムによるツール呼び出し。「1 つ読んでから、次を考える」→ 直接呼ぶ。
 
@@ -741,7 +856,7 @@ MCP サーバーのツールは、動いている間に増えたり減ったり�
 <line class="fig-arr" x1="276" y1="520" x2="90" y2="520"/><path class="fig-head" d="M95 515 L86 520 L95 525"/>
 <text class="fig-ts" x="180" y="506" text-anchor="middle" dominant-baseline="central">⑩ 新しい一覧</text>
 </svg>
-<figcaption>図 4　ツールの一覧が変わったときの流れ。通知は「変わった」と知らせるだけで、新しい一覧は、クライアントが取りに行く。</figcaption>
+<figcaption>図 5　ツールの一覧が変わったときの流れ。通知は「変わった」と知らせるだけで、新しい一覧は、クライアントが取りに行く。</figcaption>
 </figure>
 
 - **①②**：クライアントが、`server/discover` で、サーバーにできることを聞きます。サーバーは、答えの `tools` の中に `"listChanged": true` と書きます。
@@ -1045,7 +1160,7 @@ MCP の仕様は、日付で版を表します。2026 年 7 月 28 日の版で�
 <line class="fig-arr" x1="340" y1="154" x2="340" y2="196"/><path class="fig-head" d="M335 191 L340 200 L345 191"/>
 <g class="fig-gray"><rect x="235" y="202" width="210" height="44" rx="8"/><text class="fig-ts" x="340" y="224" text-anchor="middle" dominant-baseline="central">計算の結果、作ったファイル</text></g>
 </svg>
-<figcaption>図 5　スキルは、手順とスクリプトのファイル。実行するのは、コード実行ツールのコンテナ。</figcaption>
+<figcaption>図 6　スキルは、手順とスクリプトのファイル。実行するのは、コード実行ツールのコンテナ。</figcaption>
 </figure>
 
 **Messages API でスキルを使うには、コード実行ツールが必須です。** `container` でスキルを、`tools` でコード実行ツールを、同じリクエストに指定します。次は、川の水位の記録（CSV）から、決まった形の月報を作らせる例です。
@@ -1332,9 +1447,26 @@ response = client.messages.create(
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="13"
+  question="陶芸教室の窯の温度を答えるアプリを、Messages API で作りました。Claude が 1 回の応答で 3 つの窯の温度を頼むと、アプリは 3 つの tool_use を含む応答を、変えずに assistant として履歴に足します。窯の 1 つが通信エラーになったときは、例外をログに書き、残り 2 つの tool_result だけを送っています。すると、次のリクエストが 400 エラーになります。エラーをなくし、通信できなかったことを Claude に伝えて、残りの窯の温度も答えさせるには、どう直しますか。"
+  :choices="['履歴の assistant のメッセージから、失敗した窯の tool_use を取り除いて送る', '2 つの tool_result のあとに、1 つの窯は通信できなかったという text を足して送る', '通信の制限時間を延ばし、例外の処理は今のままにする', '失敗した tool_use の id を付けた tool_result を作り、is_error を true にして、起きたことを書いて送る']"
+  answer="D"
+>
+
+`tool_use` は 3 つなので、`tool_result` も 3 つ要ります。
+
+- **A（誤り）**：応答の `content` を変えずに足すという決まりに反します。通信できなかったことも、Claude に伝わりません。
+- **B（誤り）**：`text` は `tool_result` の代わりになりません。1 つ欠けたままなので、400 エラーは残ります。
+- **C（誤り）**：失敗の回数は減るかもしれませんが、失敗したときは、また 1 つ欠けます。
+- **D（正解）**：3 つそろうのでエラーがなくなり、Claude は、失敗した窯と残りの 2 つの温度を分けて答えられます。
+
+</QuizQuestion>
+
 ## まとめ
 
 - ツールは、説明を詳しく、数を少なく、結果を小さく。エラーには、直し方を書く。
+- ツールが失敗しても、`tool_use` 1 つにつき `tool_result` を 1 つ、Claude に返す。例外をログに書くだけだと、次のリクエストが 400 になる。
 - Claude は頼むだけで、実行するのは自分のコードか Anthropic。検査と承認は、実行する側で行う。
 - 多くの照会や大きな結果は、コードから呼ばせると、Claude が読む前に絞り込める。ツールを実行するのは、自分のアプリのまま。
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
@@ -1349,7 +1481,7 @@ response = client.messages.create(
 ## 確認の記録
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 8 の出題目標
-- [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+- [Define tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)、[Handle tool calls（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)（失敗も `tool_result` で返すこと、`is_error`、呼び直しの上限、エラーの文）、[Parallel tool use（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)（実行しなかった呼び出しの返し方）、[Claude API errors（Claude API Docs）](https://platform.claude.com/docs/en/api/errors)（400 `invalid_request_error` の意味）、[How tool use works（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)、[Tool search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 - [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Web search tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)（設定の働き、引用、管理者の制限）、[Server tools（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools)（ドメインの書き方、組織の設定との関係）、[Web fetch tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)（取得できる URL）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
@@ -1363,5 +1495,5 @@ response = client.messages.create(
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした。注釈ごとの時間は、Python の Agent SDK 0.2.205 を、まねた応答を返す手元のサーバーにつなぎ、それぞれ 1 回ずつ測った結果。TypeScript の例と、`always_ask` との組み合わせ、接続が切れたときの呼び直しは、公式ドキュメントの説明で、動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。積雪の例は、用意した応答で動かし、`results` の数を確かめた。エラーの文は、ツールの結果の返し方の公式ページ（Handle tool calls）による。400 がリクエストの形式や内容の誤りを表すことは、エラーの公式ページ（Claude API errors）による。結果が欠けたときに 400 になることは、この 2 つからの判断で、実際の API では確かめていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした。注釈ごとの時間は、Python の Agent SDK 0.2.205 を、まねた応答を返す手元のサーバーにつなぎ、それぞれ 1 回ずつ測った結果。TypeScript の例と、`always_ask` との組み合わせ、接続が切れたときの呼び直しは、公式ドキュメントの説明で、動かしていない |
 | 確かめていない内容 | 「Claude Code と Agent SDK での扱い」（2 か所）は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。「web 検索ツールで、調べる先を絞る」の設定は、実際の API では動かしていない。「複数のツールの実行が遅いとき」の順番も、このサイトで整理したもの。同時に動くのが、続けて頼まれたツールだけであることは、測った結果で、公式ドキュメントには説明が見つからなかった。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
