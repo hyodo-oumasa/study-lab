@@ -824,18 +824,46 @@ HTTP での接続と、Claude からの接続では、動かしていません�
 
 ### ツールの注釈と、並列の実行 {#tool-annotations}
 
-Agent SDK で自作したツールは、**既定では 1 つずつ実行されます**。Claude が 1 回の応答で複数のツールを頼んでも、同じです。読むだけのツールに `readOnlyHint: true` を付けると、同時に実行できます。
+Agent SDK で自作したツールは、**デフォルトでは 1 つずつ実行されます**。Claude が 1 回の応答で複数のツールを頼んでも、同じです。読むだけのツールに `readOnlyHint: true` を付けると、同時に実行できます。
 
 #### 4 つの目印 {#annotation-hints}
 
 **ツールの注釈**（tool annotations）は、ツールがどう振る舞うかを、クライアントに伝える任意の情報です。クライアントは、MCP サーバーにつなぐ側のプログラムで、Agent SDK もその 1 つです。振る舞いを表す次の 4 つは、どれも真偽値です。
 
-- **`readOnlyHint`**（既定は `false`）：`true` は、環境を変えないという意味です。
-- **`destructiveHint`**（既定は `true`）：`true` は、消す、上書きするといった、破壊的な変更をすることがあるという意味です。`false` は「追加だけをする」で、**「変更しない」ではありません。**
-- **`idempotentHint`**（既定は `false`）：`true` は、同じ引数でくり返し呼んでも、2 回目からは環境に影響を足さないという意味です。
-- **`openWorldHint`**（既定は `true`）：`true` は、ウェブの検索のように、外部の相手とやり取りすることがあるという意味です。
+`destructiveHint` と `idempotentHint` は、MCP の仕様では、`readOnlyHint` が `false` のときだけ意味を持ちます。**Agent SDK で、同時に実行できるかを決めるのは `readOnlyHint` です。** ほかの 3 つを変えても、そこは変わりません。
 
-`destructiveHint` と `idempotentHint` は、`readOnlyHint` が `false` のときだけ意味を持ちます。**Agent SDK で、同時に実行できるかを決めるのは `readOnlyHint` です。**
+##### `readOnlyHint`：環境を変えないか {#read-only-hint}
+
+- **`true`**：環境を変えません。ほかの読み取り専用のツールと、同時に実行できます。
+- **`false`（デフォルト）**：環境を変えることがあります。1 つずつ実行されます。
+
+##### `destructiveHint`：壊す変更をするか {#destructive-hint}
+
+- **`true`（デフォルト）**：消す、上書きするといった、破壊的な変更をすることがあります。
+- **`false`**：変更は、追加だけです。**「変更しない」ではありません。**
+
+Agent SDK では、**承認を求める相手**が変わる場面があります。TypeScript では、自作のツールに `permission_policy: "always_ask"`（常に承認を求める）を指定できます。このツールを `auto` モードで使うときの違いです。`auto` モードは、分類器（呼び出しが安全かを判定するモデル）が、人の代わりに承認を判断するモードです。
+
+- **`true` と書く**：呼び出しは、承認のために用意した自分の関数 `canUseTool` に届きます。
+- **`false`、または書かない**：分類器が承認し、`canUseTool` に届かないことがあります。
+
+**この場面では、書かないと `false` として扱われます。** 仕様のデフォルトの `true` とは違うので、必ず人に見せたいツールには `destructiveHint: true` と書きます。
+
+##### `idempotentHint`：くり返しても影響が増えないか {#idempotent-hint}
+
+- **`true`**：同じ引数で呼び直しても、環境への影響は増えません。
+- **`false`（デフォルト）**：呼び直すと、影響が重なるおそれがあります。
+
+違いが出るのは、**結果が届く前に接続が切れたとき**です。ツールがもう動いたのかどうか、クライアントには分かりません。MCP の仕様は、信頼できるサーバーなら、この注釈と `readOnlyHint` を、呼び直しても安全かの判断に使えるとしています。
+
+Claude Code も、HTTP の MCP サーバーと claude.ai のコネクターで、この 2 つを使います。どちらかが `true` なら、新しい接続で 1 回だけ呼び直すことがあります。呼び直さなければ、その呼び出しは失敗することがあります。
+
+##### `openWorldHint`：外部とやり取りするか {#open-world-hint}
+
+- **`true`（デフォルト）**：ウェブの検索のように、外部の相手とやり取りすることがあると伝えます。
+- **`false`**：メモを保存するツールのように、閉じた範囲だけで動くと伝えます。
+
+この値で Agent SDK や Claude Code の動きが変わるという説明は、公式ドキュメントに見つかりませんでした。
 
 #### 書き方 {#annotation-code}
 
@@ -1237,7 +1265,7 @@ response = client.messages.create(
   answer="C"
 >
 
-自作のツールは、既定では 1 つずつ実行されます。
+自作のツールは、デフォルトでは 1 つずつ実行されます。
 
 - **A（誤り）**：「追加だけをする」という意味です。変更しないことは伝わりません。
 - **B（誤り）**：くり返しても影響が増えないという意味です。同時に実行してよいかは決まりません。
@@ -1254,7 +1282,7 @@ response = client.messages.create(
 - MCP のツールは Claude、リソースはアプリ、プロンプトは利用者が使うと決める。
 - `outputSchema` を宣言したら、合う形の `structuredContent` を必ず返す。同じ JSON を `content` にも入れる。検証しない相手には違反も通るので、1 つの型から宣言と結果を作らせる。
 - ツールの一覧が変わったら、`listChanged` の宣言に加えて通知を送る。通知に定義は入らず、クライアントが `tools/list` を送り直す。
-- Agent SDK の自作のツールは、既定では 1 つずつ動く。読むだけのツールに `readOnlyHint: true` を付けると、同時に動かせる。注釈は宣言で、書き込みを防ぐ力はない。
+- Agent SDK の自作のツールは、デフォルトでは 1 つずつ動く。読むだけのツールに `readOnlyHint: true` を付けると、同時に動かせる。注釈は宣言で、書き込みを防ぐ力はない。
 - 手元は stdio、共有は Streamable HTTP。HTTP の認証は OAuth で、トークンを素通ししない。
 - 知識や手順は Skills、1 つのアプリの操作は独自のツール、いくつものアプリで使う接続は MCP サーバー。
 - スキルは手順とファイルで、実行する場所を持たない。Messages API では、コード実行ツールと一緒に指定する。
@@ -1266,14 +1294,14 @@ response = client.messages.create(
 - [Programmatic tool calling（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)（流れ、`allowed_callers`、対応するモデル、向く場面、制限）、[Claude Haiku 5.5（Claude API Docs）](https://platform.claude.com/docs/en/models/haiku-5-5/overview)（料金）、[Code execution tool（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（コンテナ、ネットワーク、入っているライブラリ）、[Using Agent Skills with the API（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/skills-guide)（コード実行ツールが必須であること、`container` の書き方、版の固定）、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（ツールの結果の消去）
 - [Writing effective tools for agents（Anthropic Engineering）](https://www.anthropic.com/engineering/writing-tools-for-agents)（まとめ方、名前の付け方、結果の量、エラーの文）
 - [MCP connector（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)（ツールだけに対応すること、HTTP で公開したサーバーだけにつながること）
-- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い、`listChanged`、一覧を変えてよい条件）、[Subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)（知らせを受け取る接続）、[Caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)（`ttlMs` と通知の関係）、[Schema Reference](https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations)（4 つの注釈の意味と既定値、信頼できないサーバーの注釈）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+- [MCP の仕様（2026-07-28 の版）](https://modelcontextprotocol.io/specification/2026-07-28)の [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)（`outputSchema`、`structuredContent`、構造化出力との違い、`listChanged`、一覧を変えてよい条件、応答が失われたときの呼び直し）、[Subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)（知らせを受け取る接続）、[Caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)（`ttlMs` と通知の関係）、[Schema Reference](https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations)（4 つの注釈の意味とデフォルト、信頼できないサーバーの注釈）、[Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Key Changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [Agent Skills（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)（段階的な読み込み）
-- [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools#return-structured-data)（`structuredContent` を返せる言語と、Claude に届くもの、注釈の書き方）、[How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（自作のツールが、既定で 1 つずつ実行されること）、[Changelog（Claude Code Docs）](https://code.claude.com/docs/en/changelog)（Claude Code が `structuredContent` に対応したこと）
-- [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること、一覧の変更の通知が届いたときの動き）
+- [Give Claude custom tools（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/custom-tools#return-structured-data)（`structuredContent` を返せる言語と、Claude に届くもの、注釈の書き方）、[How the agent loop works（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/agent-loop)（自作のツールが、デフォルトで 1 つずつ実行されること）、[Agent SDK reference - TypeScript](https://code.claude.com/docs/en/agent-sdk/typescript#permission-modes-that-can-approve-an-always_ask-call)（`always_ask` と `destructiveHint`）、[Changelog（Claude Code Docs）](https://code.claude.com/docs/en/changelog)（Claude Code が `structuredContent` に対応したこと）
+- [Extend Claude Code（Claude Code Docs）](https://code.claude.com/docs/en/features-overview) と [Connect Claude Code to tools via MCP（Claude Code Docs）](https://code.claude.com/docs/en/mcp)（SSE が非推奨であること、一覧の変更の通知が届いたときの動き、接続が切れたときの呼び直し）
 - [Subscriptions（MCP Python SDK）](https://py.sdk.modelcontextprotocol.io/handlers/subscriptions/)（リクエストの外から知らせる方法、サーバーを何台も並べるとき）
 
 | 項目 | 内容 |
 |---|---|
 | 最終確認日 | 2027 年 1 月 1 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした。注釈ごとの時間は、Python の Agent SDK 0.2.205 を、まねた応答を返す手元のサーバーにつなぎ、それぞれ 1 回ずつ測った結果。TypeScript の例は動かしていない |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。定義の例は、実際の API では動かしていない。「直接呼ぶ場合と、コードから呼ぶ場合を、動かして比べる」は、実際の API（`claude-haiku-5-5`、Python の SDK 2.25.0）で動かした結果で、直接呼ぶ場合を 1 回、コードから呼ぶ場合を 2 回実行した。レンタサイクルの例の、アプリの側のコードと、スキルを指定する例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送る内容を確かめた。満潮のツールは、MCP の Python の SDK（2.4.1 と 1.30.0）で、サーバーとクライアントを同じプログラムの中でつないで動かした結果。Claude からは呼んでいない。流星群のツールを足す例も、2.4.1 で同じように動かした。注釈ごとの時間は、Python の Agent SDK 0.2.205 を、まねた応答を返す手元のサーバーにつなぎ、それぞれ 1 回ずつ測った結果。TypeScript の例と、`always_ask` との組み合わせ、接続が切れたときの呼び直しは、公式ドキュメントの説明で、動かしていない |
 | 確かめていない内容 | 「Claude Code と Agent SDK での扱い」（2 か所）は、公式の説明によるもので、動かしてはいない。「似た方法との見分け方」と「要件から選ぶ」の表は、公式の説明をもとにこのサイトで整理したもの。「複数のツールの実行が遅いとき」の順番も、このサイトで整理したもの。同時に動くのが、続けて頼まれたツールだけであることは、測った結果で、公式ドキュメントには説明が見つからなかった。レンタサイクルの例で Claude が書くコードは、公式の例と同じ書き方で作ったもので、Claude が実際に書いたものではない。試験が、MCP の仕様のどの版をもとにしているかは分からない。提供手段を比べる表の「保守するのは」の行と、選ぶ順番は、公式の説明をもとにこのサイトで整理したもの |
