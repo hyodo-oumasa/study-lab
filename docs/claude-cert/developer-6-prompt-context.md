@@ -30,7 +30,8 @@ outline: [2, 4]
 | context rot | コンテキストの劣化 | 長くなるほど、中の情報を正確に思い出しにくくなること |
 | drift | ドリフト | 進むにつれて、最初の目的や決まりから外れていくこと |
 | compaction | 圧縮 | 古い会話を、要約に置き換えること |
-| context editing | コンテキストの編集 | 古いツールの結果などを、決まりに従って消すこと |
+| context editing | コンテキスト編集 | API が、古いツールの結果や思考を、決まりに従って取り除くこと |
+| thinking block | 思考ブロック | モデルが答えの前に考えた内容を入れる、応答の中のブロック |
 | zero-shot / single-shot / multi-shot | 例なし / 例 1 つ / 例が複数 | プロンプトに入れる見本の数 |
 | sanitize | サニタイズ、無害化 | 入力の中の、誤解や悪用につながる部分を整えること |
 | structured outputs | 構造化出力 | 出力の形を、スキーマに合わせさせる機能 |
@@ -60,7 +61,7 @@ outline: [2, 4]
 | 使わないツールの定義 | ツールを減らす。ツール検索で、必要なときだけ読み込む | 探すための往復が 1 回増える |
 | 大きすぎるツールの結果 | ツールの側で、必要な項目だけ返す。件数を絞る | 削りすぎると、調べ直しになる |
 | 小さなツールの往復の、途中の結果 | プログラムからのツール呼び出し（コードでまとめて呼び、最後の結果だけを文脈に入れる） | コードを動かす環境が要る |
-| 古くなったツールの結果 | コンテキストの編集で、古いものから消す | 消したところから後ろのキャッシュが、無効になる |
+| 古くなったツールの結果、前のターンの思考 | [コンテキスト編集](#context-editing)で、古いものから消す | 消したところから後ろのキャッシュが、無効になる |
 | 長い会話 | 圧縮して、要約で続ける | 細かい値や、決めた理由が落ちることがある |
 | 大量に読む調べ物 | サブエージェントに任せ、結論だけを受け取る | 任せる文章に、前提を書く必要がある |
 | 別の話題、失敗した試みの跡 | 新しいセッションを始める | 引き継ぐことを、自分で書く |
@@ -85,6 +86,61 @@ outline: [2, 4]
 - 正確な値（金額、日付、番号）
 
 正確な値の守り方は、[スクラッチパッドとケースファクト](./architect-5-context-reliability#要約されない置き場所-スクラッチパッドとケースファクト) にあります。
+
+### 古い思考とツールの結果を、API に消させる {#context-editing}
+
+**コンテキスト編集**（context editing、ベータ）は、API が、プロンプトをモデルに渡す前に、古い内容を取り除く機能です。アプリが持つ履歴は、そのまま残ります。公式ドキュメントは、長い会話では圧縮を主な方法とし、消すものを細かく選びたいときに、この機能を勧めています。
+
+#### 先に知っておく言葉 {#context-editing-terms}
+
+- **アシスタントのターン**：利用者の発言に対して、Claude が答え終わるまでのひと区切りです。途中でツールを何度使っても、1 ターンです。ツールの結果だけを送るメッセージは、同じターンの続きになります。
+- **思考ブロック**：モデルが答えの前に考えた内容を入れるブロックです。中の文章は要約か空で、`signature`（署名）に、完全な思考の暗号化されたコピーが入ります。
+- **ベータヘッダー**：試験提供中の機能を使うと API に伝える、リクエストのヘッダーです。この機能では `context-management-2025-06-27` を指定します。
+
+#### 何が場所を取っているかで選ぶ {#context-editing-choose}
+
+- **ツールの結果** → `clear_tool_uses_20250919`。デフォルトでは、プロンプトが 10 万トークンを超えると、新しい 3 回分を残して消します。
+- **前のターンの思考** → `clear_thinking_20251015`。残すターンの数を決めます。
+- **会話の全体** → [圧縮](#圧縮の方法)。要約に置き換えます。
+
+#### 書き方 {#context-editing-request}
+
+直近の 2 ターン分の思考を残す例です。Python の SDK では、`client.beta.messages.create` に次の 2 つを足します。
+
+```python
+betas=["context-management-2025-06-27"],
+context_management={
+    "edits": [{
+        "type": "clear_thinking_20251015",
+        "keep": {
+            "type": "thinking_turns",
+            "value": 2,
+        },
+    }]
+},
+```
+
+- **ツールの結果も消すとき**：`edits` に両方を並べます。**`clear_thinking_20251015` を最初に書く**決まりです。
+- **消えた量を見るとき**：応答の `context_management.applied_edits` に、消したターンの数とトークン数が出ます。
+
+#### `keep` で、どの思考が残るか {#thinking-keep}
+
+- **`{"type": "thinking_turns", "value": N}`**：直近の N ターン分を残します。N は 1 以上です。
+- **`"all"`**：すべて残します。
+- **`keep` を書かない**：N が 1 のときと同じです。どのモデルでも変わりません。
+- **`clear_thinking_20251015` そのものを書かない**：モデルごとのデフォルトになります。Opus 4.5 以降、Sonnet 4.6 以降、Haiku 5.5 以降と、Fable、Mythos は、すべて残します。それより前のモデルは、進行中のターンの分だけを残します。
+
+**N には、進行中のターンと、思考のないターンも数えます。** 新しい質問を送るときは、これから答えるターンが 1 つ目です。`value` が 2 なら、残る過去の思考は、直前の 1 ターン分だけです。1 なら、過去の思考はすべて消えます。
+
+#### キャッシュへの影響 {#context-editing-cache}
+
+思考を残せば、プロンプトキャッシュは保たれます。消すと、**消した位置から後ろのキャッシュが無効**になります。料金を優先するなら多めに残し、場所を空けたいなら少なく残します。
+
+#### アプリの側で、履歴から抜かない {#clear-on-server}
+
+Opus 5.6 や Sonnet 5.6 などのモデルは、送り返された思考ブロックについて、**それより前の内容が変わっていないか**を調べます。アプリが途中の思考や発言を抜くと、そのあとの思考ブロックが無効になり、400 エラーになることがあります。
+
+コンテキスト編集のように API の側で消す場合は、この問題は起きません。アプリは、履歴を変えずに送り続けます。
 
 ### 圧縮のしくみがあることを、Claude に伝える {#tell-compaction}
 
@@ -240,7 +296,7 @@ OK
 
 ### 試験での見分け方
 
-1. 「古い検索結果が大半」→ 会話の全体を要約するより、ツールの結果を消す。
+1. 「古い検索結果が大半」→ 会話の全体を要約するより、ツールの結果を消す。「前のターンの思考が大半」→ `clear_thinking_20251015` で、残すターンの数を決める。
 2. 「ツールの定義だけで大きい」→ 圧縮では減らない。ツールを減らすか、ツール検索。
 3. 「最初の決まりを忘れた」→ 文脈の外（`CLAUDE.md`、システムプロンプト、ファイル）に置く。
 4. 「大きいコンテキストウィンドウのモデルに替える」だけの選択肢は、劣化を直さないので外す。
@@ -1566,7 +1622,7 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 <QuizQuestion
   :number="1"
   question="障害を調べるエージェントが、1 時間ほどで上限に近づきます。内訳は、指示が 2%、ツールの定義が 3%、会話が 10%、ログの検索の結果が 85% です。古い検索の結果は、要点をメモに書いたあとは使いません。最も適切な対策はどれですか。"
-  :choices="['ツール検索で、ツールの定義を減らす', 'プロンプトキャッシュで、文脈の量を減らす', 'コンテキストの編集で、古いツールの結果から消す', '指示を短く書き直す']"
+  :choices="['ツール検索で、ツールの定義を減らす', 'プロンプトキャッシュで、文脈の量を減らす', 'コンテキスト編集で、古いツールの結果から消す', '指示を短く書き直す']"
   answer="C"
 >
 
@@ -1757,9 +1813,26 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="14"
+  question="水彩画の描き方を相談できるアプリを、claude-opus-5-6 で作りました。ツールは使っていません。1 つの会話が長く続き、調べると、コンテキストの大半を前のターンの思考が占めていました。直近の思考は残し、アプリが保存する履歴は変えずに、場所を空けるには、どうするのが最も適切ですか。"
+  :choices="['max_tokens を下げる', 'clear_thinking_20251015 を指定し、keep で残すターンの数を決める', 'clear_tool_uses_20250919 を指定し、古い結果を消す', 'アプリの側で、送る前に古い思考ブロックだけを抜く']"
+  answer="B"
+>
+
+占めているのは、前のターンの思考です。このモデルは、何も指定しないと、すべて残します。
+
+- **A（誤り）**：1 回の出力の上限です。もう履歴にある思考は減りません。
+- **B（正解）**：API が、モデルに渡す前に古い思考を取り除きます。履歴はそのままです。
+- **C（誤り）**：消すのは、ツールの結果です。このアプリにはありません。
+- **D（誤り）**：途中の思考を抜くと、そのあとの思考ブロックが無効になり、エラーになることがあります。
+
+</QuizQuestion>
+
 ## まとめ
 
 - 文脈は、役に立つ情報だけに保つ。たまっているものの種類に合わせて、減らす、消す、圧縮する、任せる、新しく始める、から選ぶ。
+- 古い思考やツールの結果だけを消すなら、コンテキスト編集を使う。思考は `keep` で残すターンの数を決め、履歴はアプリの側で抜かない。
 - 自動の圧縮があるなら、システムプロンプトで Claude に伝える。伝えないと、上限の前に自分から終えることがある。
 - 起動やテストのような毎回同じ操作は、スクリプトにして、再開の最初に実行させる。
 - プロンプトは、差の種類を見分けてから、1 つずつ直し、評価を全部流す。避けるものだけでなく、代わりに何を書くかを伝える。
@@ -1777,7 +1850,7 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 - [Claude Certified Developer – Foundations 試験ガイド（日本語版、Version 1.1、2026 年 12 月 7 日発効）](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946795/Claude_Certified_Developer_-_Foundations_Exam_Guide_Updated_Dec_7_Japanese.pdf)：分野 6 の出題目標
 - [Effective context engineering for AI agents（Anthropic Engineering）](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)（役に立つ情報だけの小さな集まり、劣化、メモ、その場で読む方法）
-- [Compaction（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/compaction)、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)、[Manage tool context（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/manage-tool-context)
+- [Compaction（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/compaction)、[Context editing（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-editing)（2 つの消し方、`keep`、モデルごとのデフォルト、キャッシュへの影響、並べる順番）、[Preserved thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)と[Prefix checks on thinking blocks（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)（前の内容が変わったときの動き）、[Thinking（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/thinking)（思考ブロックと署名）、[Manage tool context（Claude API Docs）](https://platform.claude.com/docs/en/agents-and-tools/tool-use/manage-tool-context)
 - [Prompting best practices（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（例の数、することを伝える書き方、理由を添えること、役割、XML タグ、資料の位置、新しい文脈で始めること、圧縮のしくみを伝えること、起動とテストのスクリプト、状態を残す形式）
 - [Context windows（Claude API Docs）](https://platform.claude.com/docs/en/build-with-claude/context-windows)（コンテキスト認識に対応するモデル、上限を超えたときの動き）
 - [Mitigate jailbreaks and prompt injections（Claude API Docs）](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)（JSON の文字列に入れること、`tool_result` に入れること、入力の検査、権限の制限）
@@ -1788,6 +1861,6 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2026 年 12 月 30 日 |
-| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードのうち、バイオリンの記事の例と、引用のないブロックを見つけるコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。図書館の記事の例（`url_in_prompt.py` と `with_citations.py`）は、実際の API（`claude-haiku-5-5`）で 1 回ずつ動かした結果。掲載にあたり、ファイル名とコメントを変えた。引用の付け漏れの頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない。チャンクに説明を付けるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。日本語の BM25 の点は、計算式を Python で書いて動かした結果（`k1` は 1.5、`b` は 0.75） |
+| 最終確認日 | 2027 年 1 月 1 日 |
+| 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。コンテキスト編集の例は、Python の SDK に模擬の応答を返し、送る形だけを確かめた。実際の API では動かしていない。サニタイズのコードの出力は、Python 3.13 で動かした結果。差し込んだプロンプトは、Claude には送っていない。`init.sh` の出力は、macOS と Python 3.13 で動かした結果。`search_result` のコードのうち、バイオリンの記事の例と、引用のないブロックを見つけるコードは、引用の付いた応答の見本を返す手元のサーバーで動かし、Claude には送っていない。図書館の記事の例（`url_in_prompt.py` と `with_citations.py`）は、実際の API（`claude-haiku-5-5`）で 1 回ずつ動かした結果。掲載にあたり、ファイル名とコメントを変えた。引用の付け漏れの頻度は確かめていない。`enum` のコードも、`Herb Garden` などの決めた値を返す手元のサーバーで動かしたもので、Claude が実際に返した値ではない。チャンクに説明を付けるコードは、Python の SDK（0.125.0）に模擬の応答を返し、送る形だけを確かめた。日本語の BM25 の点は、計算式を Python で書いて動かした結果（`k1` は 1.5、`b` は 0.75） |
 | 確かめていない内容 | 続けるか新しく始めるかの表、差の種類の表、全文か検索かの表は、公式の説明と一般的な知識をもとに、このサイトで整理したもの。「『しないで』を『こうして』に書き換える」の 2 種類の失敗、書き換えの手順、部品の使い分け、「規則は守られているのに、似た失敗が続くとき」の見分け方と足りない対策も、同じように整理したもので、例のプロンプトは実行していない。「圧縮のしくみがあることを、Claude に伝える」の見分け方と、足りない対策、「新しいコンテキストで、同じ準備をくり返さない」の圧縮との比較と、準備の量の数え方も、公式の説明をもとに整理したもので、例のプロンプトは実行していない。「検索した記事に、URL と題名の付いた引用を付ける」の、2 つの渡し方の図と比較、ほかの方法との比較、条件から方法を選ぶ順番と、「`enum` の値は、大文字と小文字が変わることがある」の直らない対策も、公式の説明をもとに整理したもの。タグを取り除く方法とエスケープ、直らない対策の表、防御的パースの細かい手順は、公式ドキュメントに同じ形の説明が見つからなかったので、一般的な知識で書いている |
