@@ -34,6 +34,7 @@ outline: [2, 4]
 | cursor | カーソル | 一覧のどこから続きを返すかを示す値 |
 | surface | サーフェス、動かす場所 | Claude を使う入口。API、Agent SDK、Claude Code の CLI、claude.ai など |
 | application boundary | アプリケーション境界 | 自分のアプリケーションの内と外の境目 |
+| data residency | データレジデンシー | データを処理する場所と、保存する場所を管理すること |
 | SDLC | ソフトウェア開発ライフサイクル | 設計、開発、テスト、公開、運用という、開発の流れ全体 |
 | pinning | 固定 | 使うモデルや部品のバージョンを、決めたものに留めること |
 | resilience | レジリエンス、回復力 | 一部が失敗しても、立て直して動き続けられること |
@@ -1327,6 +1328,68 @@ Skills（手順や資料をまとめたフォルダー）は、claude.ai、API�
 - **利用者から受け取った `file_id` を、そのまま使わない。** 別の利用者のファイルを読ませてしまうからです。ID は、サーバーの側で利用者と対応させて持ちます。
 - **ツールの結果も、境界を越える。** データベースの 1 行をそのまま返すと、要らない列まで Claude に送られます。必要な項目だけを返します。
 
+### 推論する場所と、保存する場所を決める {#data-residency}
+
+「米国内だけで推論する」と決めたのに、リクエストごとに場所を指定していると、**1 か所の付け忘れで、米国の外で推論されることがあります**。省いたときのデフォルトが `"global"`（使える地域のどこか）だからです。付け忘れがあっても守るには、**ワークスペースの設定**で決めます。
+
+データを処理する場所と、保存する場所を管理することを、**データレジデンシー**（data residency）と呼びます。
+
+#### 2 つの、独立した設定 {#two-geos}
+
+- **推論ジオ**（inference geo）：**モデルの推論を実行する場所**です。推論は、モデルが入力を読んで答えを作る処理です。
+  - 値は `"global"`（デフォルト）か `"us"`（米国内だけ）です。
+  - リクエストの `inference_geo` か、ワークスペースの設定で決めます。
+- **ワークスペースジオ**（workspace geo）：**保存するデータの場所**と、画像の変換やコードの実行など、**推論のほかの処理の場所**です。
+  - ワークスペースを作るときに決め、あとから変えられません。今選べるのは `"us"` だけです。
+  - **推論の場所は決めません。** ワークスペースジオが `"us"` でも、推論は `"global"` で動くことがあります。
+
+#### リクエストごとに指定する {#inference-geo-request}
+
+```python
+response = client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1024,
+    inference_geo="us",
+    messages=messages,
+)
+# 実際に推論した場所
+print(response.usage.inference_geo)
+```
+
+応答の `usage.inference_geo` で、推論した場所が分かります。ただし、**分かるのは実行したあと**です。記録や監視には使えますが、米国の外での推論を、前もって止めることはできません。
+
+#### ワークスペースで、使える場所を決める {#workspace-inference-geo}
+
+- **`allowed_inference_geos`**：使える場所の一覧です。一覧にない場所を指定したリクエストは、400 エラーになります。
+- **`default_inference_geo`**：`inference_geo` を省いたときの場所です。許可した場所の中から選びます。
+
+Console の「データ レジデンシー」のページか、Admin API（組織を管理する API）で設定します。Admin API では、ワークスペースの作成か更新のリクエストに、次のように入れます。
+
+```json
+{
+  "data_residency": {
+    "allowed_inference_geos": ["us"],
+    "default_inference_geo": "us"
+  }
+}
+```
+
+両方を `us` にすると、そのワークスペースへのリクエストは、次のようになります。
+
+- **`inference_geo` を省く** → `us` で推論する
+- **`"us"` と書く** → `us` で推論する
+- **`"global"` と書く** → 400 エラー
+
+**`default_inference_geo` だけでは足りません。** `"global"` も許可したままだと、リクエストに `"global"` と書けば、そちらが使われます。
+
+この設定が効くのは、そのワークスペースで処理されるリクエストだけです。キーとワークスペースの関係は、分野 7 の[キーを分けることと、ワークスペースを分けること](./developer-7-security#keys-or-workspaces)にあります。
+
+#### 気をつけること {#data-residency-cautions}
+
+- **モデル**：`inference_geo` を使えるのは、Claude 4.6 以降です。それより前のモデルに付けると、400 エラーになります。
+- **料金**：`"us"` は、標準の料金の 1.1 倍です。入力、出力、キャッシュの書き込みと読み取りの、すべてのトークンにかかります。
+- **Google Cloud で使う場合**：Anthropic が管理する版では、ワークスペースの設定を変えられません。どのワークスペースも、`"global"` がデフォルトです。米国内に限るには、リクエストごとに `inference_geo="us"` を付けます。
+
 ### 画面で選んだ設定は、送らなければ届かない {#send-ui-settings}
 
 画面で選ぶ設定（言語、表示の単位など）は、**アプリの中の値**です。リクエストに入れなければ、Claude は知りません。分かる範囲の情報から、推し量って答えます。
@@ -1498,6 +1561,7 @@ Python の Agent SDK（0.2.205）を、まねた応答を返す手元のサー�
 3. 「再起動や、サーバーの切り替えのあとに会話が消えた」→ 履歴が、1 台の機械にしかない。
 4. 「画面で選んだのに、Claude の動きが合わない」→ その選択が、リクエストのどこに入っているかを見る。入っていなければ、送る。
 5. 「必ず」「例外なく」という要件に、`CLAUDE.md` やプロンプトの文章を強める選択肢 → 外す。
+6. 「推論を、必ず米国内で」→ ワークスペースで、使える場所とデフォルトの[両方を `us` にする](#workspace-inference-geo)。`usage.inference_geo` の監視は、実行したあとの確認。ワークスペースジオは、保存の場所。
 
 ### 紛らわしいもの
 
@@ -2829,6 +2893,22 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 
 </QuizQuestion>
 
+<QuizQuestion
+  :number="20"
+  question="方言の昔語りの録音を文字に起こし、Claude で要約するサービスがあります。Claude API を直接使い、モデルは Claude Opus 5.6、リクエストはすべて 1 つのワークスペースで処理されます。推論は、必ず米国内で行う決まりです。リクエストを送るプログラムは 12 本あり、inference_geo を付け忘れたものも、global と書いてしまったものも見つかりました。今後、同じ誤りがあっても、米国の外で推論されないようにするには、どうしますか。"
+  :choices="['ワークスペースの allowed_inference_geos を us だけにし、default_inference_geo も us にする', 'ワークスペースの default_inference_geo を us にし、allowed_inference_geos は us と global の両方にする', '応答の usage.inference_geo を記録し、us でなければ担当者に知らせる', 'ワークスペースジオが us のワークスペースを新しく作り、キーを入れ替える']"
+  answer="A"
+>
+
+誤りは 2 種類あります。付け忘れと、`global` の指定です。
+
+- **A（正解）**：付け忘れは `us` で推論し、`global` の指定は 400 エラーになります。
+- **B（誤り）**：付け忘れは `us` になります。`global` の指定は、許可しているので通ります。
+- **C（誤り）**：推論した場所は分かりますが、分かるのは実行したあとです。
+- **D（誤り）**：ワークスペースジオは、保存する場所と、推論のほかの処理の場所です。推論の場所は決めません。
+
+</QuizQuestion>
+
 ## まとめ
 
 - API は状態を持たない。履歴を毎回送り、応答は変えずに足す。ブロックは種類で選び、`stop_reason` を見てから使う。
@@ -2842,6 +2922,7 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - 画面で選んだ設定は、リクエストに入れなければ届かない。選べる値の一覧から `system` の文を作り、毎回送る。
 - 設定が重なると、値が 1 つの項目は上の層が勝ち、一覧の項目は合わさる。管理者の許可だけを使わせるには、管理者の設定に `allowManagedPermissionRulesOnly` を書く。
 - 会話の記録を残さないなら、書き込みを止める。再開しない、`cwd` を消す、保存の日数を短くする、では止まらない。
+- 推論の場所は `inference_geo`、保存の場所はワークスペースジオで、別々に決まる。推論を米国内に限るなら、ワークスペースの `allowed_inference_geos` と `default_inference_geo` を、どちらも `us` にする。
 - CI とクラウドに届くのは、コミットしたもの。モデル、プロンプト、依存は固定し、評価に通してから変える。
 - GitHub Actions では、`on` がジョブを動かし、`prompt` の有無が Claude の始まり方を決める。`prompt` がなければ `@claude` を待ち、あれば待たずに実行する。
 - 400 番台の多くは直してから、429 は `retry-after` だけ待って、529 は間隔を伸ばして送り直す。
@@ -2881,11 +2962,12 @@ CI の機械にあるのは、リポジトリにコミットされたものだ�
 - [Modifying system prompts（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) と [Work with sessions（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/sessions)（記録の場所、記録を残さない方法）
 - [Explore the .claude directory の Plaintext storage（Claude Code Docs）](https://code.claude.com/docs/en/claude-directory#plaintext-storage)（記録の中身、暗号化されないこと、掃除の期間、書き込みを止める方法と残るもの）、[Agent SDK reference - TypeScript（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/typescript)（`persistSession`）、[Persist sessions to external storage（Agent SDK Docs）](https://code.claude.com/docs/en/agent-sdk/session-storage)（`SessionStore` との組み合わせ、`CLAUDE_CONFIG_DIR`）、[Environment variables（Claude Code Docs）](https://code.claude.com/docs/en/env-vars)（`CLAUDE_CODE_SKIP_PROMPT_HISTORY`）、[CLI reference（Claude Code Docs）](https://code.claude.com/docs/en/cli-reference)（`--no-session-persistence`）、[Data usage（Claude Code Docs）](https://code.claude.com/docs/en/data-usage)（Anthropic の側での保持）
 - [Settings files and precedence（Claude Code Docs）](https://code.claude.com/docs/en/settings)（優先順位、一覧が合わさることと例外）、[All settings の allowManagedPermissionRulesOnly（Claude Code Docs）](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)、[Managed settings（Claude Code Docs）](https://code.claude.com/docs/en/managed-settings)（開発者が足せるもの）、[Configure permissions（Claude Code Docs）](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)（フォルダーの信頼とプロジェクトの `allow`）、[Memory（Claude Code Docs）](https://code.claude.com/docs/en/memory)、[Headless（Claude Code Docs）](https://code.claude.com/docs/en/headless)
+- [Data residency（Claude API Docs）](https://platform.claude.com/docs/en/manage-claude/data-residency)（推論ジオとワークスペースジオ、ワークスペースの設定、対応するモデル、料金、Google Cloud での違い。[日本語版](https://platform.claude.com/docs/ja/manage-claude/data-residency)とも照合した）、[Update Workspace（Claude API Docs）](https://platform.claude.com/docs/en/api/organization/workspaces/update)（`data_residency` の形）
 - [Plugin dependencies（Claude Code Docs）](https://code.claude.com/docs/en/plugins/dependencies)、[Claude Code GitHub Actions（Claude Code Docs）](https://code.claude.com/docs/en/github-actions)（2 つのモード、結果が出る場所、起動した人の確認、アクションのパラメータ、CLI の引数。[日本語版](https://code.claude.com/docs/ja/github-actions)とも照合した）
 - [Understanding GitHub Actions（GitHub Docs）](https://docs.github.com/en/actions/get-started/understand-github-actions)、[Workflow syntax（GitHub Docs）](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)、[Secrets（GitHub Docs）](https://docs.github.com/en/actions/concepts/security/secrets)（用語、`runs-on`、`permissions`、`uses`、`with`）
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2027 年 1 月 1 日 |
+| 最終確認日 | 2027 年 1 月 2 日 |
 | 検証の状況 | 試験ガイドの出題目標と、公式ドキュメントの内容をもとに書いている。「`null` で「値がない」を受け取る例を動かす」「`phone` を `required` から外すと、どうなるか」「使えない書き方を送ると、どうなるか」「`oneOf` を `anyOf` に直すと、どうなるか」「取り違えた結果を Claude に返すと、どうなるか」「直したコードの結果を返すと、どうなるか」は、Python の SDK（2.25.0）と `claude-haiku-4-5` で実行した結果を載せている（停止理由で分岐する 2 行は、模擬の応答で確かめた）。ほかのコードやエラーは、実際の API では試していない。再試行の回数と、「SDK の再試行と、自分で書く再試行」の方法 2 のコードは、Python の SDK（2.20.0）に、通信しない模擬の応答を返して確かめた。`betas` のヘッダー、3 つのページ送りのコード、Files API の全体像のコード、`client.beta.files` がヘッダーを送らないこと、ストリーミングのツールの入力を受け取る 2 つのコードも、同じ方法で確かめた。断片を解析したときのエラーと、並列の結果を組み合わせるコードの出力は、Python 3.13 で動かしたもの。「値は、並び順ではなくキーで読む」の出力も、決めた値を Python で読んだもので、API から返った値ではない。取り違えた `tool_result` を実際の API に送ったのと、直したコードの結果を送ったのは、1 回ずつ。「設定が重なったとき、上書きされる項目と、合わさる項目」の設定の例は、動かしていない。「日付の書き方をそろえる」のコードは、Python の SDK（0.125.0）に模擬の応答を返し、正しい日付、`null`、存在しない日付、`max_tokens` の 4 通りを確かめた。実際の API では動かしていない。載せたコードからは、費用の計算など、確かめるための表示を省いている。直したコードは、実行では別のファイルに分けて読み込んだ |
-| 確かめていない内容 | 「GitHub Actions で Claude Code を動かす」のワークフローは、公式の例をもとに書いたもので、動かしていない。何もしないときに見る順番と、直らない変更は、公式の記述をもとにこのサイトで整理したもの。「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
+| 確かめていない内容 | 「推論する場所と、保存する場所を決める」は、公式の記述をもとに書いたもので、API でも Console でも動かしていない。Claude 4.6 より前のモデルに、ワークスペースの設定がどう効くかは、公式のページに書かれていない。「GitHub Actions で Claude Code を動かす」のワークフローは、公式の例をもとに書いたもので、動かしていない。何もしないときに見る順番と、直らない変更は、公式の記述をもとにこのサイトで整理したもの。「思考と回答を、種類で分けて表示する」は、Python の SDK（0.125.0）に模擬のストリームを返して、直す前と後の分かれ方を確かめた。実際の API では動かしていない。「形の指定は、どこまで結果を保証するか」は、公式の記述をもとに整理したもの。`read_result` は、模擬のメッセージで分かれ方だけを確かめた。`claude -p` の例は動かしていない。「本番で使う前に考えること」と、ヘッダーだけを外したときの 2 通りの壊れ方は、公式の記述をもとにこのサイトで整理したもの。1.2.0 より前の Python の SDK の動きは、公式の説明によるもので、試してはいない。取り違えがエラーにならないことを確かめたのは、本の置き場所の例の 1 回だけ。結果に本の名前を含めたときの答えは、試していない。原因に届かない対策は、公式の説明をもとにこのサイトで整理したもの。スキーマの規則は、公式ドキュメントで確かめたもので、400 になることを API で試したのは `oneOf` だけ。Claude 5.5 以前のモデルでは、一部の規則と上限が違う。再試行の 2 つの方法の選び方は、公式の説明をもとにこのサイトで整理したもの。「プロンプトのバージョン管理」は一般的な開発の進め方で、公式ドキュメントの手順としては確かめていない。「どの設定が、どの環境に届くか」の表の CI の列は、設定の説明からこのサイトで整理したもの |
