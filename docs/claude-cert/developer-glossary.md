@@ -92,6 +92,22 @@ outline: [2, 3]
 - ワークスペースの上限を決めても、組織全体の上限を超えて使えるようにはなりません。
 - あるワークスペースに保存したデータは、別のワークスペースからは使えません。保存したファイルのほか、まとめて処理する依頼（Message Batches）、手順をまとめた Skills、プロンプトキャッシュ（同じ内容の処理結果を再利用するしくみ）も分かれます。
 
+### 推論ジオ（inference geo） {#inference-geo}
+
+**意味**：**モデルの推論を実行する場所**の設定です。推論は、モデルが入力を読んで答えを作る処理です。値は、`"global"`（使える地域のどこか。デフォルト）か `"us"`（米国内だけ）です。
+
+**日常の言葉との違い**：「推論」は、ふだんは、分かっていることから結論を導くことを指します。ここでは、モデルを動かして答えを作る処理の全体です。「ジオ」は geography（地理）の略で、地域を指します。
+
+**何のためにあるか**：データをどの国で処理するかに決まりがあるとき、それを守るためです。
+
+**書き方**：リクエストに `inference_geo="us"` と書きます。ワークスペースの設定で、使える場所と、省いたときの場所も決められます。くわしくは、[分野 2](./developer-2-integration#data-residency) にあります。
+
+### ワークスペースジオ（workspace geo） {#workspace-geo}
+
+**意味**：**ワークスペースに保存するデータの場所**と、画像の変換やコードの実行など、推論のほかの処理を行う場所の設定です。ワークスペースを作るときに決め、あとから変えられません。今選べるのは `"us"` だけです。
+
+**間違えやすい点**：推論の場所は決めません。推論の場所は、推論ジオで決めます。
+
 ### API キー（API key）
 
 **意味**：Claude Console で発行し、**リクエストのたびに送る、秘密の文字列**です。API は、この文字列を見て、だれからのリクエストか、何を許してよいかを決めます。
@@ -2441,6 +2457,7 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 - [Get started with Claude](https://platform.claude.com/docs/en/get-started) と [API overview](https://platform.claude.com/docs/en/api/overview)（Console、必要なヘッダー、SDK が付けるもの）
 - [Workspaces](https://platform.claude.com/docs/en/manage-claude/workspaces)（組織とワークスペース、分かれるもの、上限）
+- [Data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)（推論ジオ、ワークスペースジオ）
 - [Admin API](https://platform.claude.com/docs/en/manage-claude/admin-api)（個人のアカウントと組織）
 - [Developer API keys](https://platform.claude.com/docs/en/manage-claude/api-keys)（キーの範囲と種類、`anthropic-workspace-id` の書き方）、[Authentication](https://platform.claude.com/docs/en/manage-claude/authentication)（管理者キーとの違い）、[Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)（サービスアカウント）
 - [Using the Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)
@@ -2497,6 +2514,6 @@ Anthropic は、独自の埋め込みのモデルを提供していません。�
 
 | 項目 | 内容 |
 |---|---|
-| 最終確認日 | 2027 年 1 月 1 日 |
+| 最終確認日 | 2027 年 1 月 2 日 |
 | 検証の状況 | 公式ドキュメントの内容をもとに書いている。コードの例は、実際の API では動かしていない。`betas` とページ送りの例は、Python の SDK（2.20.0）に、通信しない模擬の応答を返して、送られるヘッダーと値を確かめた。フックの例は、関数だけを Python で呼び出して、戻り値の形を確かめた。非同期処理の例と、JSON の解析の例は、Python 3.13 で動かした |
 | 確かめていない内容 | 個人で Console に登録した直後に、組織がどう表示されるかは確かめていない。「日常の言葉との違い」と、API、JSON、環境変数、最小権限、指数バックオフ、例外、ページ送りの目的、辞書の展開、コールバック関数、同期処理、デルタという言葉、解析の説明は、一般的な知識で書いている。「統合レイヤー」と「評価のハーネス」は、試験ガイドに定義が書かれていないので、使われ方をもとにこのサイトで説明している。「ハーネス」の元の意味（馬具）は、一般的な知識で書いている |
